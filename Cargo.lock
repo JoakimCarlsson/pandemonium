@@ -5090,8 +5090,8 @@ dependencies = [
 
 [[package]]
 name = "rustle"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -5127,8 +5127,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-animation"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-graphics",
  "rustle-runtime",
@@ -5136,8 +5136,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-charts"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "qrcode",
  "rustle-foundation",
@@ -5148,8 +5148,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-foundation"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-animation",
  "rustle-geometry",
@@ -5162,13 +5162,13 @@ dependencies = [
 
 [[package]]
 name = "rustle-geometry"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 
 [[package]]
 name = "rustle-graphics"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "fontdb 0.24.0",
  "image",
@@ -5178,8 +5178,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-icons"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-graphics",
  "rustle-icons-macros",
@@ -5187,16 +5187,16 @@ dependencies = [
 
 [[package]]
 name = "rustle-icons-macros"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "svgtypes",
 ]
 
 [[package]]
 name = "rustle-macros"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "quote",
  "syn 3.0.9",
@@ -5204,26 +5204,26 @@ dependencies = [
 
 [[package]]
 name = "rustle-navigation"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-runtime",
 ]
 
 [[package]]
 name = "rustle-runtime"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 
 [[package]]
 name = "rustle-shaders"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 
 [[package]]
 name = "rustle-text"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-geometry",
  "rustle-graphics",
@@ -5231,8 +5231,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-ui"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-geometry",
  "rustle-graphics",
@@ -5243,16 +5243,16 @@ dependencies = [
 
 [[package]]
 name = "rustle-unit"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-geometry",
 ]
 
 [[package]]
 name = "rustle-wgpu"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -5269,8 +5269,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-widgets"
-version = "0.1.4"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.4#395a6c06a65dad68c99fa244eb9a8ecef0face34"
+version = "0.1.5"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.5#c00d25128eb866cc61aff1c56615d17963aeb2d2"
 dependencies = [
  "rustle-animation",
  "rustle-foundation",
