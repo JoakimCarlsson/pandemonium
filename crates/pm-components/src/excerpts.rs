@@ -827,6 +827,7 @@ impl<'a> Drawing<'a> {
             breakpoint: || breakpoint_cell(index, line, gutter, height),
             bulb: false,
             paused: gutter.paused == Some(line),
+            sideways: None,
         };
         let shown = || {
             file_line(

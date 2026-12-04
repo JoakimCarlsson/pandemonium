@@ -126,6 +126,40 @@ fn dragging_the_scrollbar_scrolls() {
     assert_eq!(rig.app.borrow().text_selection(), None);
 }
 
+/// Holding the bar along the bottom of a file with a line wider than the view and dragging it left scrolls the lines back towards their start, without scrolling the file down or selecting text.
+#[test]
+fn dragging_the_sideways_bar_scrolls_the_lines() {
+    let mut rig = Rig::shot(Shot::CodeSideways);
+    let sideways = |rig: &Rig| {
+        rig.state(|state| {
+            let viewer = state.shown_viewer().expect("a file is shown");
+            let sideways = &viewer.sideways;
+            (
+                sideways.offset().min(sideways.max_offset()),
+                viewer.scroll.scroll().offset(),
+            )
+        })
+    };
+    let caret = |rig: &Rig| {
+        rig.read(|screen| {
+            screen
+                .field(Target::Editor(EditorEvent::EditorField))
+                .map(|field| (field.caret(), field.selection()))
+        })
+    };
+    let (before, down) = sideways(&rig);
+    let placed = caret(&rig);
+    let rect = rig.area(Screen::code_area).expect("the file is drawn");
+    let x = rect.origin.x + rect.size.width - 20.0;
+    let y = rect.origin.y + rect.size.height - 5.0;
+    rig.drag((x, y), (x - 150.0, y), 6);
+    let (after, still) = sideways(&rig);
+    assert_eq!(caret(&rig), placed);
+    assert!(after < before - 50.0, "{before} to {after}");
+    assert_eq!(still, down);
+    assert_eq!(rig.app.borrow().text_selection(), None);
+}
+
 /// At its end the conversation keeps to its end when it has less room to show it.
 #[test]
 fn the_conversation_keeps_to_its_end() {

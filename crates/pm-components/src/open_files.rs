@@ -39,6 +39,8 @@ pub struct Viewer {
     pub scroll: rustle::LazyListState,
     /// How far down the card about a place in it is scrolled, in logical pixels.
     pub hover_scroll: rustle::ScrollState,
+    /// How far right its long lines are scrolled, shared by every line, whose scrollbar does not show since each line scrolls on its own.
+    pub sideways: rustle::ScrollState,
     /// Whether it is only being looked at: its tab is given up to the next file looked at, until the file is changed.
     pub preview: bool,
     /// Where the file was left when the window last closed, put back once its text arrives.
@@ -95,6 +97,16 @@ pub(crate) fn jump(
     crate::viewer::scroll_document_to_row(scroll, document, target, columns, row);
 }
 
+/// A scroll state whose scrollbar never shows.
+fn hidden_bar_scroll() -> rustle::ScrollState {
+    let scroll = rustle::ScrollState::default();
+    scroll.set_scrollbar(rustle::ScrollbarStyle {
+        visibility: rustle::ScrollbarVisibility::Hidden,
+        ..crate::theme::scrollbar()
+    });
+    scroll
+}
+
 impl Viewer {
     /// A file looked at in a tab the next one replaces, at `path`, read from the last commit when `head`, holding `contents`.
     pub(crate) fn new(path: String, head: bool, contents: Contents) -> Self {
@@ -104,6 +116,7 @@ impl Viewer {
             contents,
             scroll: rustle::LazyListState::default(),
             hover_scroll: rustle::ScrollState::default(),
+            sideways: hidden_bar_scroll(),
             preview: true,
             left: None,
             jump: None,

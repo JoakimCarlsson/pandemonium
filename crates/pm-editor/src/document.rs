@@ -255,6 +255,8 @@ pub struct Document {
     painted: HighlightCache,
     /// The highlights worked out last for the minimap.
     mapped: HighlightCache,
+    /// The revision of the text and the characters its longest line holds, worked out last.
+    widest: Kept<Option<(u64, usize)>>,
     /// The stretch finding is limited to, when it is.
     pub(crate) find_scope: Option<Range<usize>>,
     /// What the language server offered at the caret last.
@@ -387,6 +389,7 @@ impl Document {
             wraps: Kept::default(),
             painted: HighlightCache::default(),
             mapped: HighlightCache::default(),
+            widest: Kept::default(),
             find_scope: None,
             bulb: None,
             drag: None,
@@ -539,6 +542,33 @@ impl Document {
     /// Where line `index` is in the text, without its line break.
     pub fn line(&self, index: usize) -> Range<usize> {
         self.lines.line(index, self.field.text())
+    }
+
+    /// How many characters the longest line holds, a tab counting as a level of indentation, worked out again only when the text changed.
+    pub fn widest_line(&self) -> usize {
+        let revision = self.field.revision();
+        let Ok(mut kept) = self.widest.0.lock() else {
+            return 0;
+        };
+        if let Some((seen, widest)) = *kept
+            && seen == revision
+        {
+            return widest;
+        }
+        let tab = self.editing.indent.max(1);
+        let widest = self
+            .field
+            .text()
+            .split('\n')
+            .map(|line| {
+                line.chars()
+                    .map(|character| if character == '\t' { tab } else { 1 })
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0);
+        *kept = Some((revision, widest));
+        widest
     }
 
     /// The line the byte `offset` of the text is on.

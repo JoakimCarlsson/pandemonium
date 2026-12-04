@@ -87,6 +87,7 @@ fn main() {
             Some("codeenv") => Shot::CodeEnv,
             Some("codejs") => Shot::CodeJs,
             Some("codeshell") => Shot::CodeShell,
+            Some("code-sideways") => Shot::CodeSideways,
             Some("runcompose") => Shot::RunCompose,
             Some("rundockerfile") => Shot::RunDockerfile,
             Some("rungomod") => Shot::RunGoMod,

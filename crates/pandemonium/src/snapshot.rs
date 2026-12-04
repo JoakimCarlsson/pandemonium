@@ -522,6 +522,8 @@ pub enum Shot {
     CodeJs,
     /// A shell script highlighted, with the run buttons its language marks.
     CodeShell,
+    /// A shell script with a line longer than the view, scrolled sideways.
+    CodeSideways,
     /// A Docker Compose file with the run button of each service in the gutter.
     RunCompose,
     /// A Dockerfile with the run button of each build stage in the gutter.
@@ -831,6 +833,19 @@ const CODE_PACKAGE: &str = "{\n  \"name\": \"vault-web\",\n  \"scripts\": {\n   
 
 /// The shell script the shell snapshot shows.
 const CODE_SHELL: &str = "#!/usr/bin/env bash\nset -euo pipefail\n\nroot=\"$(git rev-parse --show-toplevel)\"\n\nbuild() {\n  cargo build --workspace \"$@\"\n}\n\nfor crate in \"$root\"/crates/*; do\n  echo \"building ${crate##*/}\"\ndone\n\nbuild\n";
+
+/// A shell script with a line longer than any view, which only scrolling sideways shows the end of, and more lines than fit under it.
+const CODE_WIDE: &str = "#!/usr/bin/env bash\nset -euo pipefail\n\ncargo build --workspace --release --features telemetry,otlp,extensions --target x86_64-unknown-linux-gnu --config profile.release.debug=true && echo \"THE END OF THE LONG LINE\"\n\necho 1\necho 2\necho 3\necho 4\necho 5\necho 6\necho 7\necho 8\necho 9\necho 10\necho 11\necho 12\necho 13\necho 14\necho 15\necho 16\necho 17\necho 18\necho 19\necho 20\necho 21\necho 22\necho 23\necho 24\necho 25\necho 26\necho 27\necho 28\necho 29\necho 30\necho 31\necho 32\necho 33\necho 34\necho 35\necho 36\necho 37\necho 38\necho 39\necho 40\necho done\n";
+
+/// `state` with the lines of the file shown scrolled `by` logical pixels to the right.
+fn code_sideways(state: WorkspaceState, by: f32) -> WorkspaceState {
+    state
+        .shown_viewer()
+        .expect("a file is shown")
+        .sideways
+        .jump_to(by);
+    state
+}
 
 /// A workspace with the file `path`, written in the installed language `language` and holding `text`, open for writing, the grammars of the languages `grammars` loaded.
 fn written(path: &str, language: &str, grammars: &[&str], text: &str) -> WorkspaceState {
@@ -3178,6 +3193,10 @@ impl Shot {
                 "bash",
                 &["bash"],
                 CODE_SHELL,
+            )),
+            Self::CodeSideways => Screen::Workspace(code_sideways(
+                written("scripts/wide.sh", "bash", &["bash"], CODE_WIDE),
+                2000.0,
             )),
             Self::RunCompose => Screen::Workspace(written(
                 "docker-compose.yml",

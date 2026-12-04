@@ -365,6 +365,8 @@ pub(crate) struct Beside<F: FnOnce()> {
     pub(crate) bulb: bool,
     /// Whether a program being debugged is paused on the line.
     pub(crate) paused: bool,
+    /// The scroll every line of the file shares sideways and how wide its widest line is in logical pixels, when long lines do not wrap.
+    pub(crate) sideways: Option<(rustle::ScrollState, f32)>,
 }
 
 /// Emits one numbered line of the file, broken into the rows `segments` of it hold, with the caret and selection placed in it for the field `owner`, coloured by `marks`, each row telling the lines holder `drawn` where it was drawn.
@@ -474,11 +476,13 @@ pub(crate) fn file_line(
                 );
             },
         );
+        let text_column = Modifier::new().weight(1.0).clip();
+        let text_column = match &beside.sideways {
+            Some((sideways, width)) => text_column.horizontal_scroll(sideways).width(*width),
+            None => text_column,
+        };
         rustle::column_arranged(
-            Modifier::new()
-                .weight(1.0)
-                .clip()
-                .padding_xy(theme::sp(2), 0.0),
+            text_column.padding_xy(theme::sp(2), 0.0),
             Arrangement::Start,
             Alignment::Start,
             || {
@@ -811,6 +815,8 @@ struct Look<'a> {
     gutter: &'a Gutter,
     /// The line the marker for the changes the language server offers stands beside.
     bulb: Option<usize>,
+    /// The scroll the lines share sideways and the width of the widest, when long lines do not wrap.
+    sideways: Option<(rustle::ScrollState, f32)>,
 }
 
 /// Emits the line at `index` of `document` as an item of the list of its lines, drawn as `look` says, with the brackets `pair` paired at the caret behind a box.
@@ -846,6 +852,7 @@ fn shown_line(document: &Document, index: usize, pair: &[Range<usize>], look: &L
             breakpoint: || breakpoint_cell(look.file, index, look.gutter, cell_height),
             bulb: look.bulb == Some(index),
             paused: look.gutter.paused == Some(index),
+            sideways: look.sideways.clone(),
         },
         settings,
         (look.owner, look.drawn),
@@ -1267,6 +1274,14 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
         file: index,
         gutter: &gutter,
         bulb: state.lightbulb_line().filter(|_| live),
+        sideways: match (columns, shown_text) {
+            (None, Some(document)) => Some((
+                viewer.sideways.clone(),
+                (document.widest_line() + 2) as f32 * theme::code_cell(settings.font_size as f32)
+                    + 2.0 * theme::sp(2),
+            )),
+            _ => None,
+        },
     };
     let drawn = &state.code_lines;
     let reaching = live && shown_text.is_some_and(|document| document.reach.is_some());
@@ -1374,6 +1389,9 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
                                         state.editor.smartcase,
                                     );
                                 }
+                                if look.sideways.is_some() {
+                                    sideways_bar(&viewer.sideways);
+                                }
                             }
                         },
                     );
@@ -1395,6 +1413,70 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
             if let Some(status) = state.vim_status().filter(|_| live && shown_text.is_some()) {
                 vim_bar(&status);
             }
+        },
+    );
+}
+
+/// Emits the bar along the bottom of the view of a file that shows how far `sideways`, the scroll its lines share sideways, has gone, while a line is wider than the view.
+///
+/// A press on the thumb takes hold of it where it was pressed, a press beside it centres it there, and dragging moves it; the press never reaches the lines beneath.
+#[track_caller]
+fn sideways_bar(sideways: &rustle::ScrollState) {
+    let max = sideways.max_offset();
+    if max <= 0.5 {
+        return;
+    }
+    let style = theme::scrollbar();
+    let share = sideways.viewport_length() / sideways.content_length().max(1.0);
+    let offset = sideways.offset();
+    let width = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
+    let grab = std::rc::Rc::new(std::cell::Cell::new(None::<f32>));
+    let thumb = move |track: f32| (track * share).clamp(style.min_length.min(track), track);
+    let on_drag = {
+        let (sideways, width, grab) = (sideways.clone(), width.clone(), grab.clone());
+        move |at: rustle::Offset| {
+            let track = width.get();
+            let length = thumb(track);
+            let room = track - length;
+            if room <= 0.0 {
+                return;
+            }
+            let held = grab.get().unwrap_or_else(|| {
+                let start = room * (sideways.offset() / max).clamp(0.0, 1.0);
+                let within = at.x - start;
+                let held = if (0.0..=length).contains(&within) {
+                    within
+                } else {
+                    length / 2.0
+                };
+                grab.set(Some(held));
+                held
+            });
+            sideways.scroll_to((at.x - held) / room * max);
+        }
+    };
+    rustle::column_arranged(
+        Modifier::new().match_parent_size(),
+        Arrangement::End,
+        Alignment::Start,
+        || {
+            rustle::canvas(
+                Modifier::new()
+                    .fill_max_width()
+                    .height(style.hit_thickness)
+                    .cursor(CursorIcon::Default)
+                    .on_pointer_button(rustle::PointerButton::Primary, |_| {})
+                    .on_drag_end(move || grab.set(None))
+                    .on_drag(on_drag),
+                move |canvas| {
+                    let track = canvas.width();
+                    width.set(track);
+                    let length = thumb(track);
+                    let start = (track - length) * (offset / max).clamp(0.0, 1.0);
+                    let top = canvas.height() - 2.0 - style.thickness;
+                    canvas.rect(start, top, length, style.thickness, style.color);
+                },
+            );
         },
     );
 }
