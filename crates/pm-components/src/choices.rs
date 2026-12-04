@@ -956,7 +956,7 @@ impl WorkspaceState {
     }
 
     /// The agent's id the account menu is for: the open session's, or the one chosen for new work.
-    fn agent_id(&self) -> Option<String> {
+    pub(crate) fn agent_id(&self) -> Option<String> {
         self.agent_id_at(self.agent_now())
     }
 
@@ -1025,10 +1025,13 @@ impl WorkspaceState {
         self.send_accounts();
     }
 
-    /// Has the server keep the logins added and the one in use for each agent as they are now.
+    /// Has the server keep the logins added, the one in use for each agent and the default accounts removed as they are now.
     pub(crate) fn send_accounts(&mut self) {
-        let (logins, in_use) = (self.logins.clone(), self.in_use.clone());
-        self.outbox.push(Outgoing::Accounts { logins, in_use });
+        self.outbox.push(Outgoing::Accounts {
+            logins: self.logins.clone(),
+            in_use: self.in_use.clone(),
+            removed_defaults: self.removed_defaults.clone(),
+        });
     }
 
     /// Has the open session run as the login `login`, or as the agent's own when there is none; nothing when no session is open.
@@ -1206,14 +1209,16 @@ impl WorkspaceState {
         }
     }
 
-    /// The state with the logins the reader added before and the one in use for each agent.
+    /// The state with the logins the reader added before, the one in use for each agent and the agents whose default account was removed.
     pub fn with_accounts(
         mut self,
         logins: Vec<(String, String, String)>,
         in_use: Vec<(String, String)>,
+        removed_defaults: Vec<String>,
     ) -> Self {
         self.logins = logins;
         self.in_use = in_use;
+        self.removed_defaults = removed_defaults;
         for agent in 0..self.agent_slots() {
             self.ask_allowance(agent, false);
         }
@@ -1770,7 +1775,11 @@ mod tests {
     fn every_account_of_a_signed_in_agent_is_asked_about_its_allowance() {
         let mut state = WorkspaceState::new(&[]);
         let owner = state.agent_id_at(0).unwrap();
-        state = state.with_accounts(vec![(owner, "work".into(), "Work".into())], Vec::new());
+        state = state.with_accounts(
+            vec![(owner, "work".into(), "Work".into())],
+            Vec::new(),
+            Vec::new(),
+        );
         state.outbox.clear();
         state = state.with_identity(0, Some("me".into()), None, None);
         let asked: Vec<Option<String>> = state

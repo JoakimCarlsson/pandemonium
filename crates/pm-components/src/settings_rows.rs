@@ -78,8 +78,8 @@ lists! {
     SetSwitches => SET_SWITCHES, 1000;
     /// The headings folding a set of tools away or showing it, by the set's place.
     SetFolds => SET_FOLDS, 1000;
-    /// The buttons making an agent's default account the one new sessions use, by the agent's place.
-    DefaultUses => DEFAULT_USES, 500;
+    /// The buttons removing an agent's default account, by the agent's place.
+    DefaultRemoves => DEFAULT_REMOVES, 500;
     /// The buttons of the added accounts, [`ACCOUNT_COLUMNS`] to a login, by the login's place in the list of logins.
     AccountControls => ACCOUNT_CONTROLS, 2000 * ACCOUNT_COLUMNS as u64;
     /// The buttons that open the form of each declared model server, by its place in the list.
@@ -182,8 +182,8 @@ pub const PER_ACTION: usize = 4;
 /// How many lines of one list the remove buttons have room for.
 pub const LIST_LINES: usize = 1000;
 
-/// How many buttons each added account has: use it, sign it in, set its key, forget its key, rename it.
-pub const ACCOUNT_COLUMNS: usize = 5;
+/// How many buttons each added account has: sign it in, set its key, forget its key, rename it.
+pub const ACCOUNT_COLUMNS: usize = 4;
 
 const _: () = assert!(
     crate::settings::Section::ALL.len() as u64 <= SECTIONS.len(),

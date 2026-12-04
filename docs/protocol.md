@@ -111,11 +111,12 @@ request with exactly one `response` carrying the same `id`.
 | `dev_container` | `directory`                                                                                    | `dev_container` |
 | `submodule_heads` | `directory`                                                                                   | `submodule_heads` |
 | `identity`     | `agent`, `login` (optional): a login id whose folder answers `selected`, instead of the one in use | `identity`      |
-| `set_accounts` | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`                                       | `done`          |
+| `set_accounts` | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`, `removed_defaults` (optional): `[agent]` | `done`          |
 | `set_session_account` | `session`, `login` (a login id, or `null` for the agent's own)                            | `done`          |
 | `sign_in`      | `agent`, `login` (optional): a login id, signed in under its own folder and never the agent's default one; without it, the agent's default login, whichever is in use | `done`          |
 | `sign_in_session` | `session` | `done` |
 | `save_key`     | `agent`, `key` (optional), `login` (optional): the API key to keep for an agent signed in with one, or `null` to forget it, in the folder of the added login `login` or the agent's default one; a key in the agent's environment variable still wins | `done` |
+| `sign_out`     | `agent`: signs the agent out of its default login, forgetting the login or key the harness keeps for it | `done` |
 | `start_session`| `agent`, `repository`, `directory`, `title`, `base`, `settings`, `text`, `attachments`, `submodule`, `container`, `scratch` (optional, `false` by default) | `started`       |
 | `prompt`       | `session`, `text`, `attachments`, `now` (optional, `false` by default)                           | `done`          |
 | `remove_queued` | `session`, `queued`                                                                            | `done`          |
@@ -541,7 +542,9 @@ otherwise).
 - **`set_accounts`:** keeps the logins and the login in use for each agent on
   the server's machine, and points the agents at them. `accounts` reads them
   back. The login in use for an agent is the one new sessions of it start
-  with; a session keeps its own login after that.
+  with; a session keeps its own login after that. `removed_defaults` lists the
+  agents whose default account the reader removed; clients leave it out of
+  their account lists.
 - **`set_session_account`:** has the session run as `login`, or as the agent's
   own login when it is `null`, without touching any other session or the login
   new sessions start with. The server keeps it with the session; a running
@@ -1191,7 +1194,7 @@ embedded context, and anything else as a link to the stored file.
 | `latest_release` | `version`: the version, or null when none was found; `url`: its page; `name`, `published`, `body` (markdown notes): each null when absent; `assets`: `[{name, url, size}]` |
 | `update_staged` | `path`: where the checked and unpacked update is, to install from |
 | `tool_listings` | `listings`: `[{id, title, description, name, target, env, inputs, asks, website}]` |
-| `accounts`   | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]` |
+| `accounts`   | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`, `removed_defaults`: `[agent]` |
 | `sessions`   | `sessions`: `[SessionInfo]`                               |
 | `terminal`   | `terminal`: the number of the shell that was started      |
 | `terminals`  | `terminals`: `[{terminal, directory, columns, rows}]`, oldest first; `directory` is the address `open_terminal` was given |

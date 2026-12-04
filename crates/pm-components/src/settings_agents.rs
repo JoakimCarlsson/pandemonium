@@ -18,8 +18,8 @@ use crate::input::Input;
 use crate::parts::glyph;
 use crate::settings_row::switch;
 use crate::settings_rows::{
-    ACCOUNT_ADDS, ACCOUNT_COLUMNS, ACCOUNT_CONTROLS, ACCOUNT_REMOVES, AGENT_SWITCHES, DEFAULT_USES,
-    KEY_REMOVES, KEY_SETS, SIGN_INS,
+    ACCOUNT_ADDS, ACCOUNT_COLUMNS, ACCOUNT_CONTROLS, ACCOUNT_REMOVES, AGENT_SWITCHES,
+    DEFAULT_REMOVES, KEY_REMOVES, KEY_SETS, SIGN_INS,
 };
 use crate::settings_servers::{boxed, flat_row, form_buttons, name_tone, note, paragraph, titled};
 use crate::size::Size;
@@ -28,8 +28,6 @@ use crate::state::{Outgoing, WorkspaceState};
 /// What one of the buttons of an added account does, by its column in [`ACCOUNT_CONTROLS`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountControl {
-    /// Makes the account the one new sessions of its agent use.
-    Use,
     /// Signs the account in, or in again.
     SignIn,
     /// Opens the box for the account's API key.
@@ -42,13 +40,8 @@ pub enum AccountControl {
 
 impl AccountControl {
     /// Every button an added account has, in the order of their columns.
-    const ALL: [Self; ACCOUNT_COLUMNS] = [
-        Self::Use,
-        Self::SignIn,
-        Self::SetKey,
-        Self::RemoveKey,
-        Self::Rename,
-    ];
+    const ALL: [Self; ACCOUNT_COLUMNS] =
+        [Self::SignIn, Self::SetKey, Self::RemoveKey, Self::Rename];
 
     /// The name of this button of the login at `login` in the list of logins, or nothing when the page has no room for that many.
     pub fn id(self, login: usize) -> Option<Target> {
@@ -111,8 +104,8 @@ impl WorkspaceState {
             self.send_key(agent, None, None);
         } else if let Some(agent) = SIGN_INS.index_of(action) {
             self.outbox.push(Outgoing::SignIn { agent, login: None });
-        } else if let Some(agent) = DEFAULT_USES.index_of(action) {
-            self.use_login(agent, None);
+        } else if let Some(agent) = DEFAULT_REMOVES.index_of(action) {
+            self.remove_default(agent);
         } else if let Some(agent) = AGENT_SWITCHES.index_of(action) {
             self.toggle_agent_shown(agent);
         } else if let Some(agent) = ACCOUNT_ADDS.index_of(action) {
@@ -137,7 +130,6 @@ impl WorkspaceState {
             return;
         };
         match control {
-            AccountControl::Use => self.use_login(agent, Some(login)),
             AccountControl::SignIn => {
                 self.settings_servers.login_identities.remove(&login);
                 self.outbox.push(Outgoing::SignIn {
@@ -174,18 +166,29 @@ impl WorkspaceState {
         self.open_key_form(agent, Some(id));
     }
 
-    /// Makes the login `login` of the agent at `agent`, or its default account when there is none, the one new sessions of the agent use.
-    pub(crate) fn use_login(&mut self, agent: usize, login: Option<String>) {
+    /// Takes the default account of the agent at `agent` off its page and out of the account menu, forgets its saved key or login when the agent takes a key, and has new work of the agent start as its first added account, if it has one and none was chosen.
+    fn remove_default(&mut self, agent: usize) {
         let Some(owner) = self.agent_id_at(agent) else {
             return;
         };
-        self.in_use.retain(|(by, _)| *by != owner);
-        if let Some(id) = login {
-            self.in_use.push((owner, id));
+        if self.removed_defaults.contains(&owner) {
+            return;
         }
-        if let Some(identity) = self.identities.get_mut(agent) {
-            *identity = None;
+        if let Some(held) = self.defaults.get_mut(agent) {
+            *held = None;
         }
+        self.outbox.push(Outgoing::SignOut { agent });
+        self.settings_servers.key_form = None;
+        let first = self
+            .logins
+            .iter()
+            .find(|(by, _, _)| *by == owner)
+            .map(|(_, id, _)| id.clone());
+        if let Some(first) = first.filter(|_| !self.in_use.iter().any(|(by, _)| *by == owner)) {
+            self.in_use.push((owner.clone(), first));
+        }
+        self.removed_defaults.push(owner);
+        self.forget_identity(agent);
         self.send_accounts();
     }
 
@@ -355,30 +358,20 @@ fn status_of(said: Option<&Option<String>>, signing: Signing) -> (String, bool) 
     }
 }
 
-/// Emits the row of an account called `title`: whom it is signed in as, from `said`, under its name, marked when it is `in_use`, then the buttons every account has, by the names `ids` gives them (use it when it is not in use, sign it in, and set or forget its key), and what `more` emits after them.
+/// Emits the row of an account called `title`: whom it is signed in as, from `said`, under its name, then the buttons every account has, by the names `ids` gives them (sign it in, and set or forget its key), and what `more` emits after them.
 #[track_caller]
 fn account_row(
     title: &str,
     said: Option<&Option<String>>,
     signing: Signing,
-    in_use: bool,
-    ids: [Option<Target>; 4],
+    ids: [Option<Target>; 3],
     more: impl FnOnce(),
 ) {
-    let [use_id, sign_in, set_key, remove_key] = ids;
+    let [sign_in, set_key, remove_key] = ids;
     let (status, signed_in) = status_of(said, signing);
     let keyed_now = status.starts_with("API key");
     flat_row(ROW_INSET, || {
-        titled(
-            title,
-            name_tone(signed_in),
-            || {
-                if in_use {
-                    Badge::new("In use").tone(Role::Subtle).build();
-                }
-            },
-            || note(&status),
-        );
+        titled(title, name_tone(signed_in), || {}, || note(&status));
         rustle::row_arranged(
             Modifier::new(),
             Arrangement::SpacedBy(theme::sp(2)),
@@ -399,9 +392,6 @@ fn account_row(
                     let again = signed_in && !keyed_now;
                     let label = if again { "Sign in again" } else { "Sign in" };
                     button::action(label, sign_in, Variant::Ghost);
-                }
-                if let Some(use_id) = use_id.filter(|_| !in_use) {
-                    button::action("Use", use_id, Variant::Outline);
                 }
                 more();
             },
@@ -450,21 +440,27 @@ fn key_row(state: &WorkspaceState, index: usize, login: Option<&str>) -> bool {
     true
 }
 
-/// Emits the rows of the accounts of the agent at `index`, whose id is `id`: its default account, the ones added, each with who it is signed in as and its buttons, and the button adding one.
+/// Emits the rows of the accounts of the agent at `index`, whose id is `id`: its default account while it is signed in or has a key and was not removed, the ones added, each with who it is signed in as and its buttons, and the button adding one.
 fn account_rows(state: &WorkspaceState, index: usize, id: &str, signing: Signing) {
-    if !key_row(state, index, None) {
+    let default_held = matches!(state.defaults.get(index), Some(Some(Some(_))));
+    if default_held
+        && !state.removed_defaults.iter().any(|owner| owner == id)
+        && !key_row(state, index, None)
+    {
         account_row(
             "Default account",
             state.defaults.get(index).and_then(Option::as_ref),
             signing,
-            !state.in_use.iter().any(|(owner, _)| owner == id),
             [
-                DEFAULT_USES.id(index),
                 SIGN_INS.id(index),
                 KEY_SETS.id(index),
                 KEY_REMOVES.id(index),
             ],
-            || {},
+            || {
+                if let Some(remove) = DEFAULT_REMOVES.id(index) {
+                    crate::queued::icon_button(phosphor::TRASH, "Remove account", remove);
+                }
+            },
         );
     }
     for (position, (_, login, name)) in state
@@ -491,10 +487,6 @@ fn account_rows(state: &WorkspaceState, index: usize, id: &str, signing: Signing
             );
             continue;
         }
-        let used = state
-            .in_use
-            .iter()
-            .any(|(owner, held)| owner == id && held == login);
         let said = state
             .settings_servers
             .login_identities
@@ -505,9 +497,7 @@ fn account_rows(state: &WorkspaceState, index: usize, id: &str, signing: Signing
                 name,
                 said,
                 signing,
-                used,
                 [
-                    AccountControl::Use.id(position),
                     AccountControl::SignIn.id(position),
                     AccountControl::SetKey.id(position),
                     AccountControl::RemoveKey.id(position),
@@ -570,7 +560,7 @@ fn agent_card(state: &WorkspaceState, index: usize, room: f32) {
 pub(crate) fn body(state: &WorkspaceState, page: impl FnOnce(), room: f32) {
     page();
     paragraph(
-        "Every agent the harness offers. New sessions offer the ones signed in; switch one off to leave it out even then. Its sessions and accounts stay. An agent can keep several accounts, such as one per organisation; new sessions use the one marked in use. Skills, instructions, tools, memory and conversations are shared by every account and every agent.",
+        "Every agent the harness offers. New sessions offer the ones signed in; switch one off to leave it out even then. Its sessions and accounts stay. An agent can keep several accounts, such as one per organisation; each session picks its account in the prompt box. Skills, instructions, tools, memory and conversations are shared by every account and every agent.",
         room,
     );
     for index in 0..state.agent_slots() {
@@ -667,9 +657,9 @@ mod tests {
         )));
     }
 
-    /// An added account is made the one in use, renamed, signed in and given a key of its own from its row, each reaching the server for that account alone.
+    /// An added account is renamed, signed in and given a key of its own from its row, each reaching the server for that account alone.
     #[test]
-    fn added_accounts_are_used_renamed_and_keyed_from_their_rows() {
+    fn added_accounts_are_renamed_and_keyed_from_their_rows() {
         let mut state = WorkspaceState::new(&[]);
         let claude = position(&state, "claude-code");
         let owner = state.agent_id_at(claude).unwrap();
@@ -677,10 +667,6 @@ mod tests {
             .logins
             .push((owner.clone(), "org2".to_owned(), "Account 2".to_owned()));
         state.take_outbox();
-        assert!(state.agents_pressed(AccountControl::Use.id(0).unwrap()));
-        assert_eq!(state.in_use, [(owner.clone(), "org2".to_owned())]);
-        assert!(state.agents_pressed(DEFAULT_USES.id(claude).unwrap()));
-        assert!(state.in_use.is_empty());
         assert!(state.agents_pressed(AccountControl::Rename.id(0).unwrap()));
         state = state.typed(Target::Settings(SettingsEvent::NameField), " Acme");
         assert!(state.agents_pressed(Target::Settings(SettingsEvent::NameSave)));
@@ -699,6 +685,30 @@ mod tests {
             outgoing,
             Outgoing::SaveKey { agent, key: Some(key), login: Some(login) }
                 if *agent == claude && key == "sk-2" && login == "org2"
+        )));
+    }
+
+    /// Removing the default account signs it out, takes it off the page and has new work start as the first added account.
+    #[test]
+    fn the_default_account_can_be_removed() {
+        let mut state = WorkspaceState::new(&[]);
+        let claude = position(&state, "claude-code");
+        let owner = state.agent_id_at(claude).unwrap();
+        state
+            .logins
+            .push((owner.clone(), "org2".to_owned(), "Account 2".to_owned()));
+        state.take_outbox();
+        assert!(state.agents_pressed(DEFAULT_REMOVES.at(claude)));
+        assert_eq!(state.removed_defaults, std::slice::from_ref(&owner));
+        assert_eq!(state.in_use, [(owner, "org2".to_owned())]);
+        let sent = state.take_outbox();
+        assert!(sent.iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::SignOut { agent } if *agent == claude
+        )));
+        assert!(sent.iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::Accounts { removed_defaults, .. } if removed_defaults.len() == 1
         )));
     }
 

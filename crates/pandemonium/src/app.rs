@@ -238,9 +238,9 @@ impl App {
         crate::startup::mark("app-new-begin");
         let saved = pm_store::load_projects();
         let choices = pm_store::load_choices();
-        let (logins, in_use) = pm_store::load_accounts();
+        let (logins, in_use, removed_defaults) = pm_store::load_accounts();
         let agents = pm_components::agent_list::AgentEntry::shipped();
-        work.set_accounts(&logins, &in_use);
+        work.set_accounts(&logins, &in_use, &removed_defaults);
         let screen = saved
             .as_deref()
             .map_or_else(Screen::default, Screen::opened)
@@ -248,7 +248,7 @@ impl App {
             .in_workspace(|state| {
                 state
                     .with_choices(choices.clone())
-                    .with_accounts(logins, in_use)
+                    .with_accounts(logins, in_use, removed_defaults)
             });
         let screen = agents
             .iter()

@@ -889,6 +889,8 @@ pub enum Outgoing {
         logins: Vec<(String, String, String)>,
         /// The login in use for each agent.
         in_use: Vec<(String, String)>,
+        /// The agents whose default account was removed, by id.
+        removed_defaults: Vec<String>,
     },
     /// Has a session run as a login, or as its agent's own when there is none.
     SessionAccount {
@@ -971,6 +973,11 @@ pub enum Outgoing {
         key: Option<String>,
         /// The added account the key belongs to, by id, or nothing for the agent's own login.
         login: Option<String>,
+    },
+    /// Signs the agent, by position, out of its default login.
+    SignOut {
+        /// The agent, by position.
+        agent: usize,
     },
     /// Signs in again as the account of the open session.
     SignInSession {
@@ -1749,6 +1756,8 @@ pub struct WorkspaceState {
     pub logins: Vec<(String, String, String)>,
     /// The login in use for each agent, as the agent's id and the folder name; an agent not named uses its own.
     pub in_use: Vec<(String, String)>,
+    /// The agents whose default account the reader removed, by id: it is left off their page and their account menu.
+    pub removed_defaults: Vec<String>,
     /// How far the list of values in the open menu is scrolled, in logical pixels.
     pub menu_scroll: rustle::ScrollState,
     /// What the values of the open menu are narrowed to, when it has many.

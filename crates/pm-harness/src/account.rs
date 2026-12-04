@@ -61,4 +61,13 @@ impl Agent {
     pub fn save_key_in(self, key: Option<&str>, home: Option<PathBuf>) -> Result<(), String> {
         omc_session::save_key(self.provider, key, home)
     }
+
+    /// Signs the agent out of the harness's own login folder, forgetting the login or key kept for it there.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the reason when the logins cannot be read or written.
+    pub fn sign_out(self) -> Result<(), String> {
+        omc_session::sign_out(self.provider, None)
+    }
 }

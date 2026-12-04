@@ -135,7 +135,7 @@ fn apply_accounts(logins: &[pm_protocol::Login], in_use: &[(String, String)]) {
 /// The folder of the login `login` of `agent`, when the login is still kept; nothing for the agent's own folder.
 pub(crate) fn login_folder(agent: &str, login: Option<&str>) -> Option<PathBuf> {
     let login = login?;
-    let (logins, _) = pm_store::load_accounts();
+    let (logins, _, _) = pm_store::load_accounts();
     logins
         .iter()
         .any(|(owner, id, _)| owner == agent && id == login)
@@ -170,7 +170,7 @@ pub(crate) fn login_name(agent: &str, login: Option<&str>) -> Option<String> {
 
 /// The id of the login new sessions of `agent` start as, or nothing for the agent's own.
 fn login_for_new_work(agent: &str) -> Option<String> {
-    let (_, in_use) = pm_store::load_accounts();
+    let (_, in_use, _) = pm_store::load_accounts();
     in_use
         .into_iter()
         .find(|(owner, _)| owner == agent)
@@ -825,23 +825,28 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             },
             None => failed(format!("no agent is called {agent}")),
         },
-        Request::SetAccounts { logins, in_use } => {
+        Request::SetAccounts {
+            logins,
+            in_use,
+            removed_defaults,
+        } => {
             apply_accounts(&logins, &in_use);
             let accounts: Vec<pm_store::Account> = logins
                 .iter()
                 .map(|login| (login.agent.clone(), login.id.clone(), login.name.clone()))
                 .collect();
-            let _ = pm_store::save_accounts(&accounts, &in_use);
+            let _ = pm_store::save_accounts(&accounts, &in_use, &removed_defaults);
             Response::Done
         }
         Request::Accounts => {
-            let (accounts, in_use) = pm_store::load_accounts();
+            let (accounts, in_use, removed_defaults) = pm_store::load_accounts();
             Response::Accounts {
                 logins: accounts
                     .into_iter()
                     .map(|(agent, id, name)| pm_protocol::Login { agent, id, name })
                     .collect(),
                 in_use,
+                removed_defaults,
             }
         }
         Request::Projects => match pm_store::load_projects() {
@@ -990,6 +995,13 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         Request::SignInSession { session } => sign_in_session(core, connection, session),
         Request::SaveKey { agent, key, login } => match agent_named(&agent) {
             Some(agent) => save_key(agent, key.as_deref(), login.as_deref()),
+            None => failed(format!("no agent is called {agent}")),
+        },
+        Request::SignOut { agent } => match agent_named(&agent) {
+            Some(agent) => match agent.sign_out() {
+                Ok(()) => Response::Done,
+                Err(error) => failed(error),
+            },
             None => failed(format!("no agent is called {agent}")),
         },
         Request::SignIn { agent, login } => match agent_named(&agent) {

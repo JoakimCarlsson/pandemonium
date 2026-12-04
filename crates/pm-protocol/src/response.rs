@@ -261,6 +261,9 @@ pub enum Response {
         logins: Vec<crate::Login>,
         /// The login in use for each agent, as agent and login id.
         in_use: Vec<(String, String)>,
+        /// The agents whose default account the reader removed, by id.
+        #[serde(default)]
+        removed_defaults: Vec<String>,
     },
     /// The sessions the server holds.
     Sessions {

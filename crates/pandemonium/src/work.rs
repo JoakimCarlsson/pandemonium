@@ -1175,11 +1175,12 @@ impl Work {
         }
     }
 
-    /// Points the agents of the server on this machine at the folder of the login in use for each.
+    /// Points the agents of the server on this machine at the folder of the login in use for each, and has it keep the logins and the agents whose default account was removed.
     pub fn set_accounts(
         &mut self,
         logins: &[(String, String, String)],
         in_use: &[(String, String)],
+        removed_defaults: &[String],
     ) {
         let logins = logins
             .iter()
@@ -1194,6 +1195,7 @@ impl Work {
             Request::SetAccounts {
                 logins,
                 in_use: in_use.to_vec(),
+                removed_defaults: removed_defaults.to_vec(),
             },
             Pending::Nothing,
         );
@@ -1897,7 +1899,11 @@ impl Work {
                     Request::FetchBytes { url: address },
                     Pending::Figure(key),
                 ),
-                Outgoing::Accounts { logins, in_use } => self.set_accounts(&logins, &in_use),
+                Outgoing::Accounts {
+                    logins,
+                    in_use,
+                    removed_defaults,
+                } => self.set_accounts(&logins, &in_use, &removed_defaults),
                 Outgoing::SignInSession { session } => self.ask_session(
                     session,
                     |session| Request::SignInSession { session },
@@ -1913,6 +1919,15 @@ impl Work {
                                 login: login.clone(),
                             },
                             Pending::SignIn(agent, login),
+                        );
+                    }
+                }
+                Outgoing::SignOut { agent } => {
+                    if let Some(id) = self.agent_id(agent) {
+                        self.ask(
+                            &None,
+                            Request::SignOut { agent: id },
+                            Pending::SignIn(agent, None),
                         );
                     }
                 }

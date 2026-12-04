@@ -141,6 +141,9 @@ pub enum Request {
         logins: Vec<Login>,
         /// The login in use for each agent, as agent and login id.
         in_use: Vec<(String, String)>,
+        /// The agents whose default account the reader removed, by id.
+        #[serde(default)]
+        removed_defaults: Vec<String>,
     },
     /// Has one session run as a login, leaving every other session and the login new sessions start with as they are.
     SetSessionAccount {
@@ -1361,6 +1364,11 @@ pub enum Request {
         /// The added account the key belongs to, by id, or nothing for the agent's own login.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<String>,
+    },
+    /// Signs the agent out of its default login, forgetting the login or key kept for it in the harness's own folder.
+    SignOut {
+        /// The agent, by its id.
+        agent: String,
     },
     /// Answers the trust request a session's agent made. A verdict that is recorded for the repository, `Always` or `Reject`, also answers the requests the server's other sessions of the same repository are waiting on.
     Trust {

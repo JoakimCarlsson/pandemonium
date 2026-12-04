@@ -207,12 +207,13 @@ pub fn cache_directory() -> Option<PathBuf> {
 /// A named login of an agent kept apart from the others: the agent, the folder name it is kept under and what it is called.
 pub type Account = (String, String, String);
 
-/// The accounts saved by [`save_accounts`] and, for each agent, the one in use, if any.
-pub fn load_accounts() -> (Vec<Account>, Vec<(String, String)>) {
+/// The accounts saved by [`save_accounts`], for each agent the one in use, if any, and the agents whose default account was removed.
+pub fn load_accounts() -> (Vec<Account>, Vec<(String, String)>, Vec<String>) {
     let mut accounts = Vec::new();
     let mut selected = Vec::new();
+    let mut removed = Vec::new();
     let Some(contents) = load_text("account-list") else {
-        return (accounts, selected);
+        return (accounts, selected, removed);
     };
     for line in contents.lines() {
         let mut parts = line.split('\t');
@@ -223,14 +224,23 @@ pub fn load_accounts() -> (Vec<Account>, Vec<(String, String)>) {
             (Some("selected"), Some(agent), Some(id), _) => {
                 selected.push((agent.to_owned(), id.to_owned()));
             }
+            (Some("removed-default"), Some(agent), _, _) => removed.push(agent.to_owned()),
             _ => {}
         }
     }
-    (accounts, selected)
+    (accounts, selected, removed)
 }
 
-/// Saves `accounts` and the `selected` one of each agent, makes sure each account has a private folder, and deletes the folder of one that is no longer listed.
-pub fn save_accounts(accounts: &[Account], selected: &[(String, String)]) -> io::Result<()> {
+/// Saves `accounts`, the `selected` one of each agent and the agents whose default account was `removed`, makes sure each account has a private folder, and deletes the folder of one that is no longer listed.
+///
+/// # Errors
+///
+/// Fails when an account's folder cannot be made or the list cannot be written.
+pub fn save_accounts(
+    accounts: &[Account],
+    selected: &[(String, String)],
+    removed: &[String],
+) -> io::Result<()> {
     forget_unlisted_accounts(accounts);
     let mut contents = String::new();
     for (agent, id, name) in accounts {
@@ -239,6 +249,9 @@ pub fn save_accounts(accounts: &[Account], selected: &[(String, String)]) -> io:
     }
     for (agent, id) in selected {
         contents.push_str(&format!("selected\t{agent}\t{id}\n"));
+    }
+    for agent in removed {
+        contents.push_str(&format!("removed-default\t{agent}\n"));
     }
     save_text("account-list", &contents)
 }

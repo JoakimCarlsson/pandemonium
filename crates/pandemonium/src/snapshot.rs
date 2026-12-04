@@ -3536,6 +3536,7 @@ impl Shot {
                 Screen::Workspace(state.with_accounts(
                     vec![(agent, "a1".to_owned(), "work@example.com".to_owned())],
                     Vec::new(),
+                    Vec::new(),
                 ))
             }
             Self::Quitting => Screen::Workspace(workspace().close_asked()),
@@ -4544,6 +4545,7 @@ impl Shot {
                             (agent.clone(), "a2".to_owned(), "Account 2".to_owned()),
                         ],
                         vec![(agent, "a1".to_owned())],
+                        Vec::new(),
                     )
                     .with_identity(
                         0,

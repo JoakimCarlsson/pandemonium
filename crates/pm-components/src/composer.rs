@@ -281,15 +281,19 @@ fn spoken(state: &WorkspaceState, login: Option<&str>) -> String {
 fn account_menu(state: &WorkspaceState) {
     let used = state.login_in_use();
     let logins = state.logins_here();
-    let mut menu = Popover::new()
-        .width(MENU_WIDTH)
-        .heading("Account", None)
-        .row(
-            state.default_account().unwrap_or("Not signed in"),
+    let mut menu = Popover::new().width(MENU_WIDTH).heading("Account", None);
+    if let Some(default) = state.default_account().filter(|_| {
+        !state
+            .agent_id()
+            .is_some_and(|agent| state.removed_defaults.contains(&agent))
+    }) {
+        menu = menu.row(
+            default,
             &spoken(state, None),
             used.is_none(),
             Target::Composer(ComposerEvent::AccountRow(0)),
         );
+    }
     for (position, (id, name)) in logins.iter().enumerate() {
         menu = menu.row(
             name,
