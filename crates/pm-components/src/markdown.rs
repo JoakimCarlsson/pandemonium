@@ -363,7 +363,7 @@ impl Layout<'_> {
                 "This diagram could not be drawn.",
                 width,
             ),
-            Block::Code { text, .. } => self.code(text, width),
+            Block::Code { language, text } => self.code(language, text, width),
             Block::Quote(blocks) => {
                 let inset = theme::sp(QUOTE_INDENT / 4.0 - 0.5);
                 rustle::row_arranged(
@@ -533,26 +533,51 @@ impl Layout<'_> {
         );
     }
 
-    /// Emits a block of code in a bordered box, its long lines broken to fit `width`, all its
-    /// lines set as one text.
+    /// Emits a block of code written in `language` in a bordered box, its long lines broken
+    /// to fit `width`, all its lines set as one text, coloured as the grammar of `language`
+    /// reads it when one is loaded.
     #[track_caller]
-    fn code(&mut self, source: &str, width: f32) {
+    fn code(&mut self, language: &str, source: &str, width: f32) {
         let kind = theme::mono_style(self.pixels - 1, 1.6).color(theme::color(Role::Text));
         let room = width - 30.0;
-        let mut lines = Vec::new();
-        for source_line in source.split('\n') {
-            let expanded = source_line.replace('\t', "    ");
-            for piece in rustle::wrap_at_spaces(&expanded, &kind, room) {
-                lines.push(expanded[piece.start..piece.end].to_owned());
+        let expanded = source.replace('\t', "    ");
+        let mut content = String::new();
+        let mut pieces = Vec::new();
+        let mut line_start = 0;
+        for line in expanded.split('\n') {
+            for piece in rustle::wrap_at_spaces(line, &kind, room) {
+                if !content.is_empty() {
+                    content.push('\n');
+                }
+                pieces.push((
+                    line_start + piece.start..line_start + piece.end,
+                    content.len(),
+                ));
+                content.push_str(&line[piece.start..piece.end]);
+            }
+            line_start += line.len() + 1;
+        }
+        let mut builder = rustle::AnnotatedStringBuilder::new();
+        builder.append(&content);
+        for (range, role) in crate::code_colours::colours(language, &expanded).iter() {
+            for (piece, at) in &pieces {
+                let (low, high) = (range.start.max(piece.start), range.end.min(piece.end));
+                if low < high {
+                    builder.add_style(
+                        rustle::SpanStyle::new().color(theme::color(*role)),
+                        at + low - piece.start,
+                        at + high - piece.start,
+                    );
+                }
             }
         }
-        let content = lines.join("\n");
+        let text = builder.to_annotated_string();
         CodeBox::new(move || {
-            rustle::basic_text(
+            rustle::basic_text_annotated(
                 Modifier::new().padding_xy(theme::sp(3.5), 0.0),
-                content,
+                &text,
                 kind,
-                TextOverflow::Ellipsis,
+                &std::collections::HashMap::new(),
             );
         })
         .max_height(UNCUT)
@@ -574,12 +599,12 @@ impl Layout<'_> {
                     Arrangement::SpacedBy(theme::sp(1.5)),
                     Alignment::Start,
                     || {
-                        self.code(source, width);
+                        self.code("", source, width);
                         line(failed, pixels - 2, 1.4, Role::Subtle);
                     },
                 );
             }
-            None => self.code(source, width),
+            None => self.code("", source, width),
         }
     }
 

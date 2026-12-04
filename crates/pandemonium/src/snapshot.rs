@@ -3270,7 +3270,10 @@ impl Shot {
                 ))
             }
             Self::LanguageOffer => Screen::Workspace(language_offer()),
-            Self::MarkdownPreview => Screen::Workspace(previewed("README.md")),
+            Self::MarkdownPreview => {
+                load_installed_grammar("bash");
+                Screen::Workspace(previewed("README.md"))
+            }
             Self::VectorPreview => Screen::Workspace(previewed("assets/logo.svg")),
             Self::PicturePreview => Screen::Workspace(previewed("assets/screenshot.png")),
             Self::SoftWrap => {

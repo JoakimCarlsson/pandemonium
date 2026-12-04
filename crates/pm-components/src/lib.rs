@@ -60,6 +60,7 @@ pub mod chats;
 pub mod checkbox;
 pub mod choices;
 pub mod code_box;
+mod code_colours;
 pub mod code_pointing;
 pub mod code_view;
 pub mod color_picker;

@@ -157,6 +157,7 @@ impl WorkspaceState {
 
     /// The state after the grammar of `language` was loaded: every open file written in it that is not parsed yet is parsed.
     pub fn with_grammar(mut self, language: &str) -> Self {
+        crate::code_colours::grammar_loaded();
         let Some(grammar) = pm_treesitter::registry::called(language) else {
             return self;
         };
