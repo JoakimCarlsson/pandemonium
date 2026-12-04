@@ -2312,12 +2312,6 @@ impl Work {
                             self.served.push((host.clone(), url, owner));
                         }
                     }
-                    Incoming::SessionServing { session, url } => {
-                        if is_served_address(&url) {
-                            let owner = self.positions.get(&(host.clone(), session)).copied();
-                            self.served.push((host.clone(), url, owner));
-                        }
-                    }
                     Incoming::Debug {
                         debug,
                         view,

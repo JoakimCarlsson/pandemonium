@@ -36,7 +36,6 @@ mod releases;
 mod rewind;
 mod scan;
 mod serving;
-mod session_servers;
 mod session_tools;
 mod sessions;
 mod tasks;

@@ -93,17 +93,10 @@ pub enum ServerMessage {
         /// The shell.
         terminal: u64,
     },
-    /// A program started in a shell serves a web page on a port of the server's machine, as the shell's output says and the port bears out.
+    /// A program started in a shell serves a web page on a port of the server's machine, as the shell's output says and the port listening bears out.
     TerminalServing {
         /// The shell.
         terminal: u64,
-        /// The address of the page, as the server's machine knows it.
-        url: String,
-    },
-    /// A program of a session serves a web page on a port of the server's machine, found by watching the ports and which processes listen on them.
-    SessionServing {
-        /// The session.
-        session: u64,
         /// The address of the page, as the server's machine knows it.
         url: String,
     },

@@ -9,7 +9,7 @@ use pm_protocol::ServerMessage;
 
 use super::*;
 
-/// A web server started in a shell is announced to the connection watching the shell, once it listens and answers with a page.
+/// A web server started in a shell is announced to the connection watching the shell once it listens.
 #[test]
 fn announces_a_page_a_shell_serves() {
     if std::process::Command::new("python3")

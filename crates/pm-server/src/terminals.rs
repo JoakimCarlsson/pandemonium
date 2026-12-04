@@ -280,7 +280,7 @@ impl Terminal {
         }
     }
 
-    /// Waits for the port of `found` to listen, which it did not when the command began, and tells the connections watching when it answers with a web page.
+    /// Waits for the port of `found` to listen, which it did not when the command began, and then tells the connections watching; the port itself is never sent a request.
     fn confirm(&self, number: u64, epoch: u64, found: &Found) {
         for attempt in 0..CONFIRMS {
             if attempt > 0 {
@@ -298,10 +298,7 @@ impl Terminal {
                         return;
                     }
                     if serving::listening_ports().is_some_and(|now| now.contains(&found.port)) {
-                        if serving::serves_page(found.port)
-                            && self.watch.lock().is_ok_and(|watch| watch.epoch == epoch)
-                            && serving::claim(found.port)
-                        {
+                        if self.watch.lock().is_ok_and(|watch| watch.epoch == epoch) {
                             self.announce(number, &found.url);
                         }
                         return;

@@ -326,20 +326,16 @@ focused again when the window comes back.
 When a program started in a shell serves a web page, the browser opens on it.
 The server that runs the shell finds the page (`crates/pm-server/src/serving.rs`,
 wired into `terminals.rs`), so it works for remote projects too, and tells the
-window with `terminal_serving`. It takes four agreeing signals:
+window with `terminal_serving`. It takes three agreeing signals:
 
 1. a line of the shell's output holds a bare `http://` address of a local port,
    such as vite's `Local: http://localhost:5173/`;
 2. the port was not listening when the reader last pressed Enter in that shell;
-3. the port listens now (`/proc/net/tcp` on Linux, `lsof` elsewhere);
-4. `GET /` on it answers with an HTML document that is not a redirect, a 404 or
-   a browser debugger's discovery endpoint.
+3. the port listens now (`/proc/net/tcp` on Linux, `lsof` elsewhere).
 
-A program that no shell shows the server, such as a dev server an agent starts
-with its own tools, is found by watching the ports: when one starts to listen,
-the server looks for the program that holds it, and when that program works in a
-session's folder and the port answers with a page, the
-window is told with `session_serving`.
+The port is never sent a request, and programs that no shell of
+the window shows, such as servers started in another terminal, are left alone.
+An agent's browser tools still open any local page it asks for.
 
 The window then opens the browser on the address, or sends an open browser to
 it, over the same SSH forward as any other page of that machine. It happens

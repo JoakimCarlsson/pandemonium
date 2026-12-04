@@ -1456,7 +1456,6 @@ keeps its own emulator for them.
 { "type": "terminal_output", "terminal": 1, "offset": 0, "data": "<base64>" }
 { "type": "terminal_exited", "terminal": 1 }
 { "type": "terminal_serving", "terminal": 1, "url": "http://localhost:5173/" }
-{ "type": "session_serving", "session": 3, "url": "http://localhost:5173/" }
 ```
 
 - `terminal_output`: bytes the shell printed. `offset` is how many bytes it had
@@ -1474,21 +1473,11 @@ keeps its own emulator for them.
   program started in it serves a web page. The server finds one when a line of
   output holds a bare `http://` address of a local port (`localhost`,
   `127.0.0.1`, `0.0.0.0` or `[::1]`, with no path), the port was not listening
-  when the reader last pressed Enter in that shell and is now, and a request for
-  `/` on it answers with an HTML document that is not a redirect, a 404 or the
-  discovery endpoint of a browser's debugger. It is sent once for each address a
+  when the reader last pressed Enter in that shell and is now. The port is never
+  sent a request. It is sent once for each address a
   command prints. `url` is the address on the server's machine, so a client
   carries it to that machine's port as it does for any page. A shell in a dev
   container is not seen, since its ports are the container's.
-- `session_serving` is sent to every client when a program that works in the
-  folder of a session starts to listen on a port and the port answers with a web page as above. This finds what an agent
-  starts with its own tools, which no shell shows the server. The server looks
-  at the listening ports once a second and ignores what listened when it
-  started; a program that works elsewhere is not the session's, even when a
-  shell of the session started it. A port that stops listening is forgotten, so the page is announced
-  again when a program listens on it again. A page is announced once, whether a
-  shell or this found it first. The program is matched to a session on Linux
-  through the sockets of `/proc`, elsewhere through `lsof`.
 - `terminal_input` carries what a terminal sends the shell for a key or a paste
   (`"\r"` for Enter, `"\u001b[A"` for the up arrow), and the answers an
   emulator gives to the shell's queries.
