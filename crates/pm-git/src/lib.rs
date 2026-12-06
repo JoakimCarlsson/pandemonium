@@ -11,6 +11,7 @@ mod conflict;
 mod file_log;
 mod github;
 mod graph;
+mod line_counts;
 mod multirepo;
 mod operation;
 mod places;
@@ -854,11 +855,7 @@ fn own_changes(directory: &Path) -> Vec<Change> {
         };
         let untracked = index == '?';
         let conflicted = unmerged(index, tree);
-        let (added, removed) = if untracked {
-            (lines_of(&directory.join(path)), 0)
-        } else {
-            counted.get(path).copied().unwrap_or_default()
-        };
+        let (added, removed) = counted.get(path).copied().unwrap_or_default();
         let side = |mark: char| (!matches!(mark, ' ' | '!')).then_some(mark);
         let (index_side, worktree_side) = if untracked {
             (None, Some('?'))
@@ -882,6 +879,15 @@ fn own_changes(directory: &Path) -> Vec<Change> {
             removed,
             lazy: true,
         });
+    }
+    let fresh: Vec<&str> = found
+        .iter()
+        .filter(|change| change.untracked)
+        .map(|change| change.path.as_str())
+        .collect();
+    let mut lines = line_counts::line_counts(directory, &fresh).into_iter();
+    for change in found.iter_mut().filter(|change| change.untracked) {
+        change.added = lines.next().unwrap_or_default();
     }
     found
 }
@@ -911,18 +917,6 @@ fn counts(directory: &Path) -> std::collections::HashMap<String, (usize, usize)>
             ))
         })
         .collect()
-}
-
-/// How many lines the file at `path` has, or none when it is not text.
-fn lines_of(path: &Path) -> usize {
-    let Ok(held) = fs::read(path) else {
-        return 0;
-    };
-    if held.iter().take(8000).any(|byte| *byte == 0) {
-        return 0;
-    }
-    let breaks = held.iter().filter(|byte| **byte == b'\n').count();
-    breaks + usize::from(held.last().is_some_and(|last| *last != b'\n'))
 }
 
 /// How many lines `diff` puts in and takes out.

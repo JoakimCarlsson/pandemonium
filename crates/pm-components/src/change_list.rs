@@ -93,10 +93,9 @@ fn staged_box(change: &Change, id: Target) {
         .build();
 }
 
-/// Emits the heading above the files of `group` in `repository`, and the box that stages them all: none of them, all of them or some.
+/// Emits the heading above `files`, the positions in `changes` of the files of `group`, and the box that stages them all: none of them, all of them or some.
 #[track_caller]
-fn heading(changes: &[Change], group: Group, repository: Option<&str>) {
-    let files = members(changes, group, repository);
+fn heading(changes: &[Change], group: Group, files: &[usize]) {
     let staged = files
         .iter()
         .filter(|&&index| changes[index].fully_staged())
@@ -412,50 +411,73 @@ fn folder_row(
     });
 }
 
-/// Emits the rows of `entries` and of everything in their open folders, `depth` levels down; `counter` numbers the folders across the groups as [`folder_table`] does.
-fn rows_of(
+/// One row of the changes list: a group's heading, a folder or a file.
+enum Row<'a> {
+    /// The heading of the group at this place among [`Groups`].
+    Heading(usize),
+    /// A folder of a group's tree.
+    Folder {
+        /// The folder.
+        folder: &'a Folder,
+        /// The positions in the changes of the files of its group.
+        files: &'a [usize],
+        /// Its place among every group's folders, which is what its row answers to.
+        position: usize,
+        /// How many levels down it is.
+        depth: usize,
+        /// Whether it is open.
+        open: bool,
+    },
+    /// A file of a group's tree.
+    File {
+        /// Its position among the changes.
+        at: usize,
+        /// What it is called.
+        name: &'a str,
+        /// How many levels down it is.
+        depth: usize,
+    },
+}
+
+/// Adds to `rows` the rows of `entries` and of everything in their open folders, `depth` levels down; `counter` numbers the folders across the groups as [`folder_table`] does.
+fn rows_of<'a>(
     state: &WorkspaceState,
-    session: &Session,
-    entries: &[Entry],
+    entries: &'a [Entry],
     group: Group,
-    files: &[usize],
+    files: &'a [usize],
     depth: usize,
     counter: &mut usize,
+    rows: &mut Vec<Row<'a>>,
 ) {
     for entry in entries {
         match entry {
-            Entry::File { name, index } => {
-                let at = files[*index];
-                rustle::key(at, || {
-                    file_row(state, &session.changes[at], at, name, depth)
-                });
-            }
+            Entry::File { name, index } => rows.push(Row::File {
+                at: files[*index],
+                name,
+                depth,
+            }),
             Entry::Folder(folder) => {
                 let position = *counter;
                 *counter += 1;
                 let open = !state
                     .closed_folders
                     .contains(&fold_key(group, &folder.path));
-                rustle::key(("folder", position), || {
-                    folder_row(
-                        &session.changes,
-                        &session.standings,
-                        folder,
-                        files,
-                        position,
-                        depth,
-                        open,
-                    )
+                rows.push(Row::Folder {
+                    folder,
+                    files,
+                    position,
+                    depth,
+                    open,
                 });
                 if open {
                     rows_of(
                         state,
-                        session,
                         &folder.entries,
                         group,
                         files,
                         depth + 1,
                         counter,
+                        rows,
                     );
                 } else {
                     *counter += folders(&folder.entries).len();
@@ -466,20 +488,51 @@ fn rows_of(
 }
 
 /// The groups of the changes of `session` in the repository the panel works on that have
-/// files, in the order they are listed, each with its files, their tree and the number its
-/// first folder is counted from.
+/// files, in the order they are listed, each with its files and their tree.
 pub struct Groups {
-    /// Each group that has files, its files by position among the changes, their tree and the
-    /// number of its first folder among every group's folders.
-    groups: Vec<(Group, Vec<usize>, Vec<Entry>, usize)>,
+    /// Each group that has files, its files by position among the changes and their tree.
+    groups: Vec<(Group, Vec<usize>, Vec<Entry>)>,
+}
+
+thread_local! {
+    /// The groups built last, with the fingerprint of what they were built from, so composing the panel again over the same changes builds no tree.
+    static LAST_GROUPS: std::cell::RefCell<Option<(u64, std::rc::Rc<Groups>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What the groups of `changes` in `repository` are built from, hashed: each file's path, the group it falls in, the repository it is in and how a moved submodule is labelled.
+fn fingerprint(changes: &[Change], repository: Option<&str>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    repository.hash(&mut hasher);
+    changes.len().hash(&mut hasher);
+    for change in changes {
+        change.path.hash(&mut hasher);
+        change.untracked.hash(&mut hasher);
+        change.conflicted.hash(&mut hasher);
+        change.submodule.hash(&mut hasher);
+        change.repository.hash(&mut hasher);
+        change
+            .moved
+            .as_ref()
+            .map(|moved| (&moved.from, &moved.to))
+            .hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 impl Groups {
     /// The groups of the changes of `session` that have files, in the repository of `state`'s
-    /// panel.
-    pub fn of(state: &WorkspaceState, session: &Session) -> Self {
+    /// panel; the ones built last when the files and their groups are the same.
+    pub fn of(state: &WorkspaceState, session: &Session) -> std::rc::Rc<Self> {
         let repository = state.git.repository.as_deref();
-        let mut counter = 0;
+        let stamp = fingerprint(&session.changes, repository);
+        if let Some(held) = LAST_GROUPS.with_borrow(|last| {
+            last.as_ref()
+                .filter(|(held, _)| *held == stamp)
+                .map(|(_, groups)| groups.clone())
+        }) {
+            return held;
+        }
         let groups = Group::ALL
             .into_iter()
             .filter_map(|group| {
@@ -488,34 +541,96 @@ impl Groups {
                     return None;
                 }
                 let entries = tree(&session.changes, &files, repository);
-                let first = counter;
-                counter += folders(&entries).len();
-                Some((group, files, entries, first))
+                Some((group, files, entries))
             })
             .collect();
-        Self { groups }
+        let built = std::rc::Rc::new(Self { groups });
+        LAST_GROUPS.set(Some((stamp, built.clone())));
+        built
     }
 
-    /// How many groups have files.
+    /// Every row the list shows, top to bottom: each group's heading over the rows of its tree,
+    /// leaving out what is inside folded folders.
+    pub fn rows(&self, state: &WorkspaceState) -> Rows<'_> {
+        let mut rows = Vec::new();
+        let mut counter = 0;
+        for (place, (group, files, entries)) in self.groups.iter().enumerate() {
+            rows.push(Row::Heading(place));
+            rows_of(state, entries, *group, files, 0, &mut counter, &mut rows);
+        }
+        Rows { groups: self, rows }
+    }
+}
+
+/// The rows of [`Groups`] in the order the list shows them, so a lazy list composes only the
+/// rows in view.
+pub struct Rows<'a> {
+    /// The groups the rows are of.
+    groups: &'a Groups,
+    /// The rows, top to bottom.
+    rows: Vec<Row<'a>>,
+}
+
+/// What a row of [`Rows`] is told apart by, so what a row remembers follows it while rows above it come and go.
+#[derive(Hash)]
+pub enum RowKey {
+    /// The heading of a group.
+    Heading(usize),
+    /// A folder, by its place among every group's folders.
+    Folder(usize),
+    /// A file, by its position among the changes.
+    File(usize),
+}
+
+impl Rows<'_> {
+    /// How many rows there are.
     pub fn len(&self) -> usize {
-        self.groups.len()
+        self.rows.len()
     }
 
-    /// Whether no group has files.
+    /// Whether there are no rows.
     pub fn is_empty(&self) -> bool {
-        self.groups.is_empty()
+        self.rows.is_empty()
     }
 
-    /// Emits the group at `place` of those that have files: its heading over the rows of its
-    /// tree.
+    /// What the row at `place` is told apart by.
+    pub fn key(&self, place: usize) -> RowKey {
+        match self.rows.get(place) {
+            Some(Row::Folder { position, .. }) => RowKey::Folder(*position),
+            Some(Row::File { at, .. }) => RowKey::File(*at),
+            Some(Row::Heading(group)) => RowKey::Heading(*group),
+            None => RowKey::Heading(usize::MAX),
+        }
+    }
+
+    /// Emits the row at `place`.
     #[track_caller]
     pub fn emit(&self, state: &WorkspaceState, session: &Session, place: usize) {
-        let Some((group, files, entries, first)) = self.groups.get(place) else {
-            return;
-        };
-        let repository = state.git.repository.as_deref();
-        let mut counter = *first;
-        heading(&session.changes, *group, repository);
-        rows_of(state, session, entries, *group, files, 0, &mut counter);
+        match self.rows.get(place) {
+            Some(Row::Heading(group)) => {
+                if let Some((group, files, _)) = self.groups.groups.get(*group) {
+                    heading(&session.changes, *group, files);
+                }
+            }
+            Some(Row::Folder {
+                folder,
+                files,
+                position,
+                depth,
+                open,
+            }) => folder_row(
+                &session.changes,
+                &session.standings,
+                folder,
+                files,
+                *position,
+                *depth,
+                *open,
+            ),
+            Some(Row::File { at, name, depth }) => {
+                file_row(state, &session.changes[*at], *at, name, *depth)
+            }
+            None => {}
+        }
     }
 }

@@ -41,28 +41,22 @@ pub const WIDTH: f32 = 380.0;
 pub const WIDTHS: (f32, f32) = (260.0, 760.0);
 
 /// Emits the panel's list of the changes of `session` as a lazy list that scrolls them,
-/// composing only the groups in view: each group that has files under its heading, or a line
+/// composing only the rows in view: each group that has files under its heading, or a line
 /// saying there are none.
 fn changes_list(state: &WorkspaceState, session: &Session) {
     let groups = change_list::Groups::of(state, session);
+    let rows = groups.rows(state);
     let none = session.changes.is_empty();
-    let count = groups.len() + usize::from(none);
+    let count = rows.len() + usize::from(none);
     rustle::lazy_list_with(
         Modifier::new().fill_max_width().weight(1.0),
         &state.tree_scroll,
         rustle::LazyContent::new().padding_each(theme::sp(1), theme::sp(1)),
         count,
-        |index| index,
-        |index| {
-            rustle::column_arranged(
-                Modifier::new().fill_max_width(),
-                Arrangement::Start,
-                Alignment::Start,
-                || match index < groups.len() {
-                    true => groups.emit(state, session, index),
-                    false => nothing("No uncommitted changes."),
-                },
-            );
+        |index| rows.key(index),
+        |index| match index < rows.len() {
+            true => rows.emit(state, session, index),
+            false => nothing("No uncommitted changes."),
         },
     );
 }
