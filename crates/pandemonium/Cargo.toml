@@ -21,7 +21,7 @@ pm-components.workspace = true
 pm-pages.workspace = true
 pm-git.workspace = true
 pm-store.workspace = true
-rfd = "0.17.2"
+rfd = "0.18"
 pm-protocol.workspace = true
 pm-client.workspace = true
 pm-ssh.workspace = true
@@ -32,13 +32,13 @@ pm-treesitter.workspace = true
 pm-lsp.workspace = true
 pm-editor.workspace = true
 pm-config.workspace = true
-mermaid-svg = "0.7.0"
-latex-rust = "2.1.1"
+mermaid-svg = "0.8"
+latex-rust = "3"
 pm-transport.workspace = true
 pm-browser = { path = "../pm-browser" }
 pm-update.workspace = true
 pm-vim.workspace = true
-rustle = { git = "https://github.com/JoakimCarlsson/rustle", tag = "0.1.6" }
+rustle = { git = "https://github.com/JoakimCarlsson/rustle", tag = "0.1.7", version = "0.1.7" }
 pm-buffer.workspace = true
 mimalloc = "0.1.52"
 
