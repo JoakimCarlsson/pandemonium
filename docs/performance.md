@@ -376,13 +376,25 @@ projects, milliseconds from process start (three runs each):
 With two unreachable `ssh://` projects added, the warm first frame was 252-337
 before and 231-246 after.
 
-The GPU opens on its own thread, started before rustle's event loop. The window
-builds its first scene while it opens, so the device is ready by the time the
-scene is. The instance asks only for the primary graphics interfaces (Vulkan,
-Metal, DX12), so no OpenGL, Mesa or LLVM driver is loaded. Together these took
-the first frame from about 215 ms to 105-127 ms and resident memory from about
-353 MB to about 212 MB on the test machine, where 77 MB of what remains is the
-GPU vendor's shader compiler.
+Rustle opens the GPU (the primary graphics interfaces only: Vulkan, Metal,
+DX12, so no OpenGL, Mesa or LLVM driver is loaded) and loads the system's
+fonts on threads of its own as its event loop starts. The window is made
+without a renderer: its first frame is composed and laid out while the GPU
+opens, and the renderer is made, on the device opened ahead, when the frame is
+first drawn. `first-frame-presented` is reported when rustle has handed the
+first frame to the GPU.
+
+Measured with the `local` channel's release build and its real data, the
+server already running, milliseconds from `main` (seven runs each):
+
+| Phase | Before | After |
+| --- | --- | --- |
+| First frame presented | 223-247 | 103-118 |
+| Sessions listed | 236-260 | 114-129 |
+
+On the test machine (NVIDIA, Wayland) opening the Vulkan instance and device
+takes about 95 ms and the first composition and layout about 55 ms; the two
+now overlap, so the first frame waits on the slower of them.
 
 ## Idle and streaming
 

@@ -854,8 +854,9 @@ impl App {
     }
 
     /// Notes a frame rustle drew taking `timing`, so the app is caught up with it when it
-    /// is next woken.
+    /// is next woken, and reports the first one as on screen when startup is measured.
     pub(super) fn frame_drawn(&mut self, timing: rustle::FrameTiming) {
+        crate::startup::frame_presented();
         self.frame_composed();
         self.timings.frame(timing);
     }
@@ -885,7 +886,6 @@ impl App {
         let restored = Self::restored_focus(&mut self.refocus, &self.focus, self.work.resuming());
         self.shell.set_restored(restored);
         crate::startup::scene_painted();
-        crate::startup::frame_presented();
         self.place_completion();
         self.place_signature();
         self.note_conversation(true);
