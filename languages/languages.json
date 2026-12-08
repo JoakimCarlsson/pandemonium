@@ -954,7 +954,7 @@
       "server": "rust-analyzer",
       "files": {
         "brackets.scm": "914f67dd435081dc1e4744104acda3ddc62c8dce73706f1117223c488b9de5e7",
-        "config.toml": "b11e264e429db2049b64ec46224858ee03ec49f84c72a31ab6629de872899c2f",
+        "config.toml": "64d395ee8b5937f63750eff03b02bbae579c4575627ce8e430b99e6c2ffaba7c",
         "debugger.scm": "7276ffc02697743eeaa7d82929adf3a3964144d03f166c4514e7ed605c61a8c9",
         "highlights.scm": "48a60820fe574a37494db0f7decb2fbf586235be9d5110557b7c37c710256277",
         "icon.svg": "641040fc553ae4db835a47b49fd2690dcc9fadc84da024e3fc63c4322e3d11be",

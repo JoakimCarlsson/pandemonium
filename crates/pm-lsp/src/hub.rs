@@ -165,15 +165,12 @@ pub struct Hub {
     environment: Environment,
     /// The folders besides a project's own its servers work on.
     neighbours: Mutex<Neighbours>,
-    /// When each server, by project and spec id, was last started again after being killed.
-    revived: Mutex<HashMap<(PathBuf, String), Instant>>,
+    /// The servers, by project and spec id, that were started again once after being killed; one killed again stays stopped until restarted by hand, so that a server that cannot fit in its memory does not take the machine's memory over and over.
+    revived: Mutex<std::collections::HashSet<(PathBuf, String)>>,
 }
 
 /// How often the servers are looked at for one that was killed.
 const LOOK_FOR_KILLED: Duration = Duration::from_secs(2);
-
-/// How long after a killed server was started again that it is left stopped if it is killed again, so that one that cannot fit in its memory is not started over and over.
-const REVIVE_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// How well `filter`, what a completion is matched by, matches the word `typed`: lower is better, nothing when it does not match.
 pub fn score(filter: &str, typed: &str) -> Option<u8> {
@@ -270,13 +267,13 @@ impl Hub {
             sink,
             environment,
             neighbours: Mutex::new(Arc::new(|_| Vec::new())),
-            revived: Mutex::new(HashMap::new()),
+            revived: Mutex::new(std::collections::HashSet::new()),
         });
         hub.revive_killed_servers();
         hub
     }
 
-    /// Starts a thread that, for as long as the hub lives, starts again each server that was killed, such as for going past its memory cap, moving its open files onto the new one; a server killed again within [`REVIVE_AGAIN_AFTER`] of that is left stopped.
+    /// Starts a thread that, for as long as the hub lives, starts again each server that was killed, such as for going past its memory cap, moving its open files onto the new one; a server killed again after that is left stopped.
     fn revive_killed_servers(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         let _ = std::thread::Builder::new()
@@ -318,15 +315,7 @@ impl Hub {
         };
         killed
             .into_iter()
-            .filter(|key| {
-                let due = revived
-                    .get(key)
-                    .is_none_or(|when| when.elapsed() >= REVIVE_AGAIN_AFTER);
-                if due {
-                    revived.insert(key.clone(), Instant::now());
-                }
-                due
-            })
+            .filter(|key| revived.insert(key.clone()))
             .collect()
     }
 
@@ -732,6 +721,13 @@ impl Hub {
                 .clone();
             match started {
                 Ok(server) if server.is_alive() => return Ok(server),
+                Ok(server) if server.why_stopped().is_some() => {
+                    return Err(format!(
+                        "{} stopped: {}",
+                        spec.command,
+                        server.why_stopped().unwrap_or_default()
+                    ));
+                }
                 outcome => {
                     if let Ok(mut servers) = self.servers.lock()
                         && servers

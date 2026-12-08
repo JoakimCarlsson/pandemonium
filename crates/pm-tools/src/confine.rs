@@ -19,7 +19,7 @@ const PAGE: u64 = 4096;
 /// How a process is confined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confinement {
-    /// One heavy helper, such as a language server or a debugger: capped at half the machine and stopped whole when it goes past that.
+    /// One heavy helper, such as a language server or a debugger: capped at a third of the machine, so that it is stopped by its own cap before the machine runs out and the kernel picks something else, and stopped whole when it goes past that.
     Helper,
     /// The server with everything it starts, agents, terminals and builds among them: capped below the machine's memory, and when it goes past that only the largest process in it is killed while the rest goes on.
     Server,
@@ -29,7 +29,7 @@ impl Confinement {
     /// The scope's memory cap in bytes for a machine with `total` bytes of memory.
     fn limit(self, total: u64) -> u64 {
         let share = match self {
-            Self::Helper => total / 2,
+            Self::Helper => total / 3,
             Self::Server => total / 100 * 85,
         };
         share.max(FLOOR) / PAGE * PAGE
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn caps_follow_the_machine() {
         let total = 32 << 30;
-        assert_eq!(Confinement::Helper.limit(total), 16 << 30);
+        assert_eq!(Confinement::Helper.limit(total), total / 3 / PAGE * PAGE);
         assert!(Confinement::Server.limit(total) > 27 << 30);
         assert_eq!(Confinement::Helper.limit(1 << 30), FLOOR);
         assert_eq!(Confinement::Server.limit(total + 1) % PAGE, 0);
