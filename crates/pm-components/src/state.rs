@@ -1687,6 +1687,8 @@ pub struct WorkspaceState {
     pub prompt_stash: std::collections::HashMap<usize, StashedPrompt>,
     /// The search of the review panel of every session but the one being worked in, by session.
     pub search_stash: std::collections::HashMap<usize, crate::project_search::ProjectSearch>,
+    /// What the review panel last knew of the repository of every session but the one being worked in, by session, so that coming back to one shows it at once instead of the repository left.
+    pub git_stash: std::collections::HashMap<usize, crate::git_controls::RepositoryView>,
     /// The tab being dragged to another pane, if one is.
     pub pane_drag: Option<crate::panes::PaneDrag>,
     /// Whether the menu of panes is open, hanging from its button.

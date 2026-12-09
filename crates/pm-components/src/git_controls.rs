@@ -175,6 +175,42 @@ impl Default for GitControls {
     }
 }
 
+/// What the review panel knows of the repository of one session's folder, kept aside while another session is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepositoryView {
+    /// The commits of the graph, newest first.
+    pub history: Vec<pm_git::Commit>,
+    /// Whether the folder is no repository but holds repositories side by side.
+    pub folder: bool,
+    /// What each checked out submodule has checked out.
+    pub submodule_heads: Vec<(String, String)>,
+    /// The submodule the panel works on, or nothing for the folder's own repository.
+    pub repository: Option<String>,
+}
+
+impl GitControls {
+    /// Takes what the panel knows of the open session's repository, leaving it knowing nothing.
+    pub(crate) fn take_repository(&mut self) -> RepositoryView {
+        RepositoryView {
+            history: std::mem::take(&mut self.history),
+            folder: std::mem::take(&mut self.folder),
+            submodule_heads: std::mem::take(&mut self.submodule_heads),
+            repository: self.repository.take(),
+        }
+    }
+
+    /// Makes `view` what the panel knows of the open session's repository, and forgets what was marked among the changes of the one before.
+    pub(crate) fn put_repository(&mut self, view: RepositoryView) {
+        self.history = view.history;
+        self.folder = view.folder;
+        self.submodule_heads = view.submodule_heads;
+        self.repository = view.repository;
+        self.marked = Vec::new();
+        self.selected = None;
+        self.gesture = None;
+    }
+}
+
 impl GitControls {
     /// The branches whose name holds what was typed, at most as many as the list shows.
     pub fn matching(&self) -> Vec<&String> {

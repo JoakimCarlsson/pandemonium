@@ -327,6 +327,8 @@ impl WorkspaceState {
                 .insert(before, std::mem::take(&mut self.panes));
             self.search_stash
                 .insert(before, std::mem::take(&mut self.project_search));
+            let repository = self.git.take_repository();
+            self.git_stash.insert(before, repository);
             let prompt = std::mem::replace(&mut self.prompt, crate::state::prompt_field(""));
             self.prompt_stash.insert(
                 before,
@@ -348,6 +350,10 @@ impl WorkspaceState {
         if let Some(search) = now.and_then(|now| self.search_stash.remove(&now)) {
             self.project_search = search;
         }
+        let repository = now
+            .and_then(|now| self.git_stash.remove(&now))
+            .unwrap_or_default();
+        self.git.put_repository(repository);
         if let Some((prompt, attachments, elements, captures)) =
             now.and_then(|now| self.prompt_stash.remove(&now))
         {
