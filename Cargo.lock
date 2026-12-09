@@ -3464,8 +3464,8 @@ dependencies = [
 
 [[package]]
 name = "omc-agent"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3484,8 +3484,8 @@ dependencies = [
 
 [[package]]
 name = "omc-auth"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -3501,8 +3501,8 @@ dependencies = [
 
 [[package]]
 name = "omc-context"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "dirs",
  "ignore",
@@ -3511,8 +3511,8 @@ dependencies = [
 
 [[package]]
 name = "omc-dap"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3524,8 +3524,8 @@ dependencies = [
 
 [[package]]
 name = "omc-diagnostics"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "dirs",
  "opentelemetry",
@@ -3542,8 +3542,8 @@ dependencies = [
 
 [[package]]
 name = "omc-extensions"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3558,8 +3558,8 @@ dependencies = [
 
 [[package]]
 name = "omc-hooks"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3581,8 +3581,8 @@ dependencies = [
 
 [[package]]
 name = "omc-mcp"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3600,8 +3600,8 @@ dependencies = [
 
 [[package]]
 name = "omc-memory"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "dirs",
  "omc-context",
@@ -3612,8 +3612,8 @@ dependencies = [
 
 [[package]]
 name = "omc-providers"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3634,8 +3634,8 @@ dependencies = [
 
 [[package]]
 name = "omc-script"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3649,8 +3649,8 @@ dependencies = [
 
 [[package]]
 name = "omc-session"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "async-trait",
  "dirs",
@@ -3676,8 +3676,8 @@ dependencies = [
 
 [[package]]
 name = "omc-tools"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "ast-grep-core",
  "ast-grep-language",
@@ -3715,8 +3715,8 @@ dependencies = [
 
 [[package]]
 name = "omc-wire"
-version = "0.1.10"
-source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.10#d90b0b6a255d3bc6c13dec2c03b4714fbdd38561"
+version = "0.1.11"
+source = "git+https://github.com/JoakimCarlsson/oh-my-crab?tag=0.1.11#aa12b348b38374fd54ec0cc963b19be0cad451eb"
 dependencies = [
  "serde",
  "serde_json",
@@ -5328,8 +5328,8 @@ dependencies = [
 
 [[package]]
 name = "rustle"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -5365,8 +5365,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-animation"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-graphics",
  "rustle-runtime",
@@ -5374,8 +5374,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-charts"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "qrcode",
  "rustle-foundation",
@@ -5386,8 +5386,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-foundation"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-animation",
  "rustle-geometry",
@@ -5400,13 +5400,13 @@ dependencies = [
 
 [[package]]
 name = "rustle-geometry"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 
 [[package]]
 name = "rustle-graphics"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "fontdb 0.24.0",
  "image",
@@ -5416,8 +5416,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-icons"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-graphics",
  "rustle-icons-macros",
@@ -5425,16 +5425,16 @@ dependencies = [
 
 [[package]]
 name = "rustle-icons-macros"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "svgtypes",
 ]
 
 [[package]]
 name = "rustle-macros"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -5442,26 +5442,26 @@ dependencies = [
 
 [[package]]
 name = "rustle-navigation"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-runtime",
 ]
 
 [[package]]
 name = "rustle-runtime"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 
 [[package]]
 name = "rustle-shaders"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 
 [[package]]
 name = "rustle-text"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-geometry",
  "rustle-graphics",
@@ -5469,8 +5469,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-ui"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-geometry",
  "rustle-graphics",
@@ -5481,16 +5481,16 @@ dependencies = [
 
 [[package]]
 name = "rustle-unit"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-geometry",
 ]
 
 [[package]]
 name = "rustle-wgpu"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -5507,8 +5507,8 @@ dependencies = [
 
 [[package]]
 name = "rustle-widgets"
-version = "0.1.7"
-source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.7#71fe60ee32b25147345a9ea525c30c4422a4ab48"
+version = "0.1.8"
+source = "git+https://github.com/JoakimCarlsson/rustle?tag=0.1.8#222924ca362eaae8531ddee8103d6b93a930456e"
 dependencies = [
  "rustle-animation",
  "rustle-foundation",

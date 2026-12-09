@@ -21,7 +21,9 @@ pm-vim.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 similar = "3.2.0"
-rustle = { git = "https://github.com/JoakimCarlsson/rustle", tag = "0.1.7", features = ["icons-fill"], version = "0.1.7" }
+rustle = { git = "https://github.com/JoakimCarlsson/rustle", tag = "0.1.8", features = [
+  "icons-fill",
+], version = "0.1.8" }
 pm-buffer.workspace = true
 
 [dev-dependencies]
