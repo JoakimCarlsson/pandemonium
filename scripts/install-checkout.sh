@@ -33,6 +33,17 @@ fail() {
     exit 1
 }
 
+# Prints `--locked` unless .cargo/config.toml points the build at the oh-my-crab
+# and rustle checkouts on disk. Then it moves Cargo.lock to those checkouts'
+# versions instead, since the lock still pins the released tags.
+lock_flag() {
+    if [ -f .cargo/config.toml ]; then
+        cargo update --quiet -p rustle -p omc-session >&2
+    else
+        echo --locked
+    fi
+}
+
 # Adds the editor's icon to the user's hicolor theme, one size per picture.
 install_icons() {
     pngs="$1"
@@ -84,7 +95,7 @@ install_browser() {
 install_editor() {
     revision="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "building pandemonium $CHANNEL at $revision"
-    PANDEMONIUM_CHANNEL="$CHANNEL" cargo build --release --locked -p pandemonium
+    PANDEMONIUM_CHANNEL="$CHANNEL" cargo build --release $(lock_flag) -p pandemonium
     mkdir -p "$BIN_DIR"
     install -m 0755 target/release/pandemonium "$BIN_DIR/$NAME"
     install_browser
@@ -101,7 +112,7 @@ install_editor() {
 # Builds and installs the headless server alone.
 install_server() {
     echo "building pandemonium-server"
-    cargo build --release --locked -p pm-server
+    cargo build --release $(lock_flag) -p pm-server
     mkdir -p "$BIN_DIR"
     install -m 0755 target/release/pandemonium-server "$BIN_DIR/pandemonium-server"
     echo "installed $("$BIN_DIR/pandemonium-server" --version) to $BIN_DIR/pandemonium-server"
