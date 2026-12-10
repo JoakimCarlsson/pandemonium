@@ -17,10 +17,14 @@ pub enum Action {
     CommandPalette,
     /// Opens the settings.
     OpenSettings,
+    /// Saves a bug report: this build's version, the operating system and the crash log of every machine the window reaches, as a zip.
+    ReportBug,
     /// Lists the sessions, to go to one by typing part of its name.
     GoToSession,
     /// Starts a new session in the project shown.
     NewSession,
+    /// Starts a chat, which belongs to no project and works in a scratch folder its server makes.
+    NewChat,
     /// Adds a project to the window.
     AddProject,
     /// Shows every session of every project.
@@ -79,6 +83,14 @@ pub enum Action {
     ForkConversation,
     /// Lists the reader's messages, to put the files back as they were before one.
     RestoreFiles,
+    /// Asks the agent to answer the reader's last prompt again, its last reply taken back.
+    RetryReply,
+    /// Starts the agent's conversation afresh, keeping its settings.
+    StartFresh,
+    /// Has the agent hand the work over to a new conversation it writes the first prompt of.
+    HandOffConversation,
+    /// Starts a question to ask the agent on the side, which is not part of the conversation.
+    AskOnTheSide,
     /// Gives the keyboard to the prompt.
     FocusPrompt,
     /// Closes the tab shown.
@@ -415,11 +427,13 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the keymap lists them.
-    pub const ALL: [Self; 199] = [
+    pub const ALL: [Self; 205] = [
         Self::CommandPalette,
         Self::OpenSettings,
+        Self::ReportBug,
         Self::GoToSession,
         Self::NewSession,
+        Self::NewChat,
         Self::AddProject,
         Self::ShowHistory,
         Self::ShowExtensions,
@@ -449,6 +463,10 @@ impl Action {
         Self::RewindConversation,
         Self::ForkConversation,
         Self::RestoreFiles,
+        Self::RetryReply,
+        Self::StartFresh,
+        Self::HandOffConversation,
+        Self::AskOnTheSide,
         Self::FocusPrompt,
         Self::CloseTab,
         Self::CloseOtherTabs,
@@ -622,8 +640,10 @@ impl Action {
         match self {
             Self::CommandPalette => "command_palette",
             Self::OpenSettings => "open_settings",
+            Self::ReportBug => "report_bug",
             Self::GoToSession => "go_to_session",
             Self::NewSession => "new_session",
+            Self::NewChat => "new_chat",
             Self::AddProject => "add_project",
             Self::ShowHistory => "show_history",
             Self::ShowExtensions => "show_extensions",
@@ -653,6 +673,10 @@ impl Action {
             Self::RewindConversation => "rewind_conversation",
             Self::ForkConversation => "fork_conversation",
             Self::RestoreFiles => "restore_files",
+            Self::RetryReply => "retry_reply",
+            Self::StartFresh => "start_fresh",
+            Self::HandOffConversation => "hand_off_conversation",
+            Self::AskOnTheSide => "ask_on_the_side",
             Self::FocusPrompt => "focus_prompt",
             Self::CloseTab => "close_tab",
             Self::CloseOtherTabs => "close_other_tabs",
@@ -827,8 +851,10 @@ impl Action {
         match self {
             Self::CommandPalette => "Show All Commands",
             Self::OpenSettings => "Open Settings",
+            Self::ReportBug => "Report a Bug",
             Self::GoToSession => "Go to Session",
             Self::NewSession => "New Session",
+            Self::NewChat => "New Chat",
             Self::AddProject => "New Workspace",
             Self::ShowHistory => "Show History",
             Self::ShowExtensions => "Show Extensions",
@@ -858,6 +884,10 @@ impl Action {
             Self::RewindConversation => "Rewind Conversation",
             Self::ForkConversation => "Fork Conversation",
             Self::RestoreFiles => "Restore Files",
+            Self::RetryReply => "Retry Last Reply",
+            Self::StartFresh => "Start Conversation Afresh",
+            Self::HandOffConversation => "Hand Off to a New Conversation",
+            Self::AskOnTheSide => "Ask on the Side",
             Self::FocusPrompt => "Focus Prompt",
             Self::CloseTab => "Close Tab",
             Self::CloseOtherTabs => "Close Other Tabs",
@@ -1040,10 +1070,16 @@ impl Action {
         match self {
             Self::AddProject => "add project open folder repository",
             Self::NewSession => "start agent chat",
+            Self::NewChat => "start agent conversation scratch without project",
             Self::GoToSession => "switch project workspace",
             Self::CloneRepository => "new workspace project",
             Self::OpenSettings => "preferences configure",
+            Self::ReportBug => "bug report crash issue diagnostics feedback",
             Self::CommandPalette => "command palette",
+            Self::RetryReply => "retry regenerate answer again",
+            Self::StartFresh => "fresh clear new context reset",
+            Self::HandOffConversation => "handoff hand over new conversation",
+            Self::AskOnTheSide => "btw by the way side question",
             _ => "",
         }
     }
@@ -1066,6 +1102,10 @@ impl Action {
             | Self::RewindConversation
             | Self::ForkConversation
             | Self::RestoreFiles
+            | Self::RetryReply
+            | Self::StartFresh
+            | Self::HandOffConversation
+            | Self::AskOnTheSide
             | Self::FocusPrompt => "Session",
             Self::CloseTab
             | Self::CloseOtherTabs
@@ -1110,9 +1150,10 @@ impl Action {
             | Self::Redo
             | Self::CursorUndo
             | Self::CursorRedo => "Editing",
-            Self::CommandPalette | Self::OpenSettings => "Window",
+            Self::CommandPalette | Self::OpenSettings | Self::ReportBug => "Window",
             Self::GoToSession
             | Self::NewSession
+            | Self::NewChat
             | Self::AddProject
             | Self::ShowHistory
             | Self::ShowExtensions
@@ -1216,8 +1257,10 @@ impl Action {
             self,
             Self::CommandPalette
                 | Self::OpenSettings
+                | Self::ReportBug
                 | Self::GoToSession
                 | Self::NewSession
+                | Self::NewChat
                 | Self::AddProject
                 | Self::ShowHistory
                 | Self::ShowExtensions
@@ -1280,6 +1323,10 @@ impl Action {
                 | Self::RewindConversation
                 | Self::ForkConversation
                 | Self::RestoreFiles
+                | Self::RetryReply
+                | Self::StartFresh
+                | Self::HandOffConversation
+                | Self::AskOnTheSide
                 | Self::FocusPrompt
                 | Self::CloseTab
                 | Self::CloseOtherTabs
@@ -1469,8 +1516,10 @@ fn own() -> &'static [(Action, &'static [&'static str])] {
     &[
         (CommandPalette, &["ctrl+shift+p", "f1"]),
         (OpenSettings, &["ctrl+,"]),
+        (ReportBug, &[]),
         (GoToSession, &["ctrl+r"]),
         (NewSession, &["ctrl+n"]),
+        (NewChat, &[]),
         (AddProject, &[]),
         (ShowHistory, &[]),
         (ShowExtensions, &["ctrl+shift+x"]),
@@ -1523,6 +1572,10 @@ fn own() -> &'static [(Action, &'static [&'static str])] {
         (RewindConversation, &[]),
         (ForkConversation, &[]),
         (RestoreFiles, &[]),
+        (RetryReply, &[]),
+        (StartFresh, &[]),
+        (HandOffConversation, &[]),
+        (AskOnTheSide, &[]),
         (FocusPrompt, &[]),
         (CloseTab, &["ctrl+w"]),
         (CloseOtherTabs, &[]),

@@ -7,17 +7,69 @@ use std::path::PathBuf;
 /// The release channel this build was made for, as `PANDEMONIUM_CHANNEL` said when it was built.
 const CHANNEL: Option<&str> = option_env!("PANDEMONIUM_CHANNEL");
 
-/// The name this build goes by to the desktop and the file system: the launcher entry, the window class and the data folder. The preview channel has its own, so that it installs and keeps its data beside the stable app and never replaces it.
+/// The name this build goes by to the desktop and the file system: the launcher entry, the window class and the data folder. The preview and local installs have their own, so that they install and keep their data beside the stable app and never replace it.
 pub fn app_name() -> &'static str {
     match CHANNEL {
         Some("preview") => "pandemonium-preview",
+        Some("local") => "pandemonium-local",
         _ => "pandemonium",
     }
 }
 
 /// The folder the app keeps its data in, under the desktop's data directory.
 fn directory() -> Option<PathBuf> {
-    dirs::data_dir().map(|data| data.join(app_name()))
+    data_root().map(|data| data.join(app_name()))
+}
+
+/// The file the app's crash log is kept in, in its data folder.
+pub fn crash_file() -> Option<PathBuf> {
+    directory().map(|directory| directory.join("crashes.json"))
+}
+
+/// The folder files the reader asked for are saved in, such as a bug report: the desktop's downloads folder, else the home folder.
+#[cfg(not(any(test, feature = "scratch-folders")))]
+pub fn downloads_folder() -> Option<PathBuf> {
+    dirs::download_dir().or_else(dirs::home_dir)
+}
+
+/// The stand-in for the downloads folder in tests, so that they never write into the reader's own.
+#[cfg(any(test, feature = "scratch-folders"))]
+pub fn downloads_folder() -> Option<PathBuf> {
+    Some(scratch_root().join("downloads"))
+}
+
+/// The desktop's data directory, which the app's data folder is made in.
+#[cfg(not(any(test, feature = "scratch-folders")))]
+fn data_root() -> Option<PathBuf> {
+    dirs::data_dir()
+}
+
+/// The desktop's cache directory, which the app's cache folder is made in.
+#[cfg(not(any(test, feature = "scratch-folders")))]
+fn cache_root() -> Option<PathBuf> {
+    dirs::cache_dir()
+}
+
+/// The stand-in for the desktop's data directory in tests, so that they never read or write the reader's own data.
+#[cfg(any(test, feature = "scratch-folders"))]
+fn data_root() -> Option<PathBuf> {
+    Some(scratch_root().join("data"))
+}
+
+/// The stand-in for the desktop's cache directory in tests, so that they never read or write the reader's own cache.
+#[cfg(any(test, feature = "scratch-folders"))]
+fn cache_root() -> Option<PathBuf> {
+    Some(scratch_root().join("cache"))
+}
+
+/// The folder of this test process under the workspace's git-ignored `build/` directory, in which it keeps the folders it uses in place of the desktop's, apart from those of every other process.
+#[cfg(any(test, feature = "scratch-folders"))]
+fn scratch_root() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../build/test-folders"
+    ))
+    .join(std::process::id().to_string())
 }
 
 /// The file the project list is kept in.
@@ -149,18 +201,19 @@ pub fn data_directory() -> Option<PathBuf> {
 
 /// The folder the app keeps what can be fetched again in, under the desktop's cache directory.
 pub fn cache_directory() -> Option<PathBuf> {
-    dirs::cache_dir().map(|cache| cache.join(app_name()))
+    cache_root().map(|cache| cache.join(app_name()))
 }
 
 /// A named login of an agent kept apart from the others: the agent, the folder name it is kept under and what it is called.
 pub type Account = (String, String, String);
 
-/// The accounts saved by [`save_accounts`] and, for each agent, the one in use, if any.
-pub fn load_accounts() -> (Vec<Account>, Vec<(String, String)>) {
+/// The accounts saved by [`save_accounts`], for each agent the one in use, if any, and the agents whose default account was removed.
+pub fn load_accounts() -> (Vec<Account>, Vec<(String, String)>, Vec<String>) {
     let mut accounts = Vec::new();
     let mut selected = Vec::new();
+    let mut removed = Vec::new();
     let Some(contents) = load_text("account-list") else {
-        return (accounts, selected);
+        return (accounts, selected, removed);
     };
     for line in contents.lines() {
         let mut parts = line.split('\t');
@@ -171,14 +224,23 @@ pub fn load_accounts() -> (Vec<Account>, Vec<(String, String)>) {
             (Some("selected"), Some(agent), Some(id), _) => {
                 selected.push((agent.to_owned(), id.to_owned()));
             }
+            (Some("removed-default"), Some(agent), _, _) => removed.push(agent.to_owned()),
             _ => {}
         }
     }
-    (accounts, selected)
+    (accounts, selected, removed)
 }
 
-/// Saves `accounts` and the `selected` one of each agent, makes sure each account has a private folder, and deletes the folder of one that is no longer listed.
-pub fn save_accounts(accounts: &[Account], selected: &[(String, String)]) -> io::Result<()> {
+/// Saves `accounts`, the `selected` one of each agent and the agents whose default account was `removed`, makes sure each account has a private folder, and deletes the folder of one that is no longer listed.
+///
+/// # Errors
+///
+/// Fails when an account's folder cannot be made or the list cannot be written.
+pub fn save_accounts(
+    accounts: &[Account],
+    selected: &[(String, String)],
+    removed: &[String],
+) -> io::Result<()> {
     forget_unlisted_accounts(accounts);
     let mut contents = String::new();
     for (agent, id, name) in accounts {
@@ -187,6 +249,9 @@ pub fn save_accounts(accounts: &[Account], selected: &[(String, String)]) -> io:
     }
     for (agent, id) in selected {
         contents.push_str(&format!("selected\t{agent}\t{id}\n"));
+    }
+    for agent in removed {
+        contents.push_str(&format!("removed-default\t{agent}\n"));
     }
     save_text("account-list", &contents)
 }

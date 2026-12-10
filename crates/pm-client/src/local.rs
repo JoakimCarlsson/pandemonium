@@ -39,11 +39,8 @@ fn running() -> Option<Target> {
     })
 }
 
-/// Stops the server on this machine when it runs another build than this program, or is too old to say what it runs, so that a rebuilt or freshly started program is never served by the code it replaced. Its sessions are kept on disk and its agents start again on their next prompt. A program that an update relaunched leaves it be, so that the agents keep running through the update.
+/// Stops the server on this machine when it runs another build than this program, or is too old to say what it runs, so that a rebuilt or freshly started program is never served by the code it replaced. Its sessions are kept on disk and its agents start again on their next prompt. A program that an update relaunched does the same, so that the update reaches the server.
 fn retire_outdated() {
-    if std::env::var_os(pm_update::KEEP_SERVER).is_some() {
-        return;
-    }
     let Some(held) = credential() else {
         return;
     };
@@ -81,11 +78,20 @@ fn terminate(pid: u32) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Starts this program again in its server mode, on a port of the system's choosing, apart from this process so that it outlives it.
+/// Starts this program again in its server mode, on a port of the system's choosing, apart from this process so that it outlives it, and in a memory-capped scope of its own so that running out of memory in it never takes this window down.
 fn start() -> std::io::Result<()> {
-    let mut command = std::process::Command::new(std::env::current_exe()?);
+    let program = std::env::current_exe()?;
+    let (launcher, launched) = pm_tools::confined(
+        &program,
+        &["--server", "--listen", "127.0.0.1:0"].map(str::to_owned),
+        pm_tools::Confinement::Server,
+    );
+    let mut command = std::process::Command::new(&launcher);
+    if launcher != program {
+        command.env(pm_tools::OWN_SCOPE, "1");
+    }
     command
-        .args(["--server", "--listen", "127.0.0.1:0"])
+        .args(launched)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

@@ -5,9 +5,14 @@
  * the page's DevTools protocol.
  */
 
-const emulation = require('./emulation');
+const { readerZoom } = require('./emulation');
+const { toWindow } = require('./input');
 const inspect = require('./inspect');
+const recording = require('./recording');
+const secrets = require('./secrets');
 const origins = require('./origins');
+const routing = require('./routing');
+const runner = require('./runner');
 
 /** @typedef {import('./page').Page} Page */
 /** @typedef {import('./types').Json} Json */
@@ -38,7 +43,7 @@ const CLICK_STILL = 250;
 const CLICK_SETTLING = 3000;
 
 /** The name of the scripting world the tools read pages in. */
-const WORLD = 'pm-agent';
+const { WORLD } = secrets;
 
 /** The script that lists what can be clicked or typed in, and what the page says. */
 const SNAPSHOT = `(() => {
@@ -180,21 +185,96 @@ const DESCRIBE = `(x, y) => {
   }`;
 
 /**
+ * A point an agent gave, in CSS pixels of the page's top frame, in the window's pixels: times the reader's zoom gives
+ * logical pixels of the pane, which the pane's display scale turns into the window's.
+ * @param {Page} page The page.
+ * @param {{ x: number, y: number }} at The point, in CSS pixels.
+ * @returns {{ x: number, y: number }} The point in the window's pixels.
+ */
+function windowPoint(page, at) {
+  const zoom = readerZoom(page.contents);
+  return toWindow(at.x * zoom, at.y * zoom, page.paneScale);
+}
+
+/**
+ * Sends one event of the left button's pointer to the frame under it, also a cross-origin frame, through the page's
+ * router, or as Electron's own input event when the page has none.
+ * @param {Page} page The page.
+ * @param {'mouseMoved' | 'mousePressed' | 'mouseReleased'} type The event.
+ * @param {{ x: number, y: number }} at Where, in the window's pixels.
+ * @returns {Promise<void>} Settles once it is sent.
+ */
+async function pointerAt(page, type, at) {
+  const router = routing.of(page.contents);
+  if (router) {
+    const move = type === 'mouseMoved';
+    await router.send({ type, ...at, modifiers: 0, button: move ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: move ? 0 : 1 });
+    return;
+  }
+  if (type === 'mouseMoved') {
+    page.contents.sendInputEvent({ type: 'mouseMove', ...at, modifiers: [] });
+    return;
+  }
+  page.contents.sendInputEvent({ type: type === 'mousePressed' ? 'mouseDown' : 'mouseUp', ...at, button: 'left', clickCount: 1, modifiers: [] });
+}
+
+/** How many steps the pointer takes on its way to a click made like a person's. */
+const HUMAN_STEPS = 14;
+
+/**
+ * Moves the pointer from where it last was to `to` along an eased path, a step every few milliseconds, as a hand on a mouse would.
+ * @param {Page} page The page, which keeps where its pointer is in `pointer`.
+ * @param {{ x: number, y: number }} to Where to, in CSS pixels of the top frame.
+ * @returns {Promise<void>} Settles once the pointer is there.
+ */
+async function glide(page, to) {
+  const from = page.pointer || { x: to.x - 120, y: to.y + 80 };
+  for (let step = 1; step <= HUMAN_STEPS; step += 1) {
+    const along = step / HUMAN_STEPS;
+    const eased = along < 0.5 ? 2 * along * along : 1 - (-2 * along + 2) ** 2 / 2;
+    const at = { x: Math.round(from.x + (to.x - from.x) * eased), y: Math.round(from.y + (to.y - from.y) * eased) };
+    await pointerAt(page, 'mouseMoved', windowPoint(page, at));
+    await pause(10 + Math.random() * 14);
+  }
+}
+
+/**
  * Clicks at a place in the page, as the reader would, and waits for what the click started: a page that loads, or requests that are under way.
  * @param {Page} page The page.
- * @param {number} x Across, in logical pixels.
- * @param {number} y Down, in logical pixels.
+ * @param {number} x Across, in CSS pixels of the top frame.
+ * @param {number} y Down, in CSS pixels of the top frame.
+ * @param {boolean} [human] Whether to glide the pointer there and linger before pressing and letting go, as a person does.
  * @returns {Promise<ToolOutcome>} The answer, saying what was hit and where the page is after.
  */
-async function clickAt(page, x, y) {
+async function clickAt(page, x, y, human = false) {
   const at = { x: Math.round(x), y: Math.round(y) };
   const hit = await evaluate(page, await world(page), `(${DESCRIBE})(${at.x}, ${at.y})`).catch(() => 'unknown');
-  page.contents.sendInputEvent({ type: 'mouseMove', ...at, modifiers: [] });
-  page.contents.sendInputEvent({ type: 'mouseDown', ...at, button: 'left', clickCount: 1, modifiers: [] });
-  page.contents.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1, modifiers: [] });
+  const sent = windowPoint(page, at);
+  if (human) await glide(page, at);
+  await pointerAt(page, 'mouseMoved', sent);
+  if (human) await pause(60 + Math.random() * 80);
+  await pointerAt(page, 'mousePressed', sent);
+  if (human) await pause(50 + Math.random() * 60);
+  await pointerAt(page, 'mouseReleased', sent);
+  page.pointer = at;
   await new Promise((resolve) => setTimeout(resolve, CLICK_REACTS));
   await settled(page, CLICK_STILL, CLICK_SETTLING);
   return done(`Clicked ${hit} at ${at.x}, ${at.y}. The page is at ${page.contents.getURL()}.`);
+}
+
+/**
+ * Brings an element into view and gives its middle: at once, or for a click made like a person's, by scrolling smoothly and waiting for the scroll to stop.
+ * @param {Page} page The page.
+ * @param {string} element An expression that finds the element.
+ * @param {boolean} human Whether to scroll smoothly.
+ * @returns {Promise<Json>} `x` and `y`, or `error`.
+ */
+async function centreOf(page, element, human) {
+  const behavior = human ? 'smooth' : 'instant';
+  return inWorld(
+    page,
+    `(async () => { const el = ${element}; if (!el) return JSON.stringify({ error: ${JSON.stringify(NO_ELEMENT)} }); el.scrollIntoView({ block: 'center', inline: 'center', behavior: '${behavior}' }); if (${human}) { let last = -1; for (let i = 0; i < 40; i += 1) { await new Promise((r) => setTimeout(r, 50)); const now = window.scrollY + window.scrollX * 1e6; if (now === last) break; last = now; } } const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`,
+  );
 }
 
 /**
@@ -423,7 +503,7 @@ async function hover(page, args) {
   if ('ok' in at) return at;
   const spot = { x: Math.round(at.x), y: Math.round(at.y) };
   const hit = await describeAt(page, spot);
-  page.contents.sendInputEvent({ type: 'mouseMove', ...spot, modifiers: [] });
+  await pointerAt(page, 'mouseMoved', windowPoint(page, spot));
   await pause(HOVER_REACTS);
   return done(`Hovering ${hit} at ${spot.x}, ${spot.y}.`);
 }
@@ -443,6 +523,8 @@ async function drag(page, args) {
   const finish = await pointOf(page, ends[1]);
   if ('ok' in finish) return failed(`to: ${finish.text}`);
   const cdp = protocol(page);
+  const router = routing.of(page.contents);
+  if (!router) return failed('the page has no pointer router');
   const fromHit = await describeAt(page, start);
   const toHit = await describeAt(page, finish);
   /** @type {Json | null} */
@@ -451,19 +533,22 @@ async function drag(page, args) {
   const hear = (method, params) => {
     if (method === 'Input.dragIntercepted') data = params.data;
   };
-  cdp.listen(hear);
-  /** @type {(type: string, at: { x: number, y: number }, held: boolean) => Promise<Json>} */
+  const targets = router.targets();
+  /** @type {(enabled: boolean) => Promise<unknown>} */
+  const intercept = (enabled) => Promise.all(targets.map((session) => cdp.call('Input.setInterceptDrags', { enabled }, session).catch(() => {})));
+  /** @type {(type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', at: { x: number, y: number }, held: boolean) => Promise<void>} */
   const mouse = (type, at, held) =>
-    cdp.call('Input.dispatchMouseEvent', {
+    router.send({
       type,
-      x: at.x,
-      y: at.y,
+      ...windowPoint(page, at),
+      modifiers: 0,
       button: held || type === 'mouseReleased' ? 'left' : 'none',
       buttons: held ? 1 : 0,
       clickCount: type === 'mouseMoved' ? 0 : 1,
     });
+  cdp.listen(hear);
   try {
-    await cdp.call('Input.setInterceptDrags', { enabled: true });
+    await intercept(true);
     await mouse('mouseMoved', start, false);
     await mouse('mousePressed', start, true);
     for (let step = 1; step <= DRAG_STEPS; step += 1) {
@@ -472,14 +557,12 @@ async function drag(page, args) {
       await pause(16);
     }
     if (data) {
-      for (const type of ['dragEnter', 'dragOver', 'drop']) {
-        await cdp.call('Input.dispatchDragEvent', { type, x: finish.x, y: finish.y, data });
-      }
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await router.dragEvent(type, windowPoint(page, finish), data);
     }
     await mouse('mouseReleased', finish, false);
   } finally {
     cdp.unlisten(hear);
-    await cdp.call('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+    await intercept(false);
   }
   await settled(page, CLICK_STILL, CLICK_SETTLING);
   return done(`Dragged ${fromHit} to ${toHit}${data ? ' as an HTML drag and drop' : ''}. The page is at ${page.contents.getURL()}.`);
@@ -500,9 +583,34 @@ async function typeInto(page, args) {
   );
   if (found.error) return failed(found.error);
   if (found.kind) return failed(`A ${found.kind} cannot be typed in; use browser_select_option for a list and browser_click for a box.`);
-  await protocol(page).call('Input.insertText', { text: args.text });
+  const delay = Number.isFinite(args.delay_ms) ? Math.min(Math.max(Number(args.delay_ms), 0), 1000) : 0;
+  if (delay > 0) {
+    await typeKeys(page, args.text, delay);
+  } else {
+    await protocol(page).call('Input.insertText', { text: args.text });
+  }
   if (args.submit === true) pressEnter(page);
   return done('Typed.');
+}
+
+/**
+ * Types text one key at a time, each with its key press and release, waiting about `delay` milliseconds between keys, as a person types.
+ * @param {Page} page The page, whose field holding the keyboard takes the keys.
+ * @param {string} text What to type; a line break presses Enter.
+ * @param {number} delay About how long between keys, in milliseconds; each wait varies by a third either way.
+ * @returns {Promise<void>} Settles once every key is typed.
+ */
+async function typeKeys(page, text, delay) {
+  const cdp = protocol(page);
+  for (const character of text) {
+    if (character === '\n') {
+      pressEnter(page);
+    } else {
+      await cdp.call('Input.dispatchKeyEvent', { type: 'keyDown', key: character, text: character, unmodifiedText: character });
+      await cdp.call('Input.dispatchKeyEvent', { type: 'keyUp', key: character });
+    }
+    await pause(delay * (0.67 + Math.random() * 0.66));
+  }
 }
 
 /**
@@ -682,10 +790,9 @@ const VIEWPORT_LIMITS = [100, 4000];
  * @returns {Promise<ToolOutcome>} The answer, with the size the page reports.
  */
 async function resize(page, args) {
-  const cdp = protocol(page);
+  protocol(page);
   if (args.reset === true) {
-    await emulation.applyViewport(cdp, null);
-    page.viewport = null;
+    await page.emulateViewport(null);
     return done('The viewport follows the pane again.');
   }
   const [low, high] = VIEWPORT_LIMITS;
@@ -693,14 +800,13 @@ async function resize(page, args) {
   if (![width, height].every((side) => Number.isInteger(side) && side >= low && side <= high)) {
     return failed(`give width and height as whole numbers from ${low} to ${high}, or reset as true`);
   }
-  page.viewport = { width, height, deviceScaleFactor: 0, mobile: false };
-  await emulation.applyViewport(cdp, page.viewport);
+  await page.emulateViewport({ width, height, deviceScaleFactor: 0, mobile: false });
   const found = await inWorld(page, `JSON.stringify({ width: window.innerWidth, height: window.innerHeight })`);
   return done(`The viewport is ${width} by ${height}; the page reports ${found.width} by ${found.height}. The pane shows it at its top left.`);
 }
 
 /** The tools that only read what the helper recorded, so they answer while a dialog stops the page. */
-const WORKS_WITH_DIALOG = new Set(['browser_console', 'browser_network']);
+const WORKS_WITH_DIALOG = new Set(['browser_console', 'browser_network', 'browser_record']);
 
 /**
  * Answers the dialog that is open.
@@ -725,12 +831,14 @@ async function answerDialog(page, dialogs, args) {
  * @param {Page} page The page.
  * @param {string} tool The tool's name, such as `browser_click`.
  * @param {Json} args What the agent gave it.
+ * @param {{ session: string, name: string }} [caller] The agent session that made the call, which `browser_record` records.
  * @returns {Promise<ToolOutcome>} What it came to.
  */
-async function run(page, tool, args) {
+async function run(page, tool, args, caller) {
   delete args.tab;
+  if (page.recorder) page.recorder.toolStarted();
   const dialogs = page.dialogs;
-  if (!dialogs) return execute(page, tool, args);
+  if (!dialogs || tool === 'browser_run') return execute(page, tool, args, caller);
   if (tool === 'browser_handle_dialog') return answerDialog(page, dialogs, args);
   if (dialogs.pending && !WORKS_WITH_DIALOG.has(tool)) {
     return failed(`${tool} cannot run while a dialog stops the page.${dialogs.report()}`);
@@ -740,7 +848,7 @@ async function run(page, tool, args) {
   const opened = new Promise((resolve) => {
     stop = dialogs.watch(() => resolve(done('The page opened a dialog, so the tool may not have finished.')));
   });
-  const work = execute(page, tool, args);
+  const work = execute(page, tool, args, caller);
   work.catch(() => {});
   dialogs.busy += 1;
   try {
@@ -757,9 +865,10 @@ async function run(page, tool, args) {
  * @param {Page} page The page.
  * @param {string} tool The tool's name, such as `browser_click`.
  * @param {Json} args What the agent gave it.
+ * @param {{ session: string, name: string }} [caller] The agent session that made the call, which `browser_record` records.
  * @returns {Promise<ToolOutcome>} What it came to.
  */
-async function execute(page, tool, args) {
+async function execute(page, tool, args, caller) {
   switch (tool) {
     case 'browser_navigate':
       return typeof args.url === 'string' ? navigate(page, args.url) : failed('no url was given');
@@ -784,14 +893,12 @@ async function execute(page, tool, args) {
     case 'browser_resize':
       return resize(page, args);
     case 'browser_click': {
-      if (typeof args.x === 'number' && typeof args.y === 'number') return clickAt(page, args.x, args.y);
+      const human = args.human === true;
+      if (typeof args.x === 'number' && typeof args.y === 'number') return clickAt(page, args.x, args.y, human);
       const element = target(args);
       if (!element) return failed('name an element with ref or selector, or give x and y');
-      const found = await inWorld(
-        page,
-        `(() => { const el = ${element}; if (!el) return JSON.stringify({ error: 'no such element; take a new browser_snapshot' }); el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`,
-      );
-      if (typeof found.x === 'number' && typeof found.y === 'number') return clickAt(page, found.x, found.y);
+      const found = await centreOf(page, element, human);
+      if (typeof found.x === 'number' && typeof found.y === 'number') return clickAt(page, found.x, found.y, human);
       return failed(found.error || 'the element could not be found');
     }
     case 'browser_type':
@@ -867,6 +974,10 @@ async function execute(page, tool, args) {
       return inspect.networkTool(page, args);
     case 'browser_cdp':
       return inspect.cdpTool(page, args);
+    case 'browser_record':
+      return recording.recordTool(args, undefined, caller);
+    case 'browser_run':
+      return runner.runTool(page, args, caller || { session: '', name: '' }, run);
     case 'browser_emulate':
       return inspect.emulateTool(page, args);
     case 'browser_wait': {
@@ -888,4 +999,21 @@ async function execute(page, tool, args) {
   }
 }
 
-module.exports = { run };
+/**
+ * Whether each field a typing tool is about to type into holds a secret, such as a password or a one-time code, so that
+ * a recording does not keep what is typed; those that do stay marked as secret and are blurred in later screenshots.
+ * @param {Page} page The page.
+ * @param {string} tool `browser_type` or `browser_fill_form`; any other tool types into no field.
+ * @param {Json} args What the agent gave it.
+ * @returns {Promise<boolean[]>} For `browser_type`, whether its field is secret; for `browser_fill_form`, whether each of
+ *   its fields is. A field that names no element counts as secret.
+ */
+async function secretFields(page, tool, args) {
+  /** @type {Json[]} */
+  const fields = tool === 'browser_type' ? [args] : tool === 'browser_fill_form' && Array.isArray(args.fields) ? args.fields : [];
+  const elements = fields.map((field) => (field && typeof field === 'object' && target(field)) || 'null');
+  const found = await secrets.check(page, elements);
+  return found.map((is, at) => is || elements[at] === 'null');
+}
+
+module.exports = { run, secretFields };

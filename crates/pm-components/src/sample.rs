@@ -2,20 +2,26 @@
 
 use std::time::Instant;
 
-use pm_acp::{Diff, Kind as ToolKind, Permission, PlanStep, Setting, Slash, ToolState};
+use pm_harness::{
+    Diff, Kind as ToolKind, Permission, PlanStep, Setting, Slash, ToolState, TrustRequest, Worktree,
+};
 
 use crate::dock::TerminalTab;
 use crate::draft::Draft;
 use crate::project::Project;
 
+/// The agent the harness names on the tool calls a script of the agent made, which are steps of their own and not subagents.
+pub const SCRIPT_AGENT: &str = "script";
+
 /// The activity or attention indicator shown beside a session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Status {
     /// The agent is still at it.
     Working,
     /// A response has not been read.
     Unread,
     /// The agent is waiting for another prompt.
+    #[default]
     Idle,
     /// The latest unread update is an error.
     Error,
@@ -45,17 +51,6 @@ pub struct DiffLine {
     pub kind: Kind,
     /// The line itself, without its marker.
     pub text: String,
-}
-
-/// How a changed file came to differ from the last commit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Fate {
-    /// The file is new.
-    Added,
-    /// The file is gone.
-    Deleted,
-    /// The file has other contents.
-    Modified,
 }
 
 /// Lines of one side of a diff that a comment is about.
@@ -271,31 +266,6 @@ impl Change {
             .map_or_else(|| self.count(Kind::Remove), |(_, removed)| removed)
     }
 
-    /// Whether the file is new, gone or has other contents, as its first hunk says.
-    pub fn fate(&self) -> Fate {
-        if !self.loaded {
-            return if self.is_created() {
-                Fate::Added
-            } else if self.mark() == "D" {
-                Fate::Deleted
-            } else {
-                Fate::Modified
-            };
-        }
-        let header = self
-            .diff
-            .first()
-            .filter(|line| line.kind == Kind::Hunk)
-            .map_or("", |line| line.text.as_str());
-        if header.starts_with("@@ -0,0 ") {
-            Fate::Added
-        } else if header.contains(" +0,0 @@") {
-            Fate::Deleted
-        } else {
-            Fate::Modified
-        }
-    }
-
     /// The directory the file is in, or nothing when it is at the root.
     pub fn directory(&self) -> &str {
         self.path
@@ -315,7 +285,7 @@ impl Change {
 }
 
 /// One turn of a conversation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     /// Whether the reader wrote it, rather than the agent.
     pub from_user: bool,
@@ -329,23 +299,52 @@ pub struct Message {
     pub steps: Vec<Step>,
     /// The forms of questions the reader answered during the reply, each with how many steps came before it: every question and its answer, or nothing when skipped.
     pub answers: Vec<(usize, Vec<Answered>)>,
+    /// The diagrams and prototypes the agent showed the reader during the reply, each with how many steps came before it.
+    pub exhibits: Vec<(usize, pm_harness::Exhibit)>,
     /// Whether the steps are shown, when the reader has chosen; otherwise only the latest turn's are.
     pub open: Option<bool>,
     /// How many steps the reply had when its text last grew, to tell when new words follow a step.
     pub said_after: usize,
-    /// The pieces of the text as the agent said them, each with how many steps came before it.
-    pub said: Vec<(usize, String)>,
+    /// The pieces of the text as the agent said them, each with how many steps came before it
+    /// and where in the text it lies, as a range of bytes.
+    pub said: Vec<(usize, std::ops::Range<usize>)>,
     /// The files the reader sent with it, by path.
     pub attachments: Vec<String>,
     /// Whether the server kept the files as they were before the reader's turn, so they can be put back.
     pub checkpoint: bool,
+    /// What the message notes beside the conversation, when it is a note rather than a turn's message.
+    pub side: Option<Side>,
+}
+
+/// A note shown in the conversation that is not one of its turns.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Side {
+    /// The agent's answer, in the message's text, to a question the reader asked on the side, which is not part of the conversation; `failed` when the text says why there is no answer.
+    Aside {
+        /// What the reader asked, or nothing when it was not told.
+        question: String,
+        /// Whether the question could not be answered.
+        failed: bool,
+    },
+    /// The conversation was handed over to a new one, which starts with the prompt in the message's text.
+    HandedOff,
+    /// The model of a slot kept failing, so the rest of the turn asks a backup; the message's text says why.
+    Fallback {
+        /// The slot whose backup is used, such as `main`.
+        slot: String,
+        /// The model that failed.
+        from: String,
+        /// The backup asked instead.
+        to: String,
+    },
 }
 
 /// A question of a form the reader answered, with the answer, or nothing when it was skipped.
 pub type Answered = (String, Option<String>);
 
-/// One thing the agent did on the way to a reply.
+/// One thing the agent did on the way to a reply; most are tool uses, so the tool use is kept unboxed.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Step {
     /// What the agent thought.
     Thought(Thought),
@@ -391,17 +390,51 @@ pub struct ToolUse {
     pub parent: Option<String>,
     /// The kind of subagent it starts, when it starts one.
     pub agent: Option<String>,
+    /// The git worktree of its own the subagent it starts works in, and what became of its changes, when it works apart from the agent.
+    pub worktree: Option<Box<Worktree>>,
+    /// How the subagent it starts is stopped, while that subagent is at work on a running agent.
+    pub stop: Option<Stop>,
+    /// What the subagent it starts runs as, once its agent announced it: the work category it was started in and the model it asks, or the model alone.
+    pub runs_as: Option<String>,
+    /// What the subagent it starts has cost so far, in millionths of a US dollar, once its agent priced an answered request of it.
+    pub cost: Option<u64>,
+}
+
+/// How a subagent at work is stopped, as its agent announced it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Stop {
+    /// The id it is stopped by.
+    pub id: String,
+    /// Whether it runs in the background, and so goes on when the turn that started it is stopped.
+    pub background: bool,
+    /// Whether the reader asked for it to be stopped and the agent has yet to say how it stands, so that it is not asked twice.
+    pub asked: bool,
 }
 
 impl ToolUse {
-    /// Whether it starts a subagent.
+    /// Whether it starts a subagent; a call a script of the agent made carries the agent `script` but starts none, and shows as a step of its own.
     pub fn is_subagent(&self) -> bool {
-        self.agent.is_some()
+        self.agent
+            .as_deref()
+            .is_some_and(|agent| agent != SCRIPT_AGENT)
     }
 
     /// Whether it is a subagent still at work.
     pub fn is_working_agent(&self) -> bool {
         self.is_subagent() && self.state == ToolState::Running
+    }
+
+    /// The id its subagent can be stopped by now: while it is still at work and the reader has not asked for it to be stopped already.
+    pub fn stoppable(&self) -> Option<&str> {
+        self.stop
+            .as_ref()
+            .filter(|stop| !stop.asked && self.is_working_agent())
+            .map(|stop| stop.id.as_str())
+    }
+
+    /// Whether it starts a subagent that its agent said runs in the background, which the turn being stopped leaves running.
+    pub fn outlasts_the_turn(&self) -> bool {
+        self.stop.as_ref().is_some_and(|stop| stop.background)
     }
 }
 
@@ -467,14 +500,15 @@ impl Message {
             text: text.to_owned(),
             bullets,
             duration,
-            steps: Vec::new(),
-            open: None,
-            said_after: 0,
-            answers: Vec::new(),
-            said: Vec::new(),
-            attachments: Vec::new(),
-            checkpoint: false,
+            ..Self::default()
         }
+    }
+
+    /// A finished note beside the conversation, `side`, that says `text`.
+    pub fn note(side: Side, text: &str) -> Self {
+        let mut note = Self::new(false, text, Vec::new(), Some(String::new()));
+        note.side = Some(side);
+        note
     }
 
     /// The pieces of the text in the order the agent said them among its steps, each with how many steps came before it; the whole text after every step when it was not told piece by piece.
@@ -488,7 +522,7 @@ impl Message {
         }
         self.said
             .iter()
-            .map(|(before, piece)| (*before, piece.as_str()))
+            .filter_map(|(before, range)| Some((*before, self.text.get(range.clone())?)))
             .collect()
     }
 }
@@ -505,14 +539,16 @@ pub struct Queued {
 }
 
 /// One agent's work on one task: its conversation and what it changed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     /// Names the session's browser for as long as the window runs, however the sessions are renumbered.
     pub scope: u64,
     /// What the task is called.
     pub title: String,
-    /// Which project, by position, it belongs to.
-    pub project: usize,
+    /// Which project, by position, it belongs to, or nothing for a chat, which belongs to none and works in a scratch folder its server made.
+    pub project: Option<usize>,
+    /// The machine a chat is on, by destination, or nothing for this one. A session of a project is on its project's machine and leaves this empty.
+    pub machine: Option<String>,
     /// The branch its worktree is on.
     pub branch: String,
     /// Whether the worktree is on a branch rather than at a bare commit.
@@ -555,12 +591,12 @@ pub struct Session {
     pub comments: Vec<Comment>,
     /// The messages of the commits made from it, oldest first.
     pub commits: Vec<String>,
-    /// What can be changed about the conversation, once the agent has said.
+    /// What can be changed about the conversation, once the agent has said; the model's picks end with the model slots, named as `@name`.
     pub settings: Vec<Setting>,
-    /// The commands the agent offers behind a slash.
+    /// The model slots of the conversation, as the agent last told them.
+    pub slots: Vec<pm_harness::SlotInfo>,
+    /// The commands and skills the agent offers behind a slash.
     pub commands: Vec<Slash>,
-    /// The skills the agent offers behind a dollar sign.
-    pub skills: Vec<Slash>,
     /// The id of the login its agent runs as, or nothing for the agent's own.
     pub login: Option<String>,
     /// Why this session needs signing in again and its account's name on its server, when named.
@@ -571,10 +607,8 @@ pub struct Session {
     pub ask: Option<Permission>,
     /// The form of questions the agent waits on the reader to answer, if it waits on one.
     pub inquiry: Option<Draft>,
-    /// The hooks the agent's Codex holds back until the reader trusts them.
-    pub held_hooks: Vec<pm_acp::Hook>,
-    /// How the prompt about the held-back hooks shows.
-    pub hooks_prompt: crate::hooks_prompt::HooksPrompt,
+    /// The request to trust the project, whose instructions, skills, agents or hooks the agent goes without until it is answered, if the agent made one.
+    pub trust: Option<TrustRequest>,
     /// When the turn that is running began, if one is.
     pub turn_started: Option<Instant>,
     /// How many of the prompts this window sent the server has yet to repeat back, so that they are not added twice.
@@ -594,9 +628,25 @@ pub struct Session {
     /// The commands and tasks the agent left running beyond its turn.
     pub shells: Vec<Shell>,
     /// How full the context is, once the agent has said.
-    pub context: Option<pm_acp::Usage>,
+    pub context: Option<pm_harness::Usage>,
+    /// How much of the account's allowance the provider says is used, once it has said.
+    pub limits: Option<pm_harness::Limits>,
+    /// The goal the agent works toward across turns, while one is set.
+    pub goal: Option<pm_harness::Goal>,
+    /// What the conversation has cost so far, once the agent has said.
+    pub spent: Option<pm_harness::Spent>,
     /// Whether the window has lost its connection to the session's server, so that what its agent does is not heard until the connection is made anew.
     pub out_of_reach: bool,
+    /// Whether the server was asked to continue this chat as a session in a project and has yet to say how that went.
+    pub handing_over: bool,
+    /// The newest pull request of its branch, once its server has said it has one.
+    pub pull_request: Option<pm_git::PullRequestStatus>,
+    /// What is being done to its branch's pull request, while something is.
+    pub pull_busy: Option<&'static str>,
+    /// The code host its repository's remote is on, once its server has said.
+    pub code_host: Option<pm_git::CodeHost>,
+    /// The working tree its agent works in, as a canonical path on its machine, once its server has said; sessions with the same one write to the same checkout.
+    pub tree: Option<String>,
 }
 
 impl Session {
@@ -612,53 +662,18 @@ impl Session {
         Self {
             scope: crate::browser_scope::next_scope(),
             title: title.to_owned(),
-            project,
+            project: Some(project),
             branch: branch.to_owned(),
             on_branch: !branch.is_empty(),
-            tracking: pm_git::Tracking::default(),
-            standings: Vec::new(),
-            directory: String::new(),
-            submodule: None,
-            base: None,
-            in_container: false,
-            agent: 0,
             status: if status == Status::Unread {
                 Status::Idle
             } else {
                 status
             },
             updates: u64::from(status == Status::Unread),
-            read_through: 0,
-            marked_unread: false,
-            hold_unread: false,
-            latest_error: false,
-            chat_back: 0.0,
             updated_at: crate::age::now().saturating_sub(minutes_ago * 60_000),
             messages,
-            changes: Vec::new(),
-            comments: Vec::new(),
-            commits: Vec::new(),
-            settings: Vec::new(),
-            context: None,
-            commands: Vec::new(),
-            skills: Vec::new(),
-            login: None,
-            signed_out: None,
-            container: None,
-            ask: None,
-            inquiry: None,
-            held_hooks: Vec::new(),
-            hooks_prompt: crate::hooks_prompt::HooksPrompt::Hidden,
-            turn_started: None,
-            echoes: 0,
-            queued: Vec::new(),
-            closed: false,
-            home: false,
-            unknown: false,
-            terminals: Vec::new(),
-            terminal_active: 0,
-            shells: Vec::new(),
-            out_of_reach: false,
+            ..Self::default()
         }
     }
 
@@ -688,6 +703,35 @@ impl Session {
         session.base = base;
         session.agent = agent;
         session
+    }
+
+    /// A chat the server on `machine` held already, working in the scratch folder `directory`: it belongs to no project and has no branch, and its messages come when its events are replayed.
+    pub fn restored_chat(
+        title: &str,
+        machine: Option<String>,
+        directory: &str,
+        agent: usize,
+        closed: bool,
+    ) -> Self {
+        let mut session = Self::restored(title, 0, "", directory, None, agent, closed);
+        session.project = None;
+        session.machine = machine;
+        session
+    }
+
+    /// A chat just handed `prompt`, working on it, called `title`, on `machine`: it belongs to no project, and its scratch folder is not known until its server has made it.
+    pub fn started_chat(title: &str, machine: Option<String>, prompt: &str) -> Self {
+        let mut session = Self::started(title, 0, prompt);
+        session.project = None;
+        session.machine = machine;
+        session.branch = String::new();
+        session.on_branch = false;
+        session
+    }
+
+    /// Whether it is a chat: a conversation that belongs to no project, with no branch, worktree or diff.
+    pub fn is_chat(&self) -> bool {
+        self.project.is_none()
     }
 
     /// The stand-in for the folder of the project at `project`, kept out of every list, that the git panel reads while no session is open.
@@ -762,13 +806,17 @@ impl Session {
 
     /// Whether something the agent started is still running, although its turn may be over.
     pub fn background_running(&self) -> bool {
-        !self.shells.is_empty()
-            || self.messages.iter().any(|message| {
-                message
-                    .steps
-                    .iter()
-                    .any(|step| matches!(step, Step::Tool(tool) if tool.is_working_agent()))
-            })
+        !self.shells.is_empty() || self.subagents_at_work()
+    }
+
+    /// Whether a subagent the agent started is still at work, although its turn may be over.
+    fn subagents_at_work(&self) -> bool {
+        self.messages.iter().any(|message| {
+            message
+                .steps
+                .iter()
+                .any(|step| matches!(step, Step::Tool(tool) if tool.is_working_agent()))
+        })
     }
 
     /// Whether a response or an explicit reminder has yet to be read.
@@ -783,11 +831,15 @@ impl Session {
         self.hold_unread = false;
     }
 
-    /// The activity or attention that matters most in the workspace list.
+    /// The activity or attention that matters most in the workspace list. Commands the agent left running, such as a dev server, do not count as work: the chat shows them, and the reader stops them there.
     pub fn shown(&self) -> Status {
-        if self.ask.is_some() || self.inquiry.is_some() || self.signed_out.is_some() {
+        if self.ask.is_some()
+            || self.inquiry.is_some()
+            || self.trust.is_some()
+            || self.signed_out.is_some()
+        {
             Status::NeedsInput
-        } else if self.status == Status::Working || self.background_running() {
+        } else if self.status == Status::Working || self.subagents_at_work() {
             if self.out_of_reach {
                 Status::Unreachable
             } else {
@@ -881,22 +933,15 @@ pub fn sessions() -> Vec<Session> {
         ),
     ];
 
-    let mut titles = Session::new(
+    let mut titles = exchange(
         "Add automatic session titles",
         0,
         "task/231-titles",
         Status::Unread,
         12,
-        vec![
-            Message::user(
-                "New sessions are all called \"Untitled\". Name them from the first prompt.",
-            ),
-            Message::agent(
-                "Sessions now take their title from the first prompt, trimmed to a short phrase. Ready for review.",
-                &[],
-                "Worked for 2m 40s",
-            ),
-        ],
+        "New sessions are all called \"Untitled\". Name them from the first prompt.",
+        "Sessions now take their title from the first prompt, trimmed to a short phrase. Ready for review.",
+        "Worked for 2m 40s",
     );
     titles.changes = vec![Change::new(
         "crates/pandemonium/src/title.rs",
@@ -906,97 +951,87 @@ pub fn sessions() -> Vec<Session> {
     vec![
         checkpoints,
         titles,
-        Session::new(
+        exchange(
             "Fix worktree cleanup on exit",
             0,
             "task/233-worktrees",
             Status::Working,
             4,
-            vec![
-                Message::user(
-                    "Worktrees pile up in .pandemonium after sessions end. Clean them up when a session is closed.",
-                ),
-                Message::agent(
-                    "Adding cleanup to the shutdown path. I need your approval to remove the leftover worktrees before the test can run.",
-                    &[],
-                    "Working for 3m 20s",
-                ),
-            ],
+            "Worktrees pile up in .pandemonium after sessions end. Clean them up when a session is closed.",
+            "Adding cleanup to the shutdown path. I need your approval to remove the leftover worktrees before the test can run.",
+            "Working for 3m 20s",
         ),
-        Session::new(
+        exchange(
             "Improve editor typing latency",
             0,
             "main",
             Status::Working,
             18,
-            vec![
-                Message::user("Typing in large files feels laggy. Find out why and fix it."),
-                Message::agent(
-                    "Profiling a 20k line file now. The first hot spot is re-highlighting the whole buffer on each keystroke.",
-                    &[],
-                    "Working for 6m 02s",
-                ),
-            ],
+            "Typing in large files feels laggy. Find out why and fix it.",
+            "Profiling a 20k line file now. The first hot spot is re-highlighting the whole buffer on each keystroke.",
+            "Working for 6m 02s",
         ),
-        Session::new(
+        exchange(
             "Release v0.7.0-beta.2",
             0,
             "main",
             Status::Idle,
             120,
-            vec![
-                Message::user("Cut the beta release."),
-                Message::agent(
-                    "Tagged v0.7.0-beta.2, built the installers and published the release notes.",
-                    &[],
-                    "Worked for 8m 30s",
-                ),
-            ],
+            "Cut the beta release.",
+            "Tagged v0.7.0-beta.2, built the installers and published the release notes.",
+            "Worked for 8m 30s",
         ),
-        Session::new(
+        exchange(
             "Greet user and await task",
             1,
             "main",
             Status::Idle,
             6,
-            vec![
-                Message::user("Hi"),
-                Message::agent(
-                    "Hello. What would you like to work on in wasa-cli?",
-                    &[],
-                    "Worked for 2s",
-                ),
-            ],
+            "Hi",
+            "Hello. What would you like to work on in wasa-cli?",
+            "Worked for 2s",
         ),
-        Session::new(
+        exchange(
             "Add a --json output flag",
             1,
             "task/12-json-flag",
             Status::Unread,
             60,
-            vec![
-                Message::user("Every command should be able to print machine-readable output."),
-                Message::agent(
-                    "Added a global --json flag. Commands now print one JSON object instead of formatted text. Ready for review.",
-                    &[],
-                    "Worked for 3m 10s",
-                ),
-            ],
+            "Every command should be able to print machine-readable output.",
+            "Added a global --json flag. Commands now print one JSON object instead of formatted text. Ready for review.",
+            "Worked for 3m 10s",
         ),
-        Session::new(
+        exchange(
             "Mesh chunks off the main thread",
             2,
             "task/41-chunk-meshing",
             Status::Working,
             9,
-            vec![
-                Message::user("Chunk meshing stalls the frame. Move it to a worker pool."),
-                Message::agent(
-                    "Sketching a job queue for chunk meshing and measuring the current stall.",
-                    &[],
-                    "Working for 2m 15s",
-                ),
-            ],
+            "Chunk meshing stalls the frame. Move it to a worker pool.",
+            "Sketching a job queue for chunk meshing and measuring the current stall.",
+            "Working for 2m 15s",
         ),
     ]
+}
+
+/// A sample session of one exchange: the reader asked `prompt` and the agent answered `reply` after `duration`.
+#[allow(clippy::too_many_arguments)]
+fn exchange(
+    title: &str,
+    project: usize,
+    branch: &str,
+    status: Status,
+    minutes_ago: u64,
+    prompt: &str,
+    reply: &str,
+    duration: &str,
+) -> Session {
+    Session::new(
+        title,
+        project,
+        branch,
+        status,
+        minutes_ago,
+        vec![Message::user(prompt), Message::agent(reply, &[], duration)],
+    )
 }

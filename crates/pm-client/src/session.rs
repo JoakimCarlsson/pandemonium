@@ -49,8 +49,19 @@ pub enum Incoming {
     SessionAdded(pm_protocol::SessionInfo),
     /// Another client closed the session with this number.
     SessionClosed(u64),
+    /// How continuing a chat in a project, which this client asked for, went.
+    ChatContinued {
+        /// The chat that was continued.
+        chat: u64,
+        /// The session that continues it, when one was started.
+        started: Option<pm_protocol::SessionInfo>,
+        /// Why no session was started.
+        failure: Option<String>,
+    },
     /// Another client changed the projects; these are the projects now.
     ProjectsChanged(Vec<String>),
+    /// Another client changed what the browser remembers of sites; this is what is remembered now.
+    BrowserSitesChanged(pm_protocol::BrowserSites),
     /// Something a shell printed, which has not been reported before.
     TerminalOutput {
         /// The shell.
@@ -64,13 +75,6 @@ pub enum Incoming {
     TerminalServing {
         /// The shell.
         terminal: u64,
-        /// The address of the page.
-        url: String,
-    },
-    /// A program of the session with this number serves the web page at this address, on the server's machine.
-    SessionServing {
-        /// The session.
-        session: u64,
         /// The address of the page.
         url: String,
     },
@@ -116,6 +120,15 @@ pub enum Incoming {
     },
     /// The files of a folder this client watches changed; this is the folder, as the client named it.
     FolderChanged(String),
+    /// A sign-in this client asked for waits for the reader to enter a code on a web page.
+    SignInCode {
+        /// The agent being signed in, by its id.
+        agent: String,
+        /// The page to enter the code on.
+        url: String,
+        /// The code to enter.
+        code: String,
+    },
     /// Something an agent did, numbered within its session.
     Event {
         /// The session.
@@ -123,7 +136,7 @@ pub enum Incoming {
         /// The number.
         seq: u64,
         /// What happened.
-        event: pm_acp::Event,
+        event: pm_harness::Event,
     },
 }
 
@@ -517,9 +530,6 @@ fn converse(
                     ServerMessage::TerminalServing { terminal, url } => {
                         let _ = reporter.send(Incoming::TerminalServing { terminal, url });
                     }
-                    ServerMessage::SessionServing { session, url } => {
-                        let _ = reporter.send(Incoming::SessionServing { session, url });
-                    }
                     ServerMessage::UpdateProgress { received, total } => {
                         let _ = reporter.send(Incoming::UpdateProgress { received, total });
                     }
@@ -529,8 +539,22 @@ fn converse(
                     ServerMessage::SessionClosed { session } => {
                         let _ = reporter.send(Incoming::SessionClosed(session));
                     }
+                    ServerMessage::ChatContinued {
+                        chat,
+                        started,
+                        failure,
+                    } => {
+                        let _ = reporter.send(Incoming::ChatContinued {
+                            chat,
+                            started,
+                            failure,
+                        });
+                    }
                     ServerMessage::ProjectsChanged { paths } => {
                         let _ = reporter.send(Incoming::ProjectsChanged(paths));
+                    }
+                    ServerMessage::BrowserSitesChanged { sites } => {
+                        let _ = reporter.send(Incoming::BrowserSitesChanged(sites));
                     }
                     ServerMessage::Diagnostics {
                         directory,
@@ -574,6 +598,9 @@ fn converse(
                     }
                     ServerMessage::FolderChanged { directory } => {
                         let _ = reporter.send(Incoming::FolderChanged(directory));
+                    }
+                    ServerMessage::SignInCode { agent, url, code } => {
+                        let _ = reporter.send(Incoming::SignInCode { agent, url, code });
                     }
                     ServerMessage::Ready { .. } | ServerMessage::Denied { .. } => {}
                 }

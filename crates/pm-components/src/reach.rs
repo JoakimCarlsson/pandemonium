@@ -20,13 +20,12 @@ impl WorkspaceState {
 
     /// The state with the sessions of the projects on `host` marked as heard when `reached`, and as out of reach when not.
     fn with_host_reach(mut self, host: &Option<String>, reached: bool) -> Self {
-        for session in &mut self.sessions {
-            let on_host = self
-                .projects
-                .get(session.project)
-                .is_some_and(|project| project.host() == *host);
-            if on_host {
-                session.out_of_reach = !reached;
+        for position in 0..self.sessions.len() {
+            if self.is_on(&self.sessions[position], host) {
+                self.sessions[position].out_of_reach = !reached;
+                if !reached {
+                    self.sessions[position].handing_over = false;
+                }
             }
         }
         self
@@ -39,7 +38,7 @@ mod tests {
     use super::*;
     use crate::project::Project;
     use crate::sample::{Session, Status};
-    use pm_acp::Event;
+    use pm_harness::Event;
 
     /// The machine the remote project of [`workspace`] is on.
     const REMOTE: &str = "build";
@@ -59,6 +58,8 @@ mod tests {
                     text: "Work".to_owned(),
                     files: Vec::new(),
                     checkpoint: false,
+                    turn: 1,
+                    saved: None,
                 });
                 session
             })

@@ -1,10 +1,11 @@
 //! The messages between a window, or any other client, and the server that owns the agents.
 
 mod address;
-mod agents;
 mod bytes;
+mod chat_search;
 mod credential;
 mod debug;
+mod diagnostics;
 mod extensions;
 mod history;
 mod machine;
@@ -12,24 +13,27 @@ mod message;
 mod release;
 mod request;
 mod response;
+mod sites;
 mod task;
+mod usage;
 
 pub use address::{
     CONTAINER_SCHEME, DIRECT_SCHEME, Route, SSH_SCHEME, TUNNEL_SCHEME, WSL_SCHEME, escape_folder,
     host_of, is_destination, route_of, unescape_folder,
 };
-pub use agents::builtin_agents;
+pub use chat_search::{ChatField, ChatHit};
 pub use credential::{Build, Credential, Target};
 pub use debug::{DebugAction, DebugAdapter, DebugFile, DebugInfo, DebugProcess, DebugScenario};
+pub use diagnostics::DiagnosticFile;
 pub use extensions::{
     CAPABILITIES, ExtensionAssets, ExtensionCommand, ExtensionIcon, ExtensionIconTheme,
     ExtensionInfo, ExtensionTheme, GrammarBundle, GrammarMore,
 };
 pub use history::{ConflictFiles, LocalVersion};
 pub use machine::{
-    AgentPreferences, ExtensionPreferences, FETCH_MINUTES, GitPreferences, HISTORY_DAYS,
-    HISTORY_MEGABYTES, HistoryPreferences, LanguagePreferences, MachineSettings, ShellPreferences,
-    WorkspacePreferences,
+    AgentPreferences, BUDGET_OFF, ExtensionPreferences, FETCH_MINUTES, GitPreferences,
+    HISTORY_DAYS, HISTORY_MEGABYTES, HistoryPreferences, LanguagePreferences, MachineSettings,
+    ShellPreferences, WorkspacePreferences,
 };
 pub use message::{ClientMessage, ServerMessage};
 pub use pm_agent_library as library;
@@ -47,9 +51,14 @@ pub use pm_lsp::{
 };
 pub use pm_task::Task;
 pub use release::ReleaseAsset;
-pub use request::{AgentServer, Attachment, Login, McpServer, RegistryAgent, Request, ToolListing};
+pub use request::{Attachment, Login, McpServer, Request, ToolListing};
 pub use response::{Response, SessionInfo, TerminalInfo};
+pub use sites::{
+    BrowserSites, PLAIN_ZOOM, VISIT_IDS_KEPT, VISITS_KEPT, Visit, origin_of, site_host_of,
+    zoom_percent,
+};
 pub use task::{RunnableTask, ToolchainInfo};
+pub use usage::{UsageDay, UsageModel, UsageReport, UsageSession, UsageTotals};
 
 /// The version of the protocol this build speaks; clients and servers refuse each other when they differ.
 pub const VERSION: u32 = 1;

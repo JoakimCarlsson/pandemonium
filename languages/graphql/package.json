@@ -2,6 +2,6 @@
   "name": "pandemonium-graphql-server",
   "private": true,
   "dependencies": {
-    "graphql-language-service-cli": "3.5.0"
+    "graphql-language-service-cli": "5.0.0"
   }
 }

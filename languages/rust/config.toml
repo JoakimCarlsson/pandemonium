@@ -15,7 +15,10 @@ indent = 4
 
 # Double quotes are not closed inside strings and comments, which overrides.scm names.
 brackets = [
-  { start = "\"", end = "\"", close = true, not_in = ["string", "comment"] },
+  { start = "\"", end = "\"", close = true, not_in = [
+    "string",
+    "comment",
+  ] },
 ]
 
 # Debug adapters: LLDB attaches to any program.
@@ -36,6 +39,15 @@ id = "rust-analyzer"
 language_id = "rust"
 command = "rust-analyzer"
 check = ["--version"]
+
+# Cache priming indexes every crate of every workspace up front and is most of
+# rust-analyzer's memory on large folders; without it crates are read as
+# files need them.
+[server.init]
+cachePriming = { enable = false }
+
+[server.settings.rust-analyzer]
+cachePriming = { enable = false }
 
 [server.install]
 kind = "download"

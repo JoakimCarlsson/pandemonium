@@ -1,4 +1,4 @@
-//! The files and folders of a project folder, made, renamed, copied and removed for a client.
+//! The files and folders of a project folder, made, renamed, copied, brought in and removed for a client.
 //!
 //! Every path is taken from the root of the folder the client names and is
 //! refused when it would leave it. Nothing is overwritten: a name that is
@@ -171,6 +171,16 @@ pub fn remove(root: &Path, relative: &str) -> Result<(), String> {
     removed.map_err(|error| refused("remove", &path, &error))
 }
 
+/// Writes `data` as a new file at `relative`, making the folders above it and refusing a name that is taken.
+pub fn import(root: &Path, relative: &str, data: &[u8]) -> Result<(), String> {
+    let path = inside(root, relative)?;
+    refuse_taken(&path)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| refused("create", parent, &error))?;
+    }
+    fs::write(&path, data).map_err(|error| refused("write", &path, &error))
+}
+
 /// Replaces the contents of the file at `relative` with `text`, making it when it is not there and refusing a folder.
 pub fn write(root: &Path, relative: &str, text: &str) -> Result<(), String> {
     let path = inside(root, relative)?;
@@ -183,14 +193,84 @@ pub fn write(root: &Path, relative: &str, text: &str) -> Result<(), String> {
     fs::write(&path, text).map_err(|error| refused("write", &path, &error))
 }
 
-/// Checks ignored listings and their project boundaries.
+/// Lists one level of the folder `relative` of `root` as each entry's path from `root` and whether it is a folder, without following links outside the project or walking subfolders; nothing when the folder cannot be read or leaves `root`.
+pub(crate) fn children(root: &Path, relative: &str) -> Vec<(String, bool)> {
+    let Ok(folder) = inside_or_root(root, relative) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let kind = entry.file_type().ok()?;
+            let path = format!("{relative}/{}", entry.file_name().to_string_lossy());
+            Some((path, kind.is_dir()))
+        })
+        .collect()
+}
+
+/// The folders `expanded` names, each once and every folder before the ones inside it, so that a folder is listed before what it holds is looked for.
+pub(crate) fn unfolded(mut expanded: Vec<String>) -> Vec<String> {
+    expanded.sort();
+    expanded.dedup();
+    expanded
+}
+
+/// The most bytes of paths one listing carries, which keeps its message well inside the 64 MiB a client takes.
+const LISTING_BYTES: usize = 40 * 1024 * 1024;
+
+/// Cuts `lists`, taken in order, where the paths kept so far reach `budget` bytes as JSON strings, and empties the lists after that one.
+fn cut_to(budget: usize, lists: [&mut Vec<String>; 3]) {
+    let mut left = budget;
+    for list in lists {
+        let kept = list
+            .iter()
+            .take_while(|path| match left.checked_sub(path.len() + 3) {
+                Some(rest) => {
+                    left = rest;
+                    true
+                }
+                None => {
+                    left = 0;
+                    false
+                }
+            })
+            .count();
+        list.truncate(kept);
+    }
+}
+
+/// Cuts a listing of `folders`, `paths` and `ignored` entries, kept in that order, to what one message can carry; a listing of ordinary size is left whole.
+pub(crate) fn fit_listing(
+    folders: &mut Vec<String>,
+    paths: &mut Vec<String>,
+    ignored: &mut Vec<String>,
+) {
+    cut_to(LISTING_BYTES, [folders, paths, ignored]);
+}
+
+/// Checks shallow ignored listings and their project boundaries.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Ignored contents are listed with tracked files, including nested files.
+    /// A listing is cut where its budget runs out and nothing after the cut is kept.
     #[test]
-    fn ignored_children_are_listed_and_refreshable() {
+    fn a_listing_is_cut_at_its_budget() {
+        let mut folders = vec!["ab".to_owned()];
+        let mut paths = vec!["abcd".to_owned(), "abcdefgh".to_owned(), "a".to_owned()];
+        let mut ignored = vec!["a".to_owned()];
+        cut_to(12, [&mut folders, &mut paths, &mut ignored]);
+        assert_eq!(folders, ["ab"]);
+        assert_eq!(paths, ["abcd"]);
+        assert!(ignored.is_empty());
+    }
+
+    /// Ignored contents are listed one level at a time without consuming the tracked file budget.
+    #[test]
+    fn ignored_children_are_shallow_and_refreshable() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../build")
             .join(format!("ignored-children-{}", std::process::id()));
@@ -217,24 +297,54 @@ mod tests {
         );
         assert!(pm_git::files(&root, 2).contains(&"tracked.rs".to_owned()));
         assert_eq!(
-            pm_git::ignored(&root, 2),
-            vec!["server/prod/connect.sh".to_owned()]
+            pm_git::ignored_entries(&root, 2),
+            vec!["server/".to_owned()]
         );
         assert_eq!(pm_git::ignored_folders(&root, 2), vec!["server".to_owned()]);
+        assert_eq!(children(&root, "server").len(), 2);
+        assert_eq!(
+            children(&root, "server/prod"),
+            vec![("server/prod/connect.sh".to_owned(), false)]
+        );
         fs::write(root.join("server/prod/new.sh"), "echo ready\n").unwrap();
-        assert_eq!(pm_git::ignored(&root, 20).len(), 2);
+        assert_eq!(children(&root, "server/prod").len(), 2);
         rename(&root, "server/prod/new.sh", "server/prod/renamed.sh").unwrap();
         assert_eq!(
             fs::read_to_string(root.join("server/prod/renamed.sh")).unwrap(),
             "echo ready\n"
         );
         remove(&root, "server/prod/renamed.sh").unwrap();
-        assert_eq!(pm_git::ignored(&root, 20).len(), 1);
+        assert_eq!(children(&root, "server/prod").len(), 1);
         for index in 0..20_001 {
             fs::write(root.join(format!("server/stage/{index}")), "").unwrap();
         }
-        assert_eq!(pm_git::ignored(&root, 2).len(), 2);
+        assert_eq!(children(&root, "server/stage").len(), 20_001);
         assert!(pm_git::files(&root, 2).contains(&"tracked.rs".to_owned()));
+        assert!(children(&root, "../").is_empty());
+        assert!(children(&root, "missing").is_empty());
+        assert_eq!(
+            unfolded(vec!["b/c".to_owned(), "b".to_owned(), "b".to_owned()]),
+            vec!["b".to_owned(), "b/c".to_owned()]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A file brought in keeps its bytes, makes the folders above it, and neither replaces what is there nor leaves the folder.
+    #[test]
+    fn import_writes_new_files_inside_the_folder() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build")
+            .join(format!("import-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        import(&root, "assets/deep/logo.png", &[0, 159, 255]).unwrap();
+        assert_eq!(
+            fs::read(root.join("assets/deep/logo.png")).unwrap(),
+            vec![0, 159, 255]
+        );
+        assert!(import(&root, "assets/deep/logo.png", b"other").is_err());
+        assert!(import(&root, "../outside.txt", b"x").is_err());
+        assert!(import(&root, "/absolute.txt", b"x").is_err());
+        assert!(import(&root, "", b"x").is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

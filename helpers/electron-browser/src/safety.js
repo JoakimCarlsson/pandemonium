@@ -3,12 +3,14 @@
 /**
  * What keeps the reader safe from the pages: permissions pages ask for, certificates that are not
  * trusted, and files pages start downloading. Everything is refused unless the reader says
- * otherwise, and what the reader says is remembered for the origin until the helper ends.
+ * otherwise, and what the reader says is remembered for the origin in that profile until the helper ends, or until
+ * the profile closes when it is kept in memory only, such as the private one.
  */
 
-const { app, session } = require('electron');
+const { app, desktopCapturer, shell, webContents } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const partitions = require('./partitions');
 
 /** @typedef {import('./page').Page} Page */
 /** @typedef {import('./types').Send} Send */
@@ -39,7 +41,7 @@ const ASKABLE = {
  * What each question is about and how it ends, by the number the window knows it by.
  * @typedef {object} Question
  * @property {number} page The page that asked.
- * @property {string[]} keys What the reader's answer is remembered under, such as `https://example.com|camera`.
+ * @property {string[]} keys What the reader's answer is remembered under, such as `persist:project-00ff\nhttps://example.com|camera`: the profile, the origin and the thing.
  * @property {string} words What the question says it is about.
  * @property {((allow: boolean) => void)[]} callbacks The engine's callbacks waiting for the answer.
  * @property {NodeJS.Timeout} timer Ends the question with a no when it is not answered.
@@ -52,7 +54,8 @@ const ASKABLE = {
 const open = new Map();
 
 /**
- * What the reader answered, by origin and thing, for as long as the helper runs.
+ * What the reader answered, by profile, origin and thing, as {@link answerKey} writes them, for as long as the helper
+ * runs or, for a profile kept in memory only, until its last page closes.
  * @type {Map<string, boolean>}
  */
 const remembered = new Map();
@@ -83,6 +86,31 @@ function originOf(url) {
     return address.protocol === 'http:' || address.protocol === 'https:' ? address.origin : null;
   } catch (_) {
     return null;
+  }
+}
+
+/**
+ * What the reader's answer about one thing an origin asked for is remembered under: the same answer in another profile
+ * is another question, so that what the reader allowed in one profile is not allowed in another.
+ * @param {string | undefined} partition The profile of the page that asked; nothing or empty for the shared one.
+ * @param {string} origin The origin that asked.
+ * @param {string} thing What it asked for, such as `camera`.
+ * @returns {string} The key.
+ */
+function answerKey(partition, origin, thing) {
+  return `${partition || ''}\n${origin}|${thing}`;
+}
+
+/**
+ * Forgets every answer the reader gave in the profile `partition`, as when the last page of a profile kept in memory
+ * closed.
+ * @param {string} partition The profile.
+ * @returns {void}
+ */
+function forgetProfile(partition) {
+  const prefix = `${partition}\n`;
+  for (const key of [...remembered.keys()]) {
+    if (key.startsWith(prefix)) remembered.delete(key);
   }
 }
 
@@ -144,7 +172,7 @@ function cancelQuestions(pageId) {
  * @returns {void}
  */
 function decide(page, origin, things, callback) {
-  const keys = things.map((thing) => `${origin}|${thing}`);
+  const keys = things.map((thing) => answerKey(page.partition, origin, thing));
   if (keys.some((key) => remembered.get(key) === false)) return callback(false);
   if (keys.every((key) => remembered.get(key) === true) && !page.agentBusy()) return callback(true);
   const words = things.join(' and ');
@@ -172,11 +200,11 @@ function answerPermission(id, allow) {
 }
 
 /**
- * Has pages refuse what they ask the browser for, such as the camera, the microphone, notifications and the screen, unless the reader allows it when asked.
+ * Has the pages of a profile refuse what they ask the browser for, such as the camera, the microphone, notifications and the screen, unless the reader allows it when asked.
+ * @param {import('electron').Session} pages The profile.
  * @returns {void}
  */
-function guardPermissions() {
-  const pages = session.defaultSession;
+function guardPermissions(pages) {
   pages.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (permission === UNASKED) return callback(true);
     const page = context.pageOf(contents);
@@ -194,10 +222,85 @@ function guardPermissions() {
     const things = permission === 'media' ? kind : thingsOf(permission, info);
     const origin = originOf(requestingOrigin);
     if (!page || !origin || things.length === 0 || page.agentBusy()) return false;
-    return things.every((thing) => remembered.get(`${origin}|${thing}`) === true);
+    return things.every((thing) => remembered.get(answerKey(page.partition, origin, thing)) === true);
   });
   pages.setDevicePermissionHandler(() => false);
-  pages.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+  pages.setDisplayMediaRequestHandler((request, callback) => askScreen(request, callback));
+}
+
+/**
+ * A question about sharing a screen or a window, by the number the window knows it by.
+ * @typedef {object} ScreenQuestion
+ * @property {number} page The page that asked.
+ * @property {Map<string, import('electron').DesktopCapturerSource>} sources What it may share, by the engine's name.
+ * @property {(streams: import('electron').Streams) => void} callback The engine's callback waiting for the answer.
+ * @property {NodeJS.Timeout} timer Ends the question with a no when it is not answered.
+ */
+
+/**
+ * The questions about sharing the screen the reader has not answered.
+ * @type {Map<number, ScreenQuestion>}
+ */
+const screens = new Map();
+
+/**
+ * Asks the reader which screen or window a page may share, by a `ScreenShare` report the window answers with `ChooseScreen`; a page an agent acts on, a frame inside a page, and a page of no web origin are refused at once, as is the request when the system lists nothing to share.
+ * @param {import('electron').DisplayMediaRequestHandlerHandlerRequest} request What the engine says of the request.
+ * @param {(streams: import('electron').Streams) => void} callback Gets the answer; an empty object refuses.
+ * @returns {void}
+ */
+function askScreen(request, callback) {
+  const frame = request.frame;
+  const contents = frame ? webContents.fromFrame(frame) : null;
+  const page = context.pageOf(contents || null);
+  const origin = originOf(String(request.securityOrigin || (frame ? frame.url : '') || ''));
+  if (!page || !page.cdp || !origin || page.agentBusy() || (frame && frame.parent)) {
+    callback({});
+    return;
+  }
+  desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }).then(
+    (found) => {
+      if (found.length === 0) return callback({});
+      const id = nextQuestion;
+      nextQuestion += 1;
+      const timer = setTimeout(() => settleScreen(id, null, false), WAIT);
+      screens.set(id, { page: page.id, sources: new Map(found.map((source) => [source.id, source])), callback, timer });
+      context.send({
+        Chrome: {
+          page: page.id,
+          report: { ScreenShare: { id, origin, sources: found.map((source) => ({ id: source.id, name: source.name })) } },
+        },
+      });
+    },
+    () => callback({}),
+  );
+}
+
+/**
+ * Ends a question about sharing the screen.
+ * @param {number} id The question.
+ * @param {string | null} source The engine's name of what the reader chose, or nothing to refuse.
+ * @param {boolean} answered Whether the reader answered; when not, the window is told the question is gone.
+ * @returns {void}
+ */
+function settleScreen(id, source, answered) {
+  const question = screens.get(id);
+  if (!question) return;
+  screens.delete(id);
+  clearTimeout(question.timer);
+  if (!answered) context.send({ Chrome: { page: question.page, report: { ScreenShareCancelled: { id } } } });
+  const chosen = source ? question.sources.get(source) : undefined;
+  question.callback(chosen ? { video: chosen } : {});
+}
+
+/**
+ * Takes the reader's answer about sharing the screen.
+ * @param {number} id The question.
+ * @param {string | null} source The engine's name of the screen or window chosen, or nothing to refuse.
+ * @returns {void}
+ */
+function chooseScreen(id, source) {
+  settleScreen(id, typeof source === 'string' ? source : null, true);
 }
 
 /**
@@ -295,32 +398,163 @@ function reserve(folder, name) {
 }
 
 /**
- * Saves what pages download into the reader's Downloads folder without a dialog, under a name the helper makes safe and never over an existing file, tells the window, and opens nothing.
+ * A download the helper saves, by the number the window knows it by.
+ * @typedef {object} Saving
+ * @property {number} page The page that started it.
+ * @property {Transfer} item The engine's download, or the saving of a whole page that stands in for one.
+ * @property {string} target Where it is saved.
+ * @property {string} name The name it is saved under.
+ */
+
+/**
+ * What the list of downloads reads of a download: the engine's own, or a saved page that behaves like one.
+ * @typedef {object} Transfer
+ * @property {() => number} getReceivedBytes How many bytes have been written.
+ * @property {() => number} getTotalBytes How many bytes there are in all, or 0 when not known.
+ * @property {() => string} getState `progressing`, `completed`, `cancelled` or `interrupted`.
+ * @property {() => void} cancel Stops it.
+ */
+
+/**
+ * The downloads of this run of the helper, by number.
+ * @type {Map<number, Saving>}
+ */
+const downloads = new Map();
+
+/** The number the next download gets. */
+let nextDownload = 1;
+
+/** How often a running download tells the window how far it got, at most, in milliseconds. */
+const PROGRESS_EVERY = 250;
+
+/**
+ * Tells the window how a download stands.
+ * @param {number} id The download.
+ * @param {Saving} saving The download.
+ * @param {'Running' | 'Finished' | 'Failed' | 'Cancelled'} progress How it stands.
  * @returns {void}
  */
-function guardDownloads() {
-  session.defaultSession.on('will-download', (_event, item, contents) => {
+function reportDownload(id, saving, progress) {
+  const { item } = saving;
+  context.send({
+    Chrome: {
+      page: saving.page,
+      report: {
+        Download: { id, name: saving.name, received: item.getReceivedBytes(), total: item.getTotalBytes(), progress },
+      },
+    },
+  });
+}
+
+/**
+ * Saves what the pages of a profile and their developer tools download into the reader's Downloads folder without a dialog, under a name the helper makes safe and never over an existing file, tells the window how far it got as it goes, and opens nothing. Sealed pages download nothing.
+ * @param {import('electron').Session} pages The profile.
+ * @returns {void}
+ */
+function guardDownloads(pages) {
+  pages.on('will-download', (_event, item, contents) => {
     const page = context.pageOf(contents);
-    if (!page || !page.cdp) {
+    if (!page || page.sealed) {
       item.cancel();
       return;
     }
+    const id = nextDownload;
+    nextDownload += 1;
     let target = '';
     try {
       target = reserve(app.getPath('downloads'), safeName(item.getFilename()));
     } catch (_) {
       item.cancel();
-      context.send({ Download: { page: page.id, name: safeName(item.getFilename()), state: 'Failed' } });
+      context.send({
+        Chrome: {
+          page: page.id,
+          report: { Download: { id, name: safeName(item.getFilename()), received: 0, total: 0, progress: 'Failed' } },
+        },
+      });
       return;
     }
-    const name = path.basename(target);
     item.setSavePath(target);
-    context.send({ Download: { page: page.id, name, state: 'Started' } });
+    /** @type {Saving} */
+    const saving = { page: page.id, item, target, name: path.basename(target) };
+    downloads.set(id, saving);
+    reportDownload(id, saving, 'Running');
+    let told = Date.now();
+    item.on('updated', () => {
+      const now = Date.now();
+      if (now - told < PROGRESS_EVERY) return;
+      told = now;
+      reportDownload(id, saving, 'Running');
+    });
     item.once('done', (_done, state) => {
       if (state !== 'completed') fs.rmSync(target, { force: true });
-      context.send({ Download: { page: page.id, name, state: state === 'completed' ? 'Finished' : 'Failed' } });
+      reportDownload(id, saving, state === 'completed' ? 'Finished' : state === 'cancelled' ? 'Cancelled' : 'Failed');
     });
   });
+}
+
+/**
+ * Saves a page as a complete web page into the reader's Downloads folder, under a name nothing else has: its document,
+ * named from its title, with the pictures, styles and scripts it uses in a folder beside it. The window is told as it
+ * is of a download, so the save shows in the list of downloads and can be shown in its folder or opened. Sealed pages
+ * are not saved.
+ * @param {Page} page The page.
+ * @returns {Promise<void>} Resolves once the window has been told how the save ended.
+ */
+async function savePage(page) {
+  if (page.sealed || page.contents.isDestroyed()) return;
+  const id = nextDownload;
+  nextDownload += 1;
+  const name = safeName(`${page.contents.getTitle() || 'page'}.html`);
+  /** @type {string} */
+  let state = 'progressing';
+  /** @type {Transfer} */
+  const item = {
+    getReceivedBytes: () => (state === 'completed' && fs.existsSync(saving.target) ? fs.statSync(saving.target).size : 0),
+    getTotalBytes: () => item.getReceivedBytes(),
+    getState: () => state,
+    cancel: () => {},
+  };
+  /** @type {Saving} */
+  const saving = { page: page.id, item, target: '', name };
+  try {
+    saving.target = reserve(app.getPath('downloads'), name);
+    saving.name = path.basename(saving.target);
+    downloads.set(id, saving);
+    reportDownload(id, saving, 'Running');
+    await page.contents.savePage(saving.target, 'HTMLComplete');
+    state = 'completed';
+    reportDownload(id, saving, 'Finished');
+  } catch {
+    state = 'interrupted';
+    if (saving.target) fs.rmSync(saving.target, { force: true });
+    reportDownload(id, saving, 'Failed');
+  }
+}
+
+/**
+ * Stops a download that is still running; its file is removed.
+ * @param {number} id The download.
+ * @returns {void}
+ */
+function cancelDownload(id) {
+  const saving = downloads.get(id);
+  if (saving && saving.item.getState() === 'progressing') saving.item.cancel();
+}
+
+/**
+ * Shows the file of a finished download in the system's file manager, or opens it with the program the system chooses.
+ * @param {number} id The download.
+ * @param {boolean} open Whether to open it rather than show it.
+ * @returns {void}
+ */
+function showDownload(id, open) {
+  const saving = downloads.get(id);
+  if (!saving || saving.item.getState() !== 'completed' || !fs.existsSync(saving.target)) return;
+  if (open) {
+    shell.openPath(saving.target).catch(() => {});
+  } else {
+    shell.showItemInFolder(saving.target);
+  }
 }
 
 /**
@@ -346,18 +580,39 @@ function watch(page) {
  */
 function forget(pageId) {
   cancelQuestions(pageId);
+  for (const [id, question] of [...screens]) {
+    if (question.page === pageId) settleScreen(id, null, false);
+  }
 }
 
 /**
- * Puts the helper's guards in place: permissions, certificates and downloads.
+ * Puts the helper's guards in place: permissions and downloads in every profile pages live in, now and as each is made, and certificates.
  * @param {typeof context} where Where to report, and how to find the page of a window's contents.
  * @returns {void}
  */
 function install(where) {
   context = where;
-  guardPermissions();
+  partitions.onSession((pages) => {
+    guardPermissions(pages);
+    guardDownloads(pages);
+  });
+  partitions.onRelease(forgetProfile);
   guardCertificates();
-  guardDownloads();
 }
 
-module.exports = { answerPermission, chooseCertificate, forget, install, reserve, safeName, watch };
+module.exports = {
+  answerKey,
+  answerPermission,
+  cancelDownload,
+  chooseCertificate,
+  chooseScreen,
+  forget,
+  forgetProfile,
+  install,
+  remembered,
+  reserve,
+  safeName,
+  savePage,
+  showDownload,
+  watch,
+};

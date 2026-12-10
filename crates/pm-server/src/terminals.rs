@@ -66,6 +66,8 @@ struct Output {
 pub(crate) struct Terminal {
     /// The folder it was started in.
     directory: String,
+    /// The session it belongs to, whose closing ends it.
+    session: Mutex<Option<u64>>,
     /// The size of its window, as columns and rows.
     size: Mutex<(u16, u16)>,
     /// The master side of the pseudo-terminal, which resizes it.
@@ -98,7 +100,7 @@ fn shell_command() -> CommandBuilder {
         return CommandBuilder::new_default_prog();
     }
     let mut command = CommandBuilder::new(program);
-    command.args(pm_acp::command_words(&shell.arguments));
+    command.args(pm_harness::command_words(&shell.arguments));
     command
 }
 
@@ -122,10 +124,11 @@ fn container_shell(
 }
 
 impl Terminal {
-    /// Starts the reader's shell in `directory`, or in the dev container `enclosed` when there is one, called `label` to clients, `columns` wide and `rows` tall, with `env` added to its environment.
+    /// Starts the reader's shell in `directory`, or in the dev container `enclosed` when there is one, called `label` to clients, belonging to `session`, `columns` wide and `rows` tall, with `env` added to its environment.
     fn start(
         directory: &Path,
         label: &str,
+        session: Option<u64>,
         columns: u16,
         rows: u16,
         env: &BTreeMap<String, String>,
@@ -157,6 +160,7 @@ impl Terminal {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             directory: label.to_owned(),
+            session: Mutex::new(session),
             size: Mutex::new((columns, rows)),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
@@ -276,7 +280,7 @@ impl Terminal {
         }
     }
 
-    /// Waits for the port of `found` to listen, which it did not when the command began, and tells the connections watching when it answers with a web page.
+    /// Waits for the port of `found` to listen, which it did not when the command began, and then tells the connections watching; the port itself is never sent a request.
     fn confirm(&self, number: u64, epoch: u64, found: &Found) {
         for attempt in 0..CONFIRMS {
             if attempt > 0 {
@@ -294,10 +298,7 @@ impl Terminal {
                         return;
                     }
                     if serving::listening_ports().is_some_and(|now| now.contains(&found.port)) {
-                        if serving::serves_page(found.port)
-                            && self.watch.lock().is_ok_and(|watch| watch.epoch == epoch)
-                            && serving::claim(found.port)
-                        {
+                        if self.watch.lock().is_ok_and(|watch| watch.epoch == epoch) {
                             self.announce(number, &found.url);
                         }
                         return;
@@ -365,24 +366,32 @@ impl Core {
         })
     }
 
-    /// Starts a shell in `directory`, which clients know by `label`, and returns its number.
+    /// Starts a shell in `directory`, which clients know by `label`, belonging to `session`, and returns its number.
     pub(crate) fn open_terminal(
         self: &Arc<Self>,
         directory: &Path,
         label: &str,
+        session: Option<u64>,
         columns: u16,
         rows: u16,
     ) -> Result<u64, String> {
-        self.open_shell(directory, label, columns, rows, &BTreeMap::new(), None)
+        self.open_shell(
+            directory,
+            label,
+            session,
+            (columns, rows),
+            &BTreeMap::new(),
+            None,
+        )
     }
 
-    /// Starts a shell in `directory`, which clients know by `label`, with `env` added to its environment and `command`, when there is one, typed into it as the reader would type it; returns its number.
+    /// Starts a shell in `directory`, which clients know by `label`, belonging to `session`, `size` columns by rows, with `env` added to its environment and `command`, when there is one, typed into it as the reader would type it; returns its number.
     pub(crate) fn open_shell(
         self: &Arc<Self>,
         directory: &Path,
         label: &str,
-        columns: u16,
-        rows: u16,
+        session: Option<u64>,
+        size: (u16, u16),
         env: &BTreeMap<String, String>,
         command: Option<&str>,
     ) -> Result<u64, String> {
@@ -390,8 +399,9 @@ impl Core {
         let terminal = Arc::new(Terminal::start(
             directory,
             label,
-            columns,
-            rows,
+            session,
+            size.0,
+            size.1,
             env,
             enclosed.as_ref(),
         )?);
@@ -461,6 +471,25 @@ impl Core {
             .is_some()
     }
 
+    /// Makes the shell numbered `number` belong to session `session`, as when it was opened on the page for starting work and handed to the session started there; returns whether there is such a shell.
+    pub(crate) fn claim_terminal(&self, number: u64, session: u64) -> bool {
+        let terminal = self
+            .terminals
+            .lock()
+            .ok()
+            .and_then(|held| held.get(&number).cloned());
+        match terminal
+            .as_ref()
+            .and_then(|terminal| terminal.session.lock().ok())
+        {
+            Some(mut owner) => {
+                *owner = Some(session);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Ends the shell numbered `number` and forgets it; false when there is none.
     pub(crate) fn close_terminal(&self, number: u64) -> bool {
         let removed = self
@@ -484,6 +513,28 @@ impl Core {
             |held| {
                 held.iter()
                     .filter(|(_, terminal)| terminal.directory == directory)
+                    .map(|(number, _)| *number)
+                    .collect()
+            },
+        );
+        numbers
+            .into_iter()
+            .filter(|number| self.close_terminal(*number))
+            .count()
+    }
+
+    /// Ends, with [`Core::close_terminal`], every shell that belongs to session `session`, and returns how many it ended.
+    pub(crate) fn close_terminals_of(&self, session: u64) -> usize {
+        let numbers: Vec<u64> = self.terminals.lock().map_or_else(
+            |_| Vec::new(),
+            |held| {
+                held.iter()
+                    .filter(|(_, terminal)| {
+                        terminal
+                            .session
+                            .lock()
+                            .is_ok_and(|owner| *owner == Some(session))
+                    })
                     .map(|(number, _)| *number)
                     .collect()
             },

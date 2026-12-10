@@ -19,9 +19,8 @@ Pandemonium treats them as the real work.
   repositories, each isolated in a worktree of its own.
 - **Review, don't babysit.** Every session is a branch with a diff and a
   conversation you can read, question and merge.
-- **Bring your own agent.** Anything that speaks the
-  [Agent Client Protocol](https://agentclientprotocol.com) works, with Claude
-  Code, Codex and Grok Build built in.
+- **One harness, many agents.** A harness of our own runs the agent loop and
+  the tools, with Claude, Codex, GitHub Copilot, OpenRouter and Ollama built in.
 - **Agents keep going.** Close the window, sleep the laptop or lose the
   connection, and the agents carry on. Reconnect and catch up.
 - **Fast and native.** Rendered on the GPU with wgpu. No web view, no Electron.
@@ -44,9 +43,11 @@ welcome as [issues](https://github.com/JoakimCarlsson/pandemonium/issues).
 - **A session is a worktree you review.** Starting an agent cuts a fresh
   worktree and branch. Its files, its diff and its conversation are shown in
   panes, not in a terminal beside the editor.
-- **Agents speak ACP.** They are driven over the
-  [Agent Client Protocol](https://agentclientprotocol.com) and confined to
-  their own worktree.
+- **Agents run in a harness.** The harness, `crab`, lives in the
+  `oh-my-crab` repository and is built into the server. It runs the agent loop
+  and the tools for each conversation on a thread of its own, so a failure in
+  one conversation ends that conversation only. It works in the session's
+  worktree.
 - **A server owns the agents.** `pandemonium-server` starts the agents, makes
   their worktrees and runs git. The window is a client of it, so an agent keeps
   working when the window is closed, the laptop sleeps or the connection drops,
@@ -55,43 +56,41 @@ welcome as [issues](https://github.com/JoakimCarlsson/pandemonium/issues).
   or on another one, over a direct connection on a trusted network such as
   Tailscale or through an ssh tunnel. A project added as `ssh://host/folder`
   lives on `host`. A phone is only another client.
-- **GPU-native.** Rendered with wgpu, windowed with winit, with a UI layer
-  written from scratch. No web view, no Electron, no UI framework.
+- **GPU-native.** Rendered with wgpu, windowed through rustle, and built as
+  [rustle](https://github.com/JoakimCarlsson/rustle) composables. No web view,
+  no Electron.
+- **Agents show, not only tell.** An agent can put a Mermaid diagram or a
+  self-contained HTML prototype into the conversation, and give the answers of
+  a question mockups that are shown side by side to compare. Diagrams are drawn
+  by the window itself; prototypes and mockups are rendered by the optional
+  embedded browser, sealed from the network (see
+  [docs/browser.md](docs/browser.md#sealed-pages)).
 
 The protocol between clients and a server is in [docs/protocol.md](docs/protocol.md).
 
 ## Agents and accounts
 
-Any agent that speaks ACP can be added under Settings, Agents, Agent Servers:
-a name and the command that starts it in protocol mode. Claude Code, Codex and
-Grok Build are in the list from the start and can be edited or removed like any
-other. Model and mode pickers, slash commands and sign-in come from what the
-agent reports over ACP, so they need nothing from pandemonium.
+Every provider of the harness is an agent: Claude, Codex, GitHub Copilot,
+OpenRouter and Ollama. The list comes from the harness, so a provider added
+there shows up here without a change to the app. Model and mode pickers also
+come from what the harness reports. Sign in from Settings, Agents and accounts:
+the app opens the provider's login page and the harness keeps the credentials
+in the account's folder. GitHub Copilot signs in with a code entered on
+GitHub's device page, which the app shows until the sign-in finishes.
 
-Every agent can keep more than one login. An agent that has a variable for its
-login folder, such as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, is started with that
-variable pointing at the account's folder; the add form takes it as an optional
-box. Any other agent is started with `HOME` set to a folder of its own for the
-account. That folder links to everything in your home folder except the agent's
-own folders, which are found by matching words from its name and command, so
-the agent starts signed out while git, ssh and npm keep working. Skills, rules
-and agents from the agent's own folder are linked in.
+An agent whose sign-in names an account (Claude, Codex, GitHub Copilot) can
+keep more than one login. OpenRouter takes an API key: add it on its card,
+where it is saved on the server's machine, or set `OPENROUTER_API_KEY`, which
+wins. Ollama needs no sign-in. The switch beside each agent in
+Settings, Agents and accounts hides it from the new session page; a hidden
+agent keeps its sessions and accounts. Each account is a folder under the
+data directory that holds that account's credentials, and the harness is
+started with it.
 
 Limits:
 
-- Showing who an agent is signed in as, and sharing a new account's setup,
-  work only for the agents whose files pandemonium knows: Claude Code, Codex,
-  Grok Build and, for sharing only, Copilot. Other agents show "Account N".
-- An agent that keeps its config under a name unrelated to its own name will
-  see your normal login folder. Give it its login folder variable in the add
-  form.
-- Separate accounts for agents without a login folder variable work on Linux
-  and macOS only. On Windows they need `USERPROFILE` and `AppData` instead of
-  `HOME`, junctions instead of symlinks and a Windows terminal for logins that
-  need one, none of which is built. There the agents run, but every account
-  shares the one login.
-- Logins that need a terminal look for a Linux terminal emulator, so they do
-  not open on macOS or Windows.
+- Showing who an agent is signed in as reads the files of the agent's own
+  product and does not yet know the harness's logins.
 
 ## Extensions and languages
 
@@ -200,6 +199,11 @@ happy with. Agents are fetched with `npx` on first run, so Node helps too. The
 embedded browser's helper is an Electron app, so `make run` and `make install`
 use `npm` to fetch it; see [docs/browser.md](docs/browser.md).
 
+The interface is built on [rustle](https://github.com/JoakimCarlsson/rustle),
+named by git URL in the manifests. Until rustle is published, clone it beside
+this workspace and point Cargo at it with the git-ignored `.cargo/config.toml`
+described under "Building against a local rustle" in [AGENTS.md](AGENTS.md).
+
 ```sh
 git clone https://github.com/JoakimCarlsson/pandemonium.git
 cd pandemonium
@@ -212,9 +216,11 @@ Other targets:
 ```sh
 make fmt                     # cargo fmt --all
 make lint                    # cargo clippy --workspace --all-targets -- -D warnings
-make install                 # build this checkout and install it as pandemonium-preview
+make install                 # build this checkout and install it as pandemonium-local
+make install preview         # the same, installed as pandemonium-preview
 make install-server          # build and install only pandemonium-server
-make uninstall               # remove pandemonium-preview and everything it keeps; the stable app is left alone
+make uninstall               # remove pandemonium-local and everything it keeps; the stable app is left alone
+make uninstall preview       # remove pandemonium-preview the same way
 make release VERSION=0.2.0   # bump, tag and push; CI builds and publishes
 make languages              # regenerate the language index after changing a language folder
 make extension-sample       # build the sample extensions into build/extensions/hello and build/extensions/sample-server
@@ -226,8 +232,12 @@ Cargo commands and make targets, set `CARGO_TARGET_DIR=build`.
 The binary draws one frame to a PNG without opening a window:
 
 ```text
-pandemonium --snapshot <path> [elapsed_ms [x y [focus [light|dark [screen]]]]]
+pandemonium --snapshot <path> [elapsed_ms [x y [focus [light|dark [screen [scale]]]]]]
 ```
+
+`focus` names the control that holds focus: the control alone, such as `Prompt`
+or `{"Session":2}`, or the whole target with its area, such as
+`{"Sidebar":{"Session":2}}`, or `0` for none (`320` still names the prompt).
 
 For example, after `CARGO_TARGET_DIR=build cargo build -p pandemonium`:
 
@@ -238,6 +248,19 @@ build/debug/pandemonium --snapshot build/workspace.png 0 0 0 0 dark workspace
 Screen names are selected in `crates/pandemonium/src/main.rs`; their states are
 built in `crates/pandemonium/src/snapshot.rs`. Settings sections have
 `settings-<section>` shots and `settings-<section>-narrow` shots at 640 by 420.
+
+## Crashes, bug reports and telemetry
+
+Every panic of the window or of a server is recorded in `crashes.json` in the
+app's data folder, which keeps the last five. The next window says so once, for
+a crash of the last seven days, and offers a bug report. **Report a Bug** in the
+command palette saves one too: a zip in the Downloads folder holding the
+window's version and operating system, and the facts and crash log of every
+server the window reaches, local and remote. Nothing is sent anywhere.
+
+A build with `--features otlp` (`cargo build -p pandemonium --features otlp`)
+has each server send the traces and metrics of its agents over OTLP, HTTP with
+protobuf, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set where the server runs.
 
 ## Architecture
 

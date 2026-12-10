@@ -12,28 +12,6 @@ pub struct Attachment {
     pub data: Vec<u8>,
 }
 
-/// An agent the server can start: how to start it, how to fetch it when it is missing and how it keeps logins apart. The ones the app ships are in the list from the start and can be changed or removed like any other.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AgentServer {
-    /// What the app keeps it under.
-    pub id: String,
-    /// What a row calls it.
-    pub name: String,
-    /// The command that starts it in protocol mode, program and arguments.
-    pub command: String,
-    /// The environment it is started with, over the one it inherits.
-    pub env: Vec<(String, String)>,
-    /// The package the runner fetches when the program is not installed.
-    #[serde(default)]
-    pub package: Option<String>,
-    /// The shell pipeline that installs the program when it is missing.
-    #[serde(default)]
-    pub installer: Option<String>,
-    /// The variable that moves its config and login to another folder, for an agent that can keep more than one login.
-    #[serde(default)]
-    pub home: Option<String>,
-}
-
 /// A tool server every agent is started with.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct McpServer {
@@ -60,25 +38,6 @@ pub struct McpServer {
 /// Servers are given to agents unless they were switched off.
 fn enabled() -> bool {
     true
-}
-
-/// An agent the public registry offers, as the command that runs it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RegistryAgent {
-    /// What the registry knows it by.
-    pub id: String,
-    /// What a row calls it.
-    pub name: String,
-    /// The version the registry lists.
-    pub version: String,
-    /// What it is, as its publisher says.
-    pub description: String,
-    /// Where its publisher describes it.
-    pub website: String,
-    /// The command that runs it, program and arguments.
-    pub command: String,
-    /// The environment it is started in, over the one it inherits.
-    pub env: Vec<(String, String)>,
 }
 
 /// A tool server the public registry offers.
@@ -125,20 +84,26 @@ pub enum Request {
         /// The agent, by its id.
         agent: String,
     },
-    /// The skills the agent has in the project folder, and their names.
-    Skills {
+    /// How much of its allowance the account of the agent, signed in under the login, has used, asked of the provider.
+    Allowance {
         /// The agent, by its id.
         agent: String,
-        /// The project's folder on the server's machine.
-        directory: String,
+        /// The added account to ask about, by id, or nothing for the agent's own login.
+        #[serde(default)]
+        login: Option<String>,
     },
-    /// The files of a folder, including ignored entries.
+    /// What the sessions of this server used over the last days: tokens, requests and cost for each day, each model and each session.
+    UsageReport {
+        /// How many days the report covers, today included; none reads as one.
+        days: u32,
+    },
+    /// The files of a folder, including ignored entries and the immediate contents of expanded ignored folders.
     Files {
         /// The folder.
         directory: String,
-        /// The most paths in each listing.
+        /// The most base paths; expanded ignored folders are listed separately.
         limit: usize,
-        /// Previously expanded ignored folders; retained for older clients.
+        /// Repository-relative ignored folders whose immediate entries should also be listed.
         #[serde(default)]
         expanded: Vec<String>,
     },
@@ -176,6 +141,9 @@ pub enum Request {
         logins: Vec<Login>,
         /// The login in use for each agent, as agent and login id.
         in_use: Vec<(String, String)>,
+        /// The agents whose default account the reader removed, by id.
+        #[serde(default)]
+        removed_defaults: Vec<String>,
     },
     /// Has one session run as a login, leaving every other session and the login new sessions start with as they are.
     SetSessionAccount {
@@ -184,7 +152,7 @@ pub enum Request {
         /// The login's id, or nothing for the agent's own.
         login: Option<String>,
     },
-    /// Signs the agent in under the login `login`, or the one now in use when there is none.
+    /// Signs the agent in under the login `login`, or under its own default login when there is none, whichever login is in use.
     SignIn {
         /// The agent, by its id.
         agent: String,
@@ -197,7 +165,7 @@ pub enum Request {
         /// The session's number.
         session: u64,
     },
-    /// Starts a session: makes its worktree when asked, starts its agent and hands it the first prompt.
+    /// Starts a session: makes its worktree when asked, or its scratch folder for a chat, starts its agent and hands it the first prompt.
     StartSession {
         /// The agent, by its id.
         agent: String,
@@ -221,12 +189,15 @@ pub enum Request {
         /// Whether the agent runs in the dev container of the folder it works in, which is built and started first.
         #[serde(default)]
         container: bool,
+        /// Whether the session is a chat that belongs to no project: the server makes a scratch folder of its own for the agent to work in, and `repository`, `directory`, `base`, `submodule` and `container` are not used.
+        #[serde(default)]
+        scratch: bool,
     },
-    /// Closes a session: stops its agent and marks it finished. Its log is kept; a worktree it made is removed, and without `discard` that is refused while the worktree has changes that are not committed.
+    /// Closes a session: stops its agent and marks it finished. Its log is kept; a worktree it made is removed, and without `discard` that is refused while the worktree has changes that are not committed. The scratch folder of a chat is kept, and removed with what is in it when `discard` is set.
     CloseSession {
         /// The session.
         session: u64,
-        /// Whether to remove the worktree even though it has changes that are not committed.
+        /// Whether to remove the worktree even though it has changes that are not committed, and the scratch folder of a chat.
         #[serde(default)]
         discard: bool,
     },
@@ -279,7 +250,7 @@ pub enum Request {
         /// Whether to hold the queue, or let it go on.
         held: bool,
     },
-    /// Takes a session's conversation back to before the reader's turn `turn`: the turn and all after it are dropped, and the agent starts the next one afresh with what came before it.
+    /// Takes a session's conversation back to before the reader's turn `turn`: the turn and all after it are dropped, and the agent carries on from the conversation the harness saved up to before it.
     Rewind {
         /// The session.
         session: u64,
@@ -293,12 +264,40 @@ pub enum Request {
         /// The turn, by how many of the reader's turns came before it.
         turn: u64,
     },
-    /// Starts a session that branches off a session's conversation after the reader's turn `turn` and its reply. It works in the same folder, and its agent is told the conversation so far with the first prompt it is handed.
+    /// The files a session's agent changed during the reader's turn `turn`, with their diffs: what the folder held when the turn ended set against what it held before it, or against what it holds now for a turn that has not ended.
+    TurnChanges {
+        /// The session.
+        session: u64,
+        /// The turn, by how many of the reader's turns came before it.
+        turn: u64,
+    },
+    /// Takes what the reader's turn `turn` changed back out of the files of a session's folder, leaving what was done to them since.
+    UndoTurn {
+        /// The session.
+        session: u64,
+        /// The turn, by how many of the reader's turns came before it.
+        turn: u64,
+        /// The files to take the turn's changes out of, from the root of the repository, or every file it changed when there are none.
+        #[serde(default)]
+        paths: Vec<String>,
+    },
+    /// Starts a session that branches off a session's conversation after the reader's turn `turn` and its reply. It works in the same folder, and its agent carries on from a copy of the conversation the harness saved up to that point.
     ForkSession {
         /// The session branched off.
         session: u64,
         /// The turn, by how many of the reader's turns came before it.
         turn: u64,
+    },
+    /// Continues a chat as a session in a project: the chat's agent is asked, as a turn of the chat, for a handoff summary, and when it has written one the server starts a session in a worktree of `repository` with the summary as its first prompt. The server does all of it, whether or not the client stays; the client that asked is told how it went with `chat_continued`.
+    ContinueChat {
+        /// The chat.
+        session: u64,
+        /// The folder of the project the session starts in, on the chat's machine.
+        repository: String,
+        /// The branch or commit the session's worktree is made from.
+        base: String,
+        /// What the session is called, which names its worktree folder.
+        title: String,
     },
     /// Answers the question a session's agent asked.
     Choose {
@@ -316,19 +315,33 @@ pub enum Request {
         /// The form, by the number the agent put it under.
         ticket: u64,
         /// What was answered to each question, in order, or nothing to abandon the form.
-        replies: Option<Vec<pm_acp::Reply>>,
-    },
-    /// Trusts hooks that a session's Codex holds back, as they were shown, so that the session's next turn and every later session run them.
-    TrustHooks {
-        /// The session.
-        session: u64,
-        /// The hooks to trust, as a `Hooks` event of the session showed them.
-        hooks: Vec<pm_acp::Hook>,
+        replies: Option<Vec<pm_harness::Reply>>,
     },
     /// Stops the turn a session's agent is on and drops the prompts queued behind it.
     Cancel {
         /// The session.
         session: u64,
+    },
+    /// Stops one subagent of a session's agent, and the subagents it started, while the turn and the other subagents go on.
+    StopSubagent {
+        /// The session.
+        session: u64,
+        /// The subagent, by the id its `Subagent` event gave it.
+        subagent: String,
+    },
+    /// Makes a shell belong to a session, so that closing the session ends it, as when the shell was opened on the page for starting work and the session started there took it over.
+    ClaimTerminal {
+        /// The shell.
+        terminal: u64,
+        /// The session.
+        session: u64,
+    },
+    /// Stops one command or task a session's agent left running in the background, while any turn goes on.
+    StopBackground {
+        /// The session.
+        session: u64,
+        /// The command or task, by the id its `Background` event gave it.
+        background: String,
     },
     /// Gives a setting of a session's agent a value.
     Set {
@@ -435,6 +448,16 @@ pub enum Request {
         directory: String,
         /// Where the entry is, from the root of the folder.
         path: String,
+    },
+    /// Writes a file brought from the client's machine into a folder, with the folders above it, refusing a name that is taken.
+    ImportFile {
+        /// The folder.
+        directory: String,
+        /// Where the file goes, from the root of the folder.
+        path: String,
+        /// What the file holds.
+        #[serde(with = "crate::bytes")]
+        data: Vec<u8>,
     },
     /// Reads a file of a folder, as it is in the working folder or in the last commit.
     ReadFile {
@@ -547,15 +570,6 @@ pub enum Request {
         /// Each choice as agent, setting and value.
         choices: Vec<(String, String, String)>,
     },
-    /// The agents the server can start.
-    AgentServers,
-    /// Replaces the agents the server can start.
-    SaveAgentServers {
-        /// Every agent, in the order they are kept.
-        servers: Vec<AgentServer>,
-    },
-    /// The agents the public registry offers that are run from a package.
-    RegistryAgents,
     /// The tool servers of the public registry that match `query`, or the well known ones when it is blank.
     SearchTools {
         /// What to look for.
@@ -585,6 +599,29 @@ pub enum Request {
         /// Every key turned off.
         keys: Vec<String>,
     },
+    /// Writes a new skill, instruction file or agent definition from a template, in the project's folder or the reader's own, and answers with the file written.
+    CreateCustomization {
+        /// What it is: a skill, an instruction file or an agent definition.
+        kind: crate::library::Kind,
+        /// Whether it goes in the project's folder or the reader's own.
+        scope: crate::library::Scope,
+        /// Its name: lowercase letters, digits and hyphens.
+        name: String,
+        /// What it is for.
+        #[serde(default)]
+        description: String,
+        /// The project's folder on the server's machine.
+        directory: String,
+    },
+    /// Makes one of the files that shape the harness's prompt, empty, in the project's folder or the reader's own, when it is not there yet, and answers with its path.
+    CreatePromptFile {
+        /// Which file.
+        file: crate::library::PromptFile,
+        /// Whether it goes in the project's folder or the reader's own.
+        scope: crate::library::Scope,
+        /// The project's folder on the server's machine, or empty when no project is open.
+        directory: String,
+    },
     /// Has the server tell this connection whenever the files of one of `directories`, or what git keeps about them, change, in place of the folders it watched before.
     WatchFolders {
         /// The folders, as their sessions name them; none to watch nothing.
@@ -595,7 +632,7 @@ pub enum Request {
     /// Replaces what the reader set up for the work the server does on its machine, and puts it to work.
     SaveMachineSettings {
         /// The settings, whole.
-        settings: crate::MachineSettings,
+        settings: Box<crate::MachineSettings>,
     },
     /// The newest release of the app on `channel`, as its project publishes them.
     LatestRelease {
@@ -710,6 +747,9 @@ pub enum Request {
         columns: u16,
         /// How many lines tall the window of the shell is.
         rows: u16,
+        /// The session the shell belongs to, whose closing ends it; nothing for a shell of no session.
+        #[serde(default)]
+        session: Option<u64>,
     },
     /// Types into a shell.
     TerminalInput {
@@ -760,6 +800,9 @@ pub enum Request {
         columns: u16,
         /// How many lines tall the window of the shell is.
         rows: u16,
+        /// The session the shell belongs to, as for `open_terminal`.
+        #[serde(default)]
+        session: Option<u64>,
     },
     /// Runs the thing a language marks as runnable in a file, such as a test function, in a shell as `run_task` does.
     RunRunnable {
@@ -792,6 +835,9 @@ pub enum Request {
         columns: u16,
         /// How many lines tall the window of the shell is.
         rows: u16,
+        /// The session the shell belongs to, as for `open_terminal`.
+        #[serde(default)]
+        session: Option<u64>,
     },
     /// The tasks that can run a place of a file that a language marks as runnable, the one `run_runnable` runs by default first.
     RunnableTasks {
@@ -1308,4 +1354,240 @@ pub enum Request {
         #[serde(default, with = "crate::bytes")]
         image: Vec<u8>,
     },
+    /// Keeps `key` as the API key of the agent, for an agent signed in with one, or forgets the saved key when `key` is nothing.
+    SaveKey {
+        /// The agent, by its id.
+        agent: String,
+        /// The key, or nothing to forget the one saved.
+        #[serde(default)]
+        key: Option<String>,
+        /// The added account the key belongs to, by id, or nothing for the agent's own login.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
+    },
+    /// Signs the agent out of its default login, forgetting the login or key kept for it in the harness's own folder.
+    SignOut {
+        /// The agent, by its id.
+        agent: String,
+    },
+    /// Answers the trust request a session's agent made. A verdict that is recorded for the repository, `Always` or `Reject`, also answers the requests the server's other sessions of the same repository are waiting on.
+    Trust {
+        /// The session.
+        session: u64,
+        /// The request, by the number the agent put it under.
+        ticket: u64,
+        /// What the reader decided.
+        verdict: pm_harness::Verdict,
+    },
+    /// The sessions the server holds whose titles or conversations hold every word of a query, best first.
+    SearchChats {
+        /// What is looked for: words that must each be found, ignoring case.
+        query: String,
+        /// How many sessions to answer at most; a default the server picks when nothing.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// The newest pull request of a branch, open or not, with its checks and review, from the code host the repository the folder is a clone of is on, and which host that is.
+    PullRequest {
+        /// The folder.
+        directory: String,
+        /// The branch.
+        branch: String,
+    },
+    /// Pushes a branch or acts on its pull request: `push`, `create`, `create_draft`, `update`, `ready`, `merge`, `squash`, `rebase`, `reopen` or `delete_branch`.
+    PullRequestAction {
+        /// The folder, which has the branch checked out.
+        directory: String,
+        /// The branch.
+        branch: String,
+        /// The branch it was made from, which a new pull request is to be merged into; the repository's default branch when nothing.
+        #[serde(default)]
+        base: Option<String>,
+        /// What to do.
+        action: String,
+        /// The title a new pull request is given; the first commit's subject when empty.
+        #[serde(default)]
+        title: String,
+        /// The steps of the session's plan, listed in the body drafted for `create`, `create_draft` and `update`.
+        #[serde(default)]
+        plan: Vec<String>,
+    },
+    /// The model servers declared on the server's machine: OpenAI-compatible servers each offered as an agent of its own, without their keys.
+    ModelServers,
+    /// Adds a model server, or replaces the one with the same id, on the server's machine; answered with the servers as they then stand.
+    SaveModelServer {
+        /// The server. Without `api_key` it keeps the key saved for its id, and with an empty one it has none.
+        server: pm_harness::ModelServer,
+    },
+    /// Takes the model server `id` off the server's machine; answered with the servers left.
+    RemoveModelServer {
+        /// The id of the server.
+        id: String,
+    },
+    /// The models a model server offers, saved or not, asked of it now: those it was given, or those it lists.
+    FindModels {
+        /// The server to ask. Without `api_key` it is asked with the key saved for its id.
+        server: pm_harness::ModelServer,
+    },
+    /// Makes `change` to the model slots, when there is one, then reads the slots and the presets; answered with `model_slots`. With a `session` whose agent runs, it goes through that agent's conversation, which also sees the trusted project's file; otherwise only the user's file and the environment are seen, and a change to the project's file fails.
+    ModelSlots {
+        /// The session whose conversation is asked, when there is one.
+        #[serde(default)]
+        session: Option<u64>,
+        /// The change to make first.
+        #[serde(default)]
+        change: Option<pm_harness::SlotChange>,
+    },
+    /// What the browser remembers of sites, kept by this server for the reader's windows; answered with `browser_sites`.
+    BrowserSites,
+    /// Records a visit to the web address `url`, called `title`; answered with `done`. Other clients hear of it with `browser_sites_changed`. A visit sent again with the same `id` is counted once.
+    BrowserVisited {
+        /// The address.
+        url: String,
+        /// The title the page had, or nothing to keep the one remembered.
+        #[serde(default)]
+        title: String,
+        /// The client's name for this visit, unique to it, so that sending it again after a lost connection does not count it twice; nothing counts every request.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    /// Gives the remembered visit to `url` the title `title`, which the page reported after it loaded; answered with `done`.
+    BrowserTitled {
+        /// The address.
+        url: String,
+        /// The title.
+        title: String,
+    },
+    /// Remembers the zoom the reader gave the origin of the web address `url`, in percent, 100 forgetting it; answered with `done`.
+    SetSiteZoom {
+        /// An address on the site.
+        url: String,
+        /// The zoom, in percent.
+        percent: u32,
+    },
+    /// The files the server keeps about its own health, for a bug report: the facts about its build and machine, and its crash log when it has one; answered with `diagnostics`.
+    Diagnostics,
+}
+
+#[cfg(test)]
+/// Tests for how requests are written.
+mod tests {
+    use super::*;
+
+    /// A server described with every field of the requests about model servers.
+    fn gateway() -> pm_harness::ModelServer {
+        pm_harness::ModelServer {
+            id: "gateway".to_owned(),
+            label: Some("Gateway".to_owned()),
+            base_url: "http://localhost:8000/v1".to_owned(),
+            wire: pm_harness::ServerWire::Responses,
+            api_key_env: vec!["GATEWAY_KEY".to_owned()],
+            api_key: Some("secret".to_owned()),
+            has_api_key: false,
+            headers: Vec::new(),
+            default_model: None,
+            models: vec!["qwen3-coder".to_owned()],
+            replay_reasoning: false,
+        }
+    }
+
+    /// Every request about model servers is written under its own name and read back as it was.
+    #[test]
+    fn model_server_requests_round_trip() {
+        for (request, name) in [
+            (Request::ModelServers, "model_servers"),
+            (
+                Request::SaveModelServer { server: gateway() },
+                "save_model_server",
+            ),
+            (
+                Request::RemoveModelServer {
+                    id: "gateway".to_owned(),
+                },
+                "remove_model_server",
+            ),
+            (Request::FindModels { server: gateway() }, "find_models"),
+        ] {
+            let text = serde_json::to_string(&request).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(value["request"], name);
+            assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        }
+        let saved = serde_json::to_value(Request::SaveModelServer { server: gateway() }).unwrap();
+        assert_eq!(saved["server"]["wire"], "responses");
+    }
+
+    /// A request about the model slots is written under its own name with its change, and read back as it was; one without a session or change reads as asking for the slots alone.
+    #[test]
+    fn model_slot_requests_round_trip() {
+        let request = Request::ModelSlots {
+            session: Some(4),
+            change: Some(pm_harness::SlotChange::Set {
+                name: "fast".to_owned(),
+                scope: pm_harness::SlotScope::Project,
+                model: Some("claude/haiku:low".to_owned()),
+                backups: vec!["openai/gpt-5-mini".to_owned()],
+                provider: Some("codex".to_owned()),
+            }),
+        };
+        let text = serde_json::to_string(&request).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["request"], "model_slots");
+        assert_eq!(value["change"]["set"]["scope"], "Project");
+        assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        let bare: Request = serde_json::from_str(r#"{"request":"model_slots"}"#).unwrap();
+        assert_eq!(
+            bare,
+            Request::ModelSlots {
+                session: None,
+                change: None
+            }
+        );
+    }
+
+    /// Every request about the browser's sites is written under its own name and read back as it was, and a visit without a title reads as one with an empty title.
+    #[test]
+    fn browser_site_requests_round_trip() {
+        for (request, name) in [
+            (Request::BrowserSites, "browser_sites"),
+            (
+                Request::BrowserVisited {
+                    url: "https://docs.rs/".to_owned(),
+                    title: "Docs.rs".to_owned(),
+                    id: Some("v1".to_owned()),
+                },
+                "browser_visited",
+            ),
+            (
+                Request::BrowserTitled {
+                    url: "https://docs.rs/".to_owned(),
+                    title: "Docs.rs".to_owned(),
+                },
+                "browser_titled",
+            ),
+            (
+                Request::SetSiteZoom {
+                    url: "https://docs.rs/".to_owned(),
+                    percent: 125,
+                },
+                "set_site_zoom",
+            ),
+        ] {
+            let text = serde_json::to_string(&request).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(value["request"], name);
+            assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        }
+        let bare: Request =
+            serde_json::from_str(r#"{"request":"browser_visited","url":"https://a.example/"}"#)
+                .unwrap();
+        assert_eq!(
+            bare,
+            Request::BrowserVisited {
+                url: "https://a.example/".to_owned(),
+                title: String::new(),
+                id: None,
+            }
+        );
+    }
 }

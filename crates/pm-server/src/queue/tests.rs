@@ -12,7 +12,7 @@ const HOLDER: usize = 1;
 /// A session of the first agent with no agent running and nothing in its log.
 fn session() -> Session {
     let meta = Meta {
-        agent: pm_acp::AGENTS[0].id.to_owned(),
+        agent: pm_harness::agents()[0].id.to_owned(),
         repository: String::new(),
         directory: String::new(),
         branch: None,
@@ -24,9 +24,11 @@ fn session() -> Session {
         login: None,
         submodule: None,
         container: false,
+        chat: false,
+        started_by: None,
     };
     Session::new(
-        pm_acp::AGENTS[0],
+        pm_harness::agents()[0],
         std::path::PathBuf::new(),
         Vec::new(),
         meta,
@@ -146,4 +148,74 @@ fn a_held_queue_hands_nothing_over_until_its_holder_lets_go() {
     held.edit_queued(NUMBER, HOLDER, id, "mine".to_owned());
     assert_eq!(held.held_by, None);
     assert_eq!(held.queue[0].prompt.text, "mine");
+}
+
+/// Showing, pausing, clearing and budgeting the goal are handed to a working agent at once; setting or resuming it, and other prompts, wait.
+#[test]
+fn goal_commands_that_start_no_turn_steer_at_once() {
+    for text in ["/goal", " /goal pause", "/goal clear", "/goal budget 2m"] {
+        assert!(steers_goal(text), "{text}");
+    }
+    for text in [
+        "/goal resume",
+        "/goal ship it",
+        "/goal pause the build",
+        "fix it",
+    ] {
+        assert!(!steers_goal(text), "{text}");
+    }
+}
+
+/// A prompt the agent reports, a turn it started itself toward its goal, makes the session busy, so that prompts sent meanwhile wait for it.
+#[test]
+fn a_turn_the_agent_starts_makes_the_session_busy() {
+    let _forget = Forget;
+    let mut held = session();
+    held.take_in(
+        NUMBER,
+        Event::Prompted {
+            text: "Keep working toward the goal".into(),
+            files: Vec::new(),
+            checkpoint: false,
+            turn: 0,
+            saved: None,
+        },
+    );
+    assert!(held.busy);
+    held.take_in(NUMBER, Event::Finished(None));
+    assert!(!held.busy);
+}
+
+/// Hurrying a prompt in a queue a client holds, as for an edit left open, lets go of the hold and puts the prompt first, so that it is handed over at once rather than waiting for the holder.
+#[test]
+fn hurrying_goes_through_a_held_queue() {
+    let _forget = Forget;
+    let mut held = session();
+    held.busy = true;
+    held.submit(NUMBER, prompt("first"), false);
+    held.submit(NUMBER, prompt("second"), false);
+    held.hold_queue(NUMBER, HOLDER, true);
+    held.busy = false;
+    let second = held.queue[1].id;
+
+    assert_eq!(held.put_first(second), Some(false));
+    assert_eq!(held.held_by, None);
+    assert!(!held.busy);
+    assert_eq!(held.queue[0].id, second);
+}
+
+/// Hurrying a prompt in a session taken for busy with no agent to stop takes the session for idle, so the prompt is handed over at once instead of waiting for a turn that never ends.
+#[test]
+fn hurrying_while_busy_without_an_agent_hands_the_prompt_over() {
+    let _forget = Forget;
+    let mut held = session();
+    held.busy = true;
+    held.submit(NUMBER, prompt("first"), false);
+    held.submit(NUMBER, prompt("second"), false);
+    let second = held.queue[1].id;
+
+    assert_eq!(held.put_first(second), Some(false));
+    assert!(!held.busy);
+    assert_eq!(held.queue[0].id, second);
+    assert_eq!(held.put_first(second + 9), None);
 }

@@ -1,14 +1,8 @@
 //! Every setting the settings window shows as a row: the page it is on, what it is called and does, and who keeps it.
 
-use pm_input::FocusId;
-
 use crate::settings::Section;
-
-/// The first of the controls of the settings; each setting has eight after its own base, its place among them times eight.
-const SETTING_BASE: u64 = 20_003_000;
-
-/// How many controls a setting has room for.
-const PER_SETTING: u64 = 8;
+use crate::settings_rows::{PER_SETTING, SETTING_CONTROLS};
+use crate::target::Target;
 
 /// The control of a setting that opens or closes its list of choices.
 pub const OPEN_LIST: usize = 6;
@@ -16,43 +10,12 @@ pub const OPEN_LIST: usize = 6;
 /// The control of a setting that puts it back as it comes.
 pub(crate) const RESET: usize = 7;
 
-/// The first of the choices of the open list of a setting picked from a long one; the rest follow it.
-const PICK_BASE: u64 = 20_004_000;
-
-/// One past the last choice of an open list.
-const PICK_END: u64 = 20_005_000;
-
-/// The name of the choice at `index` of the open list.
-pub(crate) fn pick_id(index: usize) -> FocusId {
-    FocusId(PICK_BASE + index as u64)
-}
-
-/// The place in the open list of the choice `id` names.
-pub(crate) fn pick_of(id: FocusId) -> Option<usize> {
-    (PICK_BASE..PICK_END)
-        .contains(&id.0)
-        .then(|| (id.0 - PICK_BASE) as usize)
-}
-
-/// The box a pattern is written in before it is added to the list of a setting.
-pub(crate) const LIST_FIELD: FocusId = FocusId(20_000_065);
-
-/// The button that adds the pattern written in [`LIST_FIELD`] to the list.
-pub(crate) const LIST_ADD: FocusId = FocusId(20_000_066);
-
-/// The first of the buttons that remove a line of the list; the rest follow it.
-const LIST_REMOVE_BASE: u64 = 20_008_000;
-
-/// The button that removes the line at `index` of the list.
-pub(crate) fn list_remove_id(index: usize) -> FocusId {
-    FocusId(LIST_REMOVE_BASE + index as u64)
-}
-
-/// The line of the list the button `id` removes.
-pub(crate) fn list_remove_of(id: FocusId) -> Option<usize> {
-    id.0.checked_sub(LIST_REMOVE_BASE)
-        .map(|index| index as usize)
-}
+/// The settings written as a list of lines, each with its own box, add button and remove buttons.
+pub(crate) const LISTS: [Setting; 3] = [
+    Setting::WorktreeInclude,
+    Setting::VimBindings,
+    Setting::AgentOrigins,
+];
 
 /// Who keeps a setting between runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,9 +26,23 @@ pub enum Keeper {
     Machine,
 }
 
-/// One setting of the settings window.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Setting {
+/// Declares [`Setting`] with each of `$name`, documented by its `$doc`, in the order the pages show them, and [`Setting::ALL`] holding every one in that order.
+macro_rules! settings {
+    ($($(#[$doc:meta])* $name:ident,)*) => {
+        /// One setting of the settings window.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Setting {
+            $($(#[$doc])* $name,)*
+        }
+
+        impl Setting {
+            /// Every setting, in the order the pages show them.
+            pub const ALL: [Self; [$(stringify!($name)),*].len()] = [$(Self::$name),*];
+        }
+    };
+}
+
+settings! {
     /// What the window shows when it opens.
     Launch,
     /// Whether closing over working agents asks first.
@@ -82,6 +59,14 @@ pub enum Setting {
     OpenDevServers,
     /// Whether links to local pages open in the embedded browser.
     OpenLocalLinks,
+    /// Where the embedded browser's address bar searches.
+    SearchEngine,
+    /// Whether the embedded browser blocks ads and trackers.
+    BlockTrackers,
+    /// Whether the embedded browser offers to keep logins and fills them in.
+    SavePasswords,
+    /// Whether each project's browser tabs keep a profile of their own.
+    ProjectBrowserProfiles,
     /// Whether agents may open only local addresses and the origins listed.
     RestrictAgentBrowsing,
     /// The origins agents may open besides local addresses.
@@ -134,6 +119,10 @@ pub enum Setting {
     InlayHints,
     /// Whether the language server's lenses are shown beside the lines.
     CodeLens,
+    /// Whether a map of the file shows beside it.
+    Minimap,
+    /// Whether the lines that open the blocks the view is in stay at its top.
+    StickyScroll,
     /// How the caret is drawn.
     CursorShape,
     /// Whether the caret blinks.
@@ -152,8 +141,6 @@ pub enum Setting {
     AutoIndent,
     /// Whether a new line after a comment is a comment.
     ExtendComments,
-    /// Whether saving formats.
-    FormatOnSave,
     /// Whether typing formats what was typed.
     FormatOnType,
     /// Whether typing in a name edits the names that belong with it.
@@ -162,10 +149,8 @@ pub enum Setting {
     SnippetsOnTab,
     /// Whether Tab writes out an Emmet abbreviation in a markup or style file.
     Emmet,
-    /// Whether a map of the file shows beside it.
-    Minimap,
-    /// Whether the lines that open the blocks the view is in stay at its top.
-    StickyScroll,
+    /// Whether saving formats.
+    FormatOnSave,
     /// Whether saving takes off trailing spaces.
     TrimWhitespace,
     /// Whether saving ends the file with a line break.
@@ -252,6 +237,22 @@ pub enum Setting {
     DefaultAgent,
     /// The mode agents start in.
     PermissionMode,
+    /// How hard the model thinks in a new conversation.
+    Effort,
+    /// Whether agents start with their memory.
+    Memory,
+    /// Whether agents have the checkpoint and rewind tools.
+    Checkpoints,
+    /// Whether the agent of a new conversation leads and hands work to subagents by category; shown on the orchestration page.
+    Orchestrator,
+    /// What one subagent may cost before it is stopped.
+    SubagentBudget,
+    /// How long the prompt cache lives.
+    PromptCache,
+    /// Whether the prompt cache is kept warm.
+    CacheWarming,
+    /// Whether plans are saved in the project too.
+    PlanAutosave,
     /// What a session does when its agent finishes.
     OnFinish,
     /// How the reader is told an agent finished.
@@ -299,125 +300,6 @@ pub enum Setting {
 }
 
 impl Setting {
-    /// Every setting, in the order the pages show them.
-    pub const ALL: [Self; 115] = [
-        Self::Launch,
-        Self::ConfirmClose,
-        Self::CheckUpdates,
-        Self::Channel,
-        Self::OfferLanguages,
-        Self::EmbeddedBrowser,
-        Self::OpenDevServers,
-        Self::OpenLocalLinks,
-        Self::RestrictAgentBrowsing,
-        Self::AgentOrigins,
-        Self::ThemeMode,
-        Self::LightTheme,
-        Self::DarkTheme,
-        Self::InterfaceFont,
-        Self::InterfaceSize,
-        Self::CodeFont,
-        Self::CodeSize,
-        Self::LineHeight,
-        Self::Density,
-        Self::LineNumbers,
-        Self::RelativeLineNumbers,
-        Self::CurrentLine,
-        Self::IndentGuides,
-        Self::WrapGuide,
-        Self::LineLength,
-        Self::GitGutter,
-        Self::InlineBlame,
-        Self::Occurrences,
-        Self::BracketColors,
-        Self::RedactPrivateValues,
-        Self::DependencyHints,
-        Self::SemanticHighlighting,
-        Self::InlayHints,
-        Self::CodeLens,
-        Self::Minimap,
-        Self::StickyScroll,
-        Self::CursorShape,
-        Self::CursorBlink,
-        Self::SoftWrap,
-        Self::TabSize,
-        Self::HardTabs,
-        Self::AutoClose,
-        Self::AutoSurround,
-        Self::AutoIndent,
-        Self::ExtendComments,
-        Self::FormatOnType,
-        Self::LinkedEditing,
-        Self::SnippetsOnTab,
-        Self::Emmet,
-        Self::FormatOnSave,
-        Self::TrimWhitespace,
-        Self::FinalNewline,
-        Self::Autosave,
-        Self::CompletionsOnInput,
-        Self::CompletionDocs,
-        Self::Hover,
-        Self::HoverDelay,
-        Self::SignatureHelp,
-        Self::Diagnostics,
-        Self::SearchWrap,
-        Self::SeedSearch,
-        Self::Smartcase,
-        Self::ScrollBeyond,
-        Self::ScrollMargin,
-        Self::ScrollbarMarks,
-        Self::Language,
-        Self::LanguageTabSize,
-        Self::LanguageIndent,
-        Self::LanguageFormat,
-        Self::LanguageServer,
-        Self::LanguageServerCommand,
-        Self::LanguageServers,
-        Self::BaseKeymap,
-        Self::Shell,
-        Self::ShellArguments,
-        Self::TerminalFontSize,
-        Self::TerminalCursor,
-        Self::Scrollback,
-        Self::CopyOnSelect,
-        Self::AutoFetch,
-        Self::FetchInterval,
-        Self::LocalHistory,
-        Self::HistoryDays,
-        Self::HistorySize,
-        Self::BranchTemplate,
-        Self::WorktreeFolder,
-        Self::WorktreeInclude,
-        Self::GitBlame,
-        Self::GitGutterMarks,
-        Self::GitWordDiff,
-        Self::GitHosts,
-        Self::DefaultAgent,
-        Self::PermissionMode,
-        Self::OnFinish,
-        Self::Notification,
-        Self::DefaultServer,
-        Self::VimMode,
-        Self::VimClipboard,
-        Self::VimBindings,
-        Self::OrganizeOnSave,
-        Self::FixAllOnSave,
-        Self::SemanticRangeLines,
-        Self::SemanticRangeMargin,
-        Self::WorkspaceRepositories,
-        Self::WorkspaceFolders,
-        Self::LanguageOrganize,
-        Self::LanguageFixAll,
-        Self::VimReplayTyping,
-        Self::VimSyntaxObjects,
-        Self::AutoFindInSelection,
-        Self::DragAndDrop,
-        Self::Lightbulb,
-        Self::Ligatures,
-        Self::VisualCaret,
-        Self::CompareIgnoreWhitespace,
-    ];
-
     /// The page it is on.
     pub fn page(self) -> Section {
         match self {
@@ -429,6 +311,10 @@ impl Setting {
             Self::EmbeddedBrowser
             | Self::OpenDevServers
             | Self::OpenLocalLinks
+            | Self::SearchEngine
+            | Self::BlockTrackers
+            | Self::SavePasswords
+            | Self::ProjectBrowserProfiles
             | Self::RestrictAgentBrowsing
             | Self::AgentOrigins => Section::Browser,
             Self::ThemeMode
@@ -526,9 +412,18 @@ impl Setting {
             Self::BranchTemplate | Self::WorktreeFolder | Self::WorktreeInclude => {
                 Section::Worktrees
             }
-            Self::DefaultAgent | Self::PermissionMode | Self::OnFinish | Self::Notification => {
-                Section::Agents
-            }
+            Self::DefaultAgent
+            | Self::PermissionMode
+            | Self::Effort
+            | Self::Memory
+            | Self::Checkpoints
+            | Self::SubagentBudget
+            | Self::PromptCache
+            | Self::CacheWarming
+            | Self::PlanAutosave
+            | Self::OnFinish
+            | Self::Notification => Section::Agents,
+            Self::Orchestrator => Section::Orchestration,
             Self::DefaultServer => Section::Servers,
             Self::VimMode
             | Self::VimClipboard
@@ -563,7 +458,15 @@ impl Setting {
             | Self::WorktreeInclude
             | Self::GitHosts
             | Self::DefaultAgent
-            | Self::PermissionMode => Keeper::Machine,
+            | Self::PermissionMode
+            | Self::Effort
+            | Self::Memory
+            | Self::Checkpoints
+            | Self::Orchestrator
+            | Self::SubagentBudget
+            | Self::PromptCache
+            | Self::CacheWarming
+            | Self::PlanAutosave => Keeper::Machine,
             _ => Keeper::Window,
         }
     }
@@ -602,6 +505,22 @@ impl Setting {
             Self::OpenLocalLinks => (
                 "Open local links in the browser",
                 "Open links to localhost, 127.0.0.1, [::1] and 0.0.0.0 in the embedded browser instead of the system browser. Other links always open in the system browser. Needs the embedded browser.",
+            ),
+            Self::SearchEngine => (
+                "Search engine",
+                "Where the address bar of the embedded browser searches for what is not an address.",
+            ),
+            Self::BlockTrackers => (
+                "Block ads and trackers",
+                "Stop the requests of pages for ads and trackers, by the EasyList and EasyPrivacy filter lists, fetched once a day. Pages on this machine are left alone, and the shield in the toolbar lets a site through. Needs the embedded browser.",
+            ),
+            Self::SavePasswords => (
+                "Offer to save passwords",
+                "Offer to keep the logins sent from pages in the system's keychain, and list them under a login field to fill it in. Agents never see them. Needs the embedded browser.",
+            ),
+            Self::ProjectBrowserProfiles => (
+                "A browser profile for each project",
+                "Keep the cookies, storage and sign-ins of each project's browser tabs apart from every other project's. Off, all projects share one profile. Private tabs never keep anything.",
             ),
             Self::RestrictAgentBrowsing => (
                 "Restrict agent browsing",
@@ -945,6 +864,38 @@ impl Setting {
                 "Default permission mode",
                 "The mode an agent starts in, when it offers that mode.",
             ),
+            Self::Effort => (
+                "Default effort",
+                "How hard the model thinks in a new conversation. Auto starts at medium; a model that does not offer the level picks its own.",
+            ),
+            Self::Memory => (
+                "Memory",
+                "Start agents with what earlier conversations in the project remembered, and let them save, search and forget memories.",
+            ),
+            Self::Checkpoints => (
+                "Checkpoints",
+                "Let agents mark a checkpoint and later replace the exploration since it with a report, to keep long conversations short. Files are never restored.",
+            ),
+            Self::Orchestrator => (
+                "Orchestrator mode",
+                "New conversations start with the agent as lead, which delegates each piece of work to a subagent of one of the categories below, on that category's model.",
+            ),
+            Self::SubagentBudget => (
+                "Subagent budget",
+                "Stop a subagent once it, the subagents it started and its follow-ups have cost more than this. Applies to new conversations.",
+            ),
+            Self::PromptCache => (
+                "Prompt cache",
+                "How long cached context lives after each request, where the provider lets it be picked. An hour costs more to write but survives longer pauses.",
+            ),
+            Self::CacheWarming => (
+                "Keep cache warm",
+                "Refresh the cached context shortly before it expires while a long tool runs or the conversation waits, when that costs less than losing it.",
+            ),
+            Self::PlanAutosave => (
+                "Save plans in the project",
+                "Also save each plan an agent submits as markdown under .oh-my-crab/plans in the project.",
+            ),
             Self::OnFinish => (
                 "When an agent finishes",
                 "Do nothing, tell you, or open the session on what it changed.",
@@ -1001,24 +952,30 @@ impl Setting {
         }
     }
 
-    /// The name of its control at `option`.
-    pub fn id(self, option: usize) -> FocusId {
-        let place = Self::ALL
-            .iter()
-            .position(|held| *held == self)
-            .unwrap_or_default() as u64;
-        FocusId(SETTING_BASE + place * PER_SETTING + option as u64)
+    /// The name of its control at `option`, or nothing when `option` is past the controls a setting has room for.
+    pub fn id(self, option: usize) -> Option<Target> {
+        let place = Self::ALL.iter().position(|held| *held == self)?;
+        SETTING_CONTROLS.cell(place, option, PER_SETTING)
     }
 
     /// The setting, and the option of its control, that `id` names.
-    pub(crate) fn of(id: FocusId) -> Option<(Self, usize)> {
-        let offset = id.0.checked_sub(SETTING_BASE)?;
-        let setting = Self::ALL.get((offset / PER_SETTING) as usize)?;
-        Some((*setting, (offset % PER_SETTING) as usize))
+    pub(crate) fn of(id: Target) -> Option<(Self, usize)> {
+        let (place, option) = SETTING_CONTROLS.cell_of(id, PER_SETTING)?;
+        Some((*Self::ALL.get(place)?, option))
+    }
+
+    /// The name of the choice at `option` of its row of choices, or nothing when `option` would reach the controls that open its list or reset it.
+    pub(crate) fn choice_id(self, option: usize) -> Option<Target> {
+        (option < OPEN_LIST).then(|| self.id(option)).flatten()
+    }
+
+    /// The place of the setting among those written as a list, when it is one.
+    pub(crate) fn list_place(self) -> Option<usize> {
+        LISTS.iter().position(|held| *held == self)
     }
 
     /// The setting written as text whose box `id` is.
-    pub(crate) fn text_of(id: FocusId) -> Option<Self> {
+    pub(crate) fn text_of(id: Target) -> Option<Self> {
         Self::of(id)
             .filter(|(setting, option)| *option == 0 && setting.is_text())
             .map(|(setting, _)| setting)

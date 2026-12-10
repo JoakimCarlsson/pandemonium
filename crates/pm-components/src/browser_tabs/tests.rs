@@ -1,10 +1,9 @@
 //! Tests of the tabs of the browser: opening, showing, closing, the lock and what is kept across a restart.
 
-use pm_input::FocusId;
+use crate::areas::BrowserEvent;
+use crate::target::Target;
 
-use super::{
-    BROWSER_LOCK, BROWSER_NEW_TAB, BROWSER_TAB_CLOSE, BROWSER_TAB_SELECT, SavedTab, changes_page,
-};
+use super::{SavedTab, changes_page};
 use crate::browser::Command;
 use crate::state::{Tab, WorkspaceState};
 
@@ -18,25 +17,25 @@ fn opened() -> WorkspaceState {
 /// Pressing the button for a new tab adds a blank tab and shows it.
 #[test]
 fn a_new_tab_is_shown() {
-    let state = opened().browser_pressed(BROWSER_NEW_TAB);
+    let state = opened().browser_pressed(Target::Browser(BrowserEvent::BrowserNewTab));
     let browser = state.browser.as_ref().unwrap();
     assert_eq!(browser.tabs.len(), 2);
     assert_eq!(browser.active, 1);
-    assert_eq!(browser.tabs[1].address.text(), "about:blank");
+    assert_eq!(&browser.tabs[1].address.text(), "about:blank");
 }
 
 /// Selecting a tab shows it and closing the one shown shows its neighbour; the last tab closes the browser.
 #[test]
 fn tabs_are_selected_and_closed() {
-    let mut state = opened().browser_pressed(BROWSER_NEW_TAB);
+    let mut state = opened().browser_pressed(Target::Browser(BrowserEvent::BrowserNewTab));
     let second = state.browser.as_ref().unwrap().tabs[1].id;
-    state = state.browser_pressed(FocusId(BROWSER_TAB_SELECT));
+    state = state.browser_pressed(Target::Browser(BrowserEvent::BrowserTab(0)));
     assert_eq!(state.browser.as_ref().unwrap().active, 0);
-    state = state.browser_pressed(FocusId(BROWSER_TAB_CLOSE));
+    state = state.browser_pressed(Target::Browser(BrowserEvent::BrowserTabClose(0)));
     let browser = state.browser.as_ref().unwrap();
     assert_eq!((browser.tabs.len(), browser.active), (1, 0));
     assert_eq!(browser.tabs[0].id, second);
-    state = state.browser_pressed(FocusId(BROWSER_TAB_CLOSE));
+    state = state.browser_pressed(Target::Browser(BrowserEvent::BrowserTabClose(0)));
     assert!(state.browser.is_none());
     assert_ne!(state.tab, Tab::Browser);
 }
@@ -59,12 +58,12 @@ fn numbers_stay_with_tabs() {
 /// The padlock locks the tab shown and unlocks it, and a tab an agent opened cannot be locked.
 #[test]
 fn the_lock_keeps_agents_out_of_user_tabs_only() {
-    let mut state = opened().browser_pressed(BROWSER_LOCK);
+    let mut state = opened().browser_pressed(Target::Browser(BrowserEvent::BrowserLock));
     assert!(state.browser.as_ref().unwrap().locked);
-    state = state.browser_pressed(BROWSER_LOCK);
+    state = state.browser_pressed(Target::Browser(BrowserEvent::BrowserLock));
     assert!(!state.browser.as_ref().unwrap().locked);
     state.browser_tab_opened("http://localhost:3000", None, true, true);
-    state = state.browser_pressed(BROWSER_LOCK);
+    state = state.browser_pressed(Target::Browser(BrowserEvent::BrowserLock));
     assert!(!state.browser.as_ref().unwrap().locked);
 }
 
@@ -110,7 +109,7 @@ fn only_reading_tools_pass_a_lock() {
 /// The tabs, the one shown, the locks and the marks of agents' tabs come back after a restart.
 #[test]
 fn tabs_survive_a_restart() {
-    let mut state = opened().browser_pressed(BROWSER_LOCK);
+    let mut state = opened().browser_pressed(Target::Browser(BrowserEvent::BrowserLock));
     state.browser_tab_opened(
         "http://localhost:3000",
         Some("ssh://dev".to_owned()),
@@ -132,6 +131,8 @@ fn tabs_survive_a_restart() {
         host: None,
         agent: true,
         locked: true,
+        title: String::new(),
+        pinned: false,
     };
     restored.restore_browser(&[saved], 7, false, 0.0, false);
     let browser = restored.browser.as_ref().unwrap();
@@ -172,4 +173,67 @@ fn commands_carry_their_tab() {
         vec![(second, Command::Load("http://localhost:9000".to_owned()))]
     );
     assert_eq!(state.browser.as_ref().unwrap().active, 0);
+}
+
+/// A tab that shows a sealed document is shown and locked, agents are told nothing of it, it is not saved, and it is an ordinary tab again once unsealed.
+#[test]
+fn a_sealed_tab_is_kept_from_agents_and_not_saved() {
+    let mut state = opened();
+    let id = state
+        .browser_sealed_tab_opened("Login", "<p>hi</p>")
+        .unwrap();
+    let browser = state.browser.as_ref().unwrap();
+    assert_eq!(browser.active_id(), id);
+    assert!(browser.locked && browser.sealed.is_some());
+    assert!(browser.tab_infos().iter().all(|tab| tab.id != id));
+    assert_eq!(
+        state.take_browser_commands().last(),
+        Some(&(id, crate::browser::Command::LoadSealed))
+    );
+    let (saved, active, _, _) = state.browser_saved().unwrap();
+    assert_eq!((saved.len(), active), (1, 0));
+    state.browser_tab_unsealed(id);
+    let browser = state.browser.as_ref().unwrap();
+    assert!(!browser.locked && browser.sealed.is_none());
+}
+
+/// Pinning a tab moves it to the start of the strip and keeps the tab shown; the strip draws the pinned tabs apart from the ones it scrolls through; pins and titles are kept across a restart.
+#[test]
+fn pinned_tabs_come_first_and_are_kept() {
+    let mut state = opened();
+    state.browser_tab_opened("http://localhost:4000", None, false, true);
+    let browser = state.browser.as_mut().unwrap();
+    browser.tabs[1].title = "Four".to_owned();
+    browser.toggle_pin(1);
+    assert!(browser.tabs[0].pinned);
+    assert_eq!(browser.tabs[0].title, "Four");
+    assert_eq!(browser.active, 0);
+    assert_eq!(browser.pinned_count(), 1);
+    let (window, _) = browser.strip_window(4000.0);
+    assert_eq!(window, 1..2);
+    let (tabs, active, tools, width) = state.browser_saved().unwrap();
+    assert!(tabs[0].pinned && tabs[0].title == "Four");
+    let mut restored = WorkspaceState::sample();
+    restored.restore_browser(&tabs, active, tools, width, true);
+    let browser = restored.browser.as_ref().unwrap();
+    assert!(browser.tabs[0].pinned && !browser.tabs[1].pinned);
+    assert_eq!(browser.tabs[0].label(), "Four");
+    assert_eq!(browser.active, 0);
+}
+
+/// A private tab is shown when opened, marked private, and neither kept across a restart nor offered to open again once closed.
+#[test]
+fn private_tabs_keep_nothing() {
+    let mut state = opened().browser_pressed(Target::Browser(BrowserEvent::BrowserNewPrivateTab));
+    let browser = state.browser.as_mut().unwrap();
+    assert_eq!(browser.tabs.len(), 2);
+    assert_eq!(browser.active, 1);
+    assert!(browser.tabs[1].private && !browser.tabs[0].private);
+    assert_eq!(browser.tabs[1].label(), "New private tab");
+    browser.tabs[1].address = rustle::TextFieldState::new("https://example.com/");
+    let (tabs, active, _, _) = state.browser_saved().unwrap();
+    assert_eq!((tabs.len(), active), (1, 0));
+    state.browser_close_tab();
+    let browser = state.browser.as_mut().unwrap();
+    assert!(!browser.reopen_closed());
 }

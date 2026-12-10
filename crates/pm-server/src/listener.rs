@@ -40,6 +40,7 @@ pub fn run(settings: Settings) -> std::io::Result<()> {
         pid: std::process::id(),
         build: Build::current(),
     })?;
+    pm_tools::shield_from_children();
     let core = Core::new();
     let extensions = crate::provider::Extensions::new(&core);
     core.documents.hub.set_provider(extensions.clone());
@@ -50,11 +51,12 @@ pub fn run(settings: Settings) -> std::io::Result<()> {
     core.extensions_changed();
     crate::machine::start_sweeping(core.clone());
     crate::folders::start(core.clone());
-    crate::session_servers::start(core.clone());
+    crate::session_tools::start(core.clone());
     let watching = core.clone();
     std::thread::spawn(move || {
         loop {
             watching.pump();
+            crate::handoff::deliver(&watching);
             BELL.wait(PUMP);
         }
     });

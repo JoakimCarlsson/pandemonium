@@ -1,7 +1,7 @@
 //! What the server answers.
 
-use pm_acp::{Discovery, Slash};
 use pm_git::{Change, Owner, Repository};
+use pm_harness::Discovery;
 use serde::{Deserialize, Serialize};
 
 /// What the server knows about one session, enough to list it and open it again.
@@ -39,6 +39,12 @@ pub struct SessionInfo {
     /// The submodule its agent works in, from the root of the project, or nothing for the project itself.
     #[serde(default)]
     pub submodule: Option<String>,
+    /// Whether it is a chat that belongs to no project: `directory` is a scratch folder the server made for it, and `repository` is empty.
+    #[serde(default)]
+    pub chat: bool,
+    /// The working tree its agent works in, as a canonical path on its server: two sessions with the same one write to the same checkout. Nothing when the server could not resolve it.
+    #[serde(default)]
+    pub tree: Option<String>,
 }
 
 /// What the server knows about one shell.
@@ -67,18 +73,21 @@ pub enum Response {
     },
     /// What an agent said about itself.
     Discovery(Discovery),
-    /// The skills an agent has in a project.
-    Skills {
-        /// The skills the agent can be asked for by name.
-        skills: Vec<Slash>,
-        /// The names of the skills, for telling them from commands.
-        names: Vec<String>,
+    /// How much of its allowance an account has used; nothing when the provider meters none that can be read or does not say.
+    Allowance {
+        /// What the account has used, when the provider said.
+        limits: Option<pm_harness::Allowance>,
+    },
+    /// What the sessions of the server used over the days asked for.
+    UsageReport {
+        /// The usage, for each day, each model and each session.
+        report: crate::UsageReport,
     },
     /// The files of a folder.
     Files {
         /// Their paths, from the root of the repository.
         paths: Vec<String>,
-        /// The folders that hold no tracked file, including ignored folders.
+        /// The folders that hold no tracked file, including ignored folders and the immediate subfolders of expanded ones.
         #[serde(default)]
         folders: Vec<String>,
         /// Which of `paths` and `folders` git ignores, which are listed so the tree can show them dimmed.
@@ -120,6 +129,9 @@ pub enum Response {
     SubmoduleHeads {
         /// Each submodule's path from the root and its branch, or `@` and the commit on a detached head.
         heads: Vec<(String, String)>,
+        /// Whether the folder is no repository itself but holds repositories side by side, each of which `heads` names first.
+        #[serde(default)]
+        folder: bool,
     },
     /// The history of a repository.
     Log {
@@ -170,6 +182,9 @@ pub enum Response {
         /// The submodules its worktree could not check out, each as its path and why; the session started without them.
         #[serde(default)]
         skipped: Vec<(String, String)>,
+        /// The working tree its agent works in, as a canonical path on the server, or nothing when it could not be resolved.
+        #[serde(default)]
+        tree: Option<String>,
     },
     /// The projects the reader has added.
     Projects {
@@ -182,16 +197,6 @@ pub enum Response {
     Choices {
         /// Each choice as agent, setting and value.
         choices: Vec<(String, String, String)>,
-    },
-    /// The agents the server can start.
-    AgentServers {
-        /// Every agent, in the order they are kept.
-        servers: Vec<crate::AgentServer>,
-    },
-    /// The agents the public registry offers.
-    RegistryAgents {
-        /// The well known ones first.
-        agents: Vec<crate::RegistryAgent>,
     },
     /// The tool servers the public registry offers for a search.
     ToolListings {
@@ -256,6 +261,9 @@ pub enum Response {
         logins: Vec<crate::Login>,
         /// The login in use for each agent, as agent and login id.
         in_use: Vec<(String, String)>,
+        /// The agents whose default account the reader removed, by id.
+        #[serde(default)]
+        removed_defaults: Vec<String>,
     },
     /// The sessions the server holds.
     Sessions {
@@ -594,4 +602,173 @@ pub enum Response {
     },
     /// A session was not closed because its worktree has changes that are not committed; closing it with `discard` removes them.
     Uncommitted,
+    /// A file was written for the reader to fill in.
+    Created {
+        /// Its path on the server's machine.
+        path: String,
+    },
+    /// The sessions whose titles or conversations hold what a `search_chats` looked for, best first.
+    ChatsFound {
+        /// The sessions found.
+        hits: Vec<crate::ChatHit>,
+    },
+    /// The newest pull request of the branch asked about, or nothing when it has none, its code host is not supported, or the host could not say.
+    PullRequest {
+        /// The pull request.
+        request: Option<pm_git::PullRequestStatus>,
+        /// The code host the repository's remote is on, so the client can name it and offer only what it supports; nothing from a server that does not say.
+        #[serde(default)]
+        host: Option<pm_git::CodeHost>,
+    },
+    /// What came of a `pull_request_action`.
+    PullRequestActed {
+        /// How the branch's pull request stands afterwards, or nothing when it has none.
+        request: Option<pm_git::PullRequestStatus>,
+        /// The code host's page for opening a new pull request, filled in with the drafted title and body, for the client to open when the host's program could not open it.
+        compare: Option<String>,
+    },
+    /// The model servers declared on the server's machine, in the order they are offered, after a `model_servers`, `save_model_server` or `remove_model_server`; no key is sent back, only whether one is saved.
+    ModelServers {
+        /// Every server, in order.
+        servers: Vec<pm_harness::ModelServer>,
+    },
+    /// The models a model server offers, in answer to a `find_models`.
+    FoundModels {
+        /// The model ids, in the order the server gave them; empty when it could not be asked.
+        models: Vec<String>,
+        /// Why the server could not be asked, or nothing when it was.
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// The model slots and the presets as they stand, after a `model_slots`.
+    ModelSlots {
+        /// Every slot, the built-in ones first, then the reader's by name.
+        slots: Vec<pm_harness::SlotInfo>,
+        /// Every preset, by name.
+        presets: Vec<pm_harness::PresetInfo>,
+    },
+    /// What the browser remembers of sites, after a `browser_sites`.
+    BrowserSites {
+        /// The zoom of each origin and the addresses visited.
+        sites: crate::BrowserSites,
+    },
+    /// The files the server keeps about its own health, after a `diagnostics`.
+    Diagnostics {
+        /// The files, in the order they go into the report.
+        files: Vec<crate::DiagnosticFile>,
+    },
+}
+
+#[cfg(test)]
+/// Tests for how answers are written.
+mod tests {
+    use super::*;
+
+    /// An answer about an allowance is written and read back whether or not the provider said anything.
+    #[test]
+    fn an_allowance_answer_round_trips() {
+        let limits = pm_harness::Limits {
+            provider: "claude".to_owned(),
+            plan: None,
+            fetched_at_ms: 1,
+            limits: vec![pm_harness::Limit::new("5 hour")],
+        };
+        for answer in [
+            Response::Allowance { limits: None },
+            Response::Allowance {
+                limits: Some(pm_harness::Allowance(limits)),
+            },
+        ] {
+            let text = serde_json::to_string(&answer).unwrap();
+            assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), answer);
+        }
+    }
+    /// The answers about model servers are written under their own names and read back as they were, with a missing error read as none.
+    #[test]
+    fn model_server_answers_round_trip() {
+        let server = pm_harness::ModelServer {
+            id: "box".to_owned(),
+            label: None,
+            base_url: "http://localhost:1234/v1".to_owned(),
+            wire: pm_harness::ServerWire::ChatCompletions,
+            api_key_env: Vec::new(),
+            api_key: None,
+            has_api_key: true,
+            headers: Vec::new(),
+            default_model: None,
+            models: Vec::new(),
+            replay_reasoning: false,
+        };
+        for (answer, name) in [
+            (
+                Response::ModelServers {
+                    servers: vec![server],
+                },
+                "model_servers",
+            ),
+            (
+                Response::FoundModels {
+                    models: vec!["a".to_owned(), "b".to_owned()],
+                    error: None,
+                },
+                "found_models",
+            ),
+            (
+                Response::FoundModels {
+                    models: Vec::new(),
+                    error: Some("refused".to_owned()),
+                },
+                "found_models",
+            ),
+        ] {
+            let text = serde_json::to_string(&answer).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(value["response"], name);
+            assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), answer);
+        }
+        let bare: Response =
+            serde_json::from_str(r#"{"response":"found_models","models":["m"]}"#).unwrap();
+        assert_eq!(
+            bare,
+            Response::FoundModels {
+                models: vec!["m".to_owned()],
+                error: None
+            }
+        );
+    }
+
+    /// The answer about the model slots is written under its own name, with each slot's source and suggestion, and read back as it was.
+    #[test]
+    fn model_slot_answers_round_trip() {
+        let answer = Response::ModelSlots {
+            slots: vec![pm_harness::SlotInfo {
+                name: "vision".to_owned(),
+                model: None,
+                backups: Vec::new(),
+                resolved: Some("claude-opus-4-5".to_owned()),
+                source: pm_harness::SlotSource::Main,
+                inherited: true,
+                suggested: Some("openai/gpt-5-mini".to_owned()),
+                providers: Vec::new(),
+                description: Some("Describing images.".to_owned()),
+                prompt: None,
+                category: false,
+            }],
+            presets: vec![pm_harness::PresetInfo {
+                name: "cheap".to_owned(),
+                slots: vec![pm_harness::PresetSlot {
+                    name: "fast".to_owned(),
+                    model: Some("claude/haiku".to_owned()),
+                    backups: Vec::new(),
+                    providers: Vec::new(),
+                }],
+                effort: Some("low".to_owned()),
+            }],
+        };
+        let text = serde_json::to_string(&answer).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["response"], "model_slots");
+        assert_eq!(value["slots"][0]["source"], "Main");
+        assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), answer);
+    }
 }

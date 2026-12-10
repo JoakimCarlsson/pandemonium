@@ -6,23 +6,22 @@
 //! no agent can act for another session.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use pm_protocol::ServerMessage;
 use serde_json::{Value, json};
 
 use crate::core::Connection;
+use crate::mcp_endpoint::{Endpoint, failure, tool};
 
 /// How long a call waits for a window to answer.
 const PATIENCE: Duration = Duration::from_secs(90);
 
-/// The most bytes of a request that are read.
-const MOST: usize = 1 << 20;
+/// How long a `browser_run` call waits for a window to answer: the longest a script may run, and a minute more for its pages to close.
+const SCRIPT_PATIENCE: Duration = Duration::from_secs(660);
 
 /// What a window answered a call with.
 pub(crate) struct Reply {
@@ -34,12 +33,8 @@ pub(crate) struct Reply {
     pub(crate) image: Vec<u8>,
 }
 
-/// What the server knows of the tools.
+/// What the server knows of the windows that run the tools.
 struct Tools {
-    /// The address agents are given, once the endpoint listens.
-    endpoint: OnceLock<String>,
-    /// The token of each session, by session number, and the session of each token.
-    tokens: Mutex<Tokens>,
     /// The connections that can run the tools, oldest first.
     runners: Mutex<Vec<Arc<Connection>>>,
     /// The calls waiting for an answer.
@@ -48,59 +43,27 @@ struct Tools {
     next: AtomicU64,
 }
 
-/// The tokens that let sessions in.
-#[derive(Default)]
-struct Tokens {
-    /// The token each session was given.
-    of_session: HashMap<u64, String>,
-    /// The session each token was given to.
-    of_token: HashMap<String, u64>,
-}
-
 /// The one set of tools of this server.
 static TOOLS: LazyLock<Tools> = LazyLock::new(|| Tools {
-    endpoint: OnceLock::new(),
-    tokens: Mutex::new(Tokens::default()),
     runners: Mutex::new(Vec::new()),
     pending: Mutex::new(HashMap::new()),
     next: AtomicU64::new(1),
 });
 
+/// The endpoint agents reach the tools at.
+static ENDPOINT: LazyLock<Endpoint> =
+    LazyLock::new(|| Endpoint::new("pandemonium-browser", definitions, call_tool));
+
 /// The address of the tools and the token of `session`, to be given to the agent of that session when it starts, once any window has said it can run them.
 /// An agent only learns of its tools when it starts, so they are kept on offer while no window is connected: an agent started as a window restarts or reconnects would otherwise never get them, and a call made then says that no window can run them.
 pub(crate) fn offered(session: u64) -> Option<(String, String)> {
-    let address = TOOLS.endpoint.get()?.clone();
-    let mut tokens = TOOLS.tokens.lock().ok()?;
-    if let Some(token) = tokens.of_session.get(&session) {
-        return Some((address, token.clone()));
-    }
-    let token = fresh_token()?;
-    tokens.of_session.insert(session, token.clone());
-    tokens.of_token.insert(token.clone(), session);
-    Some((address, token))
-}
-
-/// A token nobody has been given, or nothing when the system has no randomness to make one.
-fn fresh_token() -> Option<String> {
-    let mut secret = [0u8; 24];
-    getrandom::fill(&mut secret).ok()?;
-    Some(secret.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-/// The session `token` was given to.
-fn session_of(token: &str) -> Option<u64> {
-    let tokens = TOOLS.tokens.lock().ok()?;
-    tokens
-        .of_token
-        .iter()
-        .find(|(known, _)| same(known, token))
-        .map(|(_, session)| *session)
+    ENDPOINT.offered(session)
 }
 
 /// Notes that `connection` can, or can no longer, run the tools, and starts the endpoint when the first one can.
 pub(crate) fn set_available(connection: &Arc<Connection>, available: bool) {
     if available {
-        ensure_started();
+        ENDPOINT.start();
     }
     if let Ok(mut runners) = TOOLS.runners.lock() {
         runners.retain(|held| !Arc::ptr_eq(held, connection));
@@ -123,146 +86,9 @@ pub(crate) fn answer(call: u64, reply: Reply) {
     }
 }
 
-/// Starts listening, once.
-fn ensure_started() {
-    if TOOLS.endpoint.get().is_some() {
-        return;
-    }
-    let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
-        return;
-    };
-    let Ok(local) = listener.local_addr() else {
-        return;
-    };
-    if TOOLS
-        .endpoint
-        .set(format!("http://127.0.0.1:{}/mcp", local.port()))
-        .is_err()
-    {
-        return;
-    }
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || serve(stream));
-        }
-    });
-}
-
-/// Whether the two texts are the same, taking as long to say so whatever they hold.
-fn same(left: &str, right: &str) -> bool {
-    left.len() == right.len()
-        && left
-            .bytes()
-            .zip(right.bytes())
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
-}
-
-/// Writes an HTTP answer with `status` and `body`, and ends the connection.
-fn respond(stream: &mut TcpStream, status: &str, body: &str) {
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-    let _ = stream.flush();
-}
-
-/// Serves one request of an agent.
-fn serve(mut stream: TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Ok(reader) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(reader);
-    let mut line = String::new();
-    if reader.read_line(&mut line).is_err() || !line.starts_with("POST /mcp") {
-        respond(&mut stream, "404 Not Found", "{}");
-        return;
-    }
-    let (mut length, mut session) = (0usize, None);
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).is_err() {
-            return;
-        }
-        let header = line.trim_end();
-        if header.is_empty() {
-            break;
-        }
-        let Some((name, value)) = header.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        match name.to_ascii_lowercase().as_str() {
-            "content-length" => length = value.parse().unwrap_or(0),
-            "authorization" => {
-                session = value.strip_prefix("Bearer ").and_then(session_of);
-            }
-            _ => {}
-        }
-    }
-    let Some(session) = session else {
-        respond(&mut stream, "401 Unauthorized", "{}");
-        return;
-    };
-    if length > MOST {
-        respond(&mut stream, "413 Payload Too Large", "{}");
-        return;
-    }
-    let mut body = vec![0; length];
-    if reader.read_exact(&mut body).is_err() {
-        return;
-    }
-    let Ok(message) = serde_json::from_slice::<Value>(&body) else {
-        respond(&mut stream, "400 Bad Request", "{}");
-        return;
-    };
-    match handle(&message, session) {
-        Some(answer) => respond(&mut stream, "200 OK", &answer.to_string()),
-        None => respond(&mut stream, "202 Accepted", "{}"),
-    }
-}
-
-/// The answer to one JSON-RPC message of an agent of `session`, or nothing when it is a notification.
-fn handle(message: &Value, session: u64) -> Option<Value> {
-    let id = message.get("id")?.clone();
-    let result = match message["method"].as_str().unwrap_or_default() {
-        "initialize" => json!({
-            "protocolVersion": message["params"]["protocolVersion"]
-                .as_str()
-                .unwrap_or("2025-03-26"),
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "pandemonium-browser", "version": env!("CARGO_PKG_VERSION") },
-        }),
-        "tools/list" => json!({ "tools": definitions() }),
-        "tools/call" => call_tool(&message["params"], session),
-        "ping" => json!({}),
-        other => {
-            return Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32601, "message": format!("no method {other}") },
-            }));
-        }
-    };
-    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
-}
-
-/// Runs the tool a `tools/call` of an agent of `session` names in a window and describes what came of it.
-fn call_tool(params: &Value, session: u64) -> Value {
-    let Some(tool) = params["name"].as_str() else {
-        return failure("no tool was named");
-    };
-    if !definitions()
-        .iter()
-        .any(|definition| definition["name"] == tool)
-    {
-        return failure(&format!("there is no tool {tool}"));
-    }
-    let arguments = params["arguments"].to_string();
-    match run(tool, &arguments, session) {
+/// Runs `tool`, which an agent of `session` called with `arguments`, in a window and describes what came of it.
+fn call_tool(tool: &str, arguments: &Value, session: u64) -> Value {
+    match run(tool, &arguments.to_string(), session) {
         Ok(reply) => {
             let mut content = vec![json!({ "type": "text", "text": reply.text })];
             if !reply.image.is_empty() {
@@ -276,11 +102,6 @@ fn call_tool(params: &Value, session: u64) -> Value {
         }
         Err(reason) => failure(&reason),
     }
-}
-
-/// A tool result that says the call failed, for `reason`.
-fn failure(reason: &str) -> Value {
-    json!({ "content": [{ "type": "text", "text": reason }], "isError": true })
 }
 
 /// Sends the call of an agent of `session` to the window that can run it and waits for the answer.
@@ -308,7 +129,12 @@ fn run(tool: &str, arguments: &str, session: u64) -> Result<Reply, String> {
         }
         return Err("the window with the browser went away".to_owned());
     }
-    receiver.recv_timeout(PATIENCE).map_err(|_| {
+    let patience = if tool == "browser_run" {
+        SCRIPT_PATIENCE
+    } else {
+        PATIENCE
+    };
+    receiver.recv_timeout(patience).map_err(|_| {
         if let Ok(mut pending) = TOOLS.pending.lock() {
             pending.remove(&call);
         }
@@ -335,15 +161,6 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     text
-}
-
-/// A tool the agents are offered: its name, what it does and what it takes.
-fn tool(name: &str, description: &str, properties: &Value, required: &[&str]) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": { "type": "object", "properties": properties, "required": required },
-    })
 }
 
 /// The tools the agents are offered.
@@ -377,23 +194,25 @@ fn definitions() -> Vec<Value> {
         ),
         tool(
             "browser_click",
-            "Click an element, given by `ref` or `selector`, or a point given by `x` and `y` in the page.",
+            "Click an element, given by `ref` or `selector`, or a point given by `x` and `y` in the page. `human` glides the pointer there, scrolls the element into view smoothly and lingers before pressing, as a person does.",
             &json!({
                 "ref": target["ref"],
                 "selector": target["selector"],
                 "x": { "type": "number" },
                 "y": { "type": "number" },
+                "human": { "type": "boolean", "description": "Move the pointer and scroll like a person, so a recording looks like real use." },
             }),
             &[],
         ),
         tool(
             "browser_type",
-            "Type text into a text field, given by `ref` or `selector`; `submit` presses Enter afterwards. Lists and boxes cannot be typed in.",
+            "Type text into a text field, given by `ref` or `selector`; `submit` presses Enter afterwards. Lists and boxes cannot be typed in. `delay_ms` types key by key, with a key press and release for each and about that many milliseconds between keys, as a person types.",
             &json!({
                 "ref": target["ref"],
                 "selector": target["selector"],
                 "text": { "type": "string" },
                 "submit": { "type": "boolean" },
+                "delay_ms": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Type one key at a time with about this delay between keys; at once when 0 or omitted." },
             }),
             &["text"],
         ),
@@ -455,22 +274,35 @@ fn definitions() -> Vec<Value> {
         ),
         tool(
             "browser_console",
-            "The messages and errors the page wrote to its console since it was opened (the latest 200 are kept), one per line as `[level] text`. `level` keeps only some levels (`error`, `warning`, `info`, `log`, `debug`; several separated by commas). `clear` true forgets every message after this answer.",
+            "The messages and errors the page wrote to its console since it was opened (the latest 200 are kept), oldest first, one per entry as `#number time [level] text (source)`: the number counts up for the page, the time is UTC with milliseconds, and the source is the script's `address:line:column` when known. Uncaught exceptions are `[error] Uncaught ...` with their call stack on the indented lines below; console.error, console.assert and console.trace carry their stack too. `level` keeps only some levels (`error`, `warning`, `info`, `log`, `debug`; several separated by commas). Every answer ends with `[cursor: N]`; pass `since: N` next time to get only the entries written after this answer, to poll without reading old ones again. `clear` true forgets every message after this answer.",
             &json!({
                 "level": { "type": "string", "description": "Levels to show: some of error, warning, info, log, debug, separated by commas." },
+                "since": { "type": "integer", "minimum": 0, "description": "Only entries numbered above this: the cursor an earlier answer ended with." },
                 "clear": { "type": "boolean", "description": "Forget all recorded messages after returning the matching ones." },
             }),
             &[],
         ),
         tool(
             "browser_network",
-            "The requests the page made since it was opened (the latest 200 are kept), one per line as `#number METHOD url -> status`. `filter` keeps requests whose address contains the text, whose method is it, whose status is it, or whose status class it names (`4xx`; `failed` for failures). `clear` true forgets every recorded request after this answer. `request` gives one request in full by its number: type, size on the wire, timing, request and response headers (Authorization, Cookie and Set-Cookie values are redacted) and, for text types such as HTML, JSON and scripts, the response body cut to 8000 characters. Limits: headers are those the engine reports before it adds its own (cookies it attaches are not shown); the body is only there while the engine still holds it, so it can be missing after navigation or for big responses.",
+            "The requests the page made since it was opened (the latest 200 are kept), one per line as `#number METHOD url -> status (type)`. `filter` keeps requests whose address contains the text, whose method is it, whose status is it, or whose status class it names (`4xx`; `failed` for failures); `type` keeps resource types (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `xhr`, `fetch`, `websocket`, `eventsource`, `manifest`, `ping`, `preflight`, `other`; several separated by commas). `clear` true forgets every recorded request after this answer. `request` gives one request in full by its number: type, size on the wire, timing, request and response headers (Authorization, Cookie and Set-Cookie values are redacted), the request body (cut to 4000 characters) and, for text types such as HTML, JSON and scripts, the response body cut to 8000 characters. Response bodies of text types are read when the request finishes, so they stay available after navigation; the oldest are dropped once the kept bodies pass about a million characters. `wait_for` waits until a request whose address matches finishes (text the address contains, or a pattern over the whole address where `*` is any run of characters, such as `*/api/items*`) and gives it in full: a matching request that finished since the previous tool call started counts, so a click followed by wait_for does not miss a fast response; `type` narrows it and `timeout_ms` (default 10000, at most 60000) bounds the wait. Limits: headers are those the engine reports before it adds its own (cookies it attaches are not shown).",
             &json!({
                 "filter": { "type": "string", "description": "Part of the address, a method, a status such as 404, a class such as 4xx, or failed." },
+                "type": { "type": "string", "description": "Resource types to keep, such as xhr,fetch or document, separated by commas." },
                 "clear": { "type": "boolean", "description": "Forget all recorded requests after returning the matching ones." },
-                "request": { "type": "integer", "description": "The number of one request from the list, to see its headers, size, timing and body." },
+                "request": { "type": "integer", "description": "The number of one request from the list, to see its headers, size, timing and bodies." },
+                "wait_for": { "type": "string", "description": "Wait for a request whose address contains this, or matches it with * as a wildcard, to finish, and show it in full." },
+                "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 60000, "description": "For wait_for: how long to wait, 10000 by default." },
             }),
             &[],
+        ),
+        tool(
+            "browser_record",
+            "Record what you do with the browser so it can be reviewed: `start` begins a recording of your session, after which every browser tool call your session makes on any tab (except browser_record itself) is kept as a step with its arguments, the start of its answer, the page's address and a screenshot taken after it; other sessions keep recordings of their own. `stop` ends it and gives back a numbered summary of the steps. The files go in `folder` (an absolute path on the machine running the window) or else in a new folder named by the time and your session under the browser's data folder: summary.md, steps.json and one PNG per step. The reader sees the steps with thumbnails in the browser pane while you work. `status` says whether your recording is under way. Text typed into password and one-time-code fields and arguments named like passwords, tokens or secrets are kept as [redacted], and password fields are blurred in the screenshots.",
+            &json!({
+                "action": { "type": "string", "enum": ["start", "stop", "status"], "description": "What to do; status when omitted." },
+                "folder": { "type": "string", "description": "For start: the absolute path of the folder to record into." },
+            }),
+            &["action"],
         ),
         tool(
             "browser_wait",
@@ -585,6 +417,22 @@ fn definitions() -> Vec<Value> {
             }),
             &[],
         ),
+        tool(
+            "browser_run",
+            "Run a whole browser script in one call and get back only what it returns, as JSON: `{ ok, value, error, checks, passed, failed, logs, steps, ms, recipe, recording }`. `script` is the body of an async function. In scope: `page` (the tab), `browser.newContext({ device, viewport: { width, height }, locale, timezone, userAgent, headless })` for a fresh, disposable profile with its own cookies and storage (headless unless `headless: false`, which opens it as an agent tab; `context.newPage()`, `context.close()`), `check(name, condition, detail)` for the pass/fail table, `log(...)`, `sleep(ms)` and `parallel(items, async (item, index) => ..., limit)`. Pages have `goto(url)` (relative to `base_url`), `click(selector | { ref } | { x, y }, { human })`, `fill(selector, text)`, `type(selector, text, { delay, submit })` key by key, `press(key, { modifiers })`, `select(selector, value)`, `check(selector, on)`, `hover(selector)`, `waitFor(selector | { text }, { timeout })`, `waitForResponse(pattern, { timeout, type })` giving `{ url, method, type, status, failure, finished, body }`, `requests(pattern)`, `count(pattern)` giving `{ total, statuses: { \"202\": 1 }, failed }`, `evaluate(fn | expression, arg)`, `text(selector)`, `url()`, `title()`, `screenshot({ fullPage, selector })` and `snapshot()`. Each step is the browser tool of the same name and throws its message when it fails; a thrown error or a failed check makes `ok` false. At most `limit` pages of contexts are open at once (4 by default, at most 8). `save` keeps the script as a named recipe the reader can run again from the pane; `recipe` runs a saved one; `list` lists them. `record` records every step with a screenshot, as browser_record does.",
+            &json!({
+                "script": { "type": "string", "description": "The body of an async function using page, browser, check, log, sleep and parallel; what it returns comes back as value." },
+                "recipe": { "type": "string", "description": "Run the saved recipe of this name instead of script." },
+                "save": { "type": "string", "description": "Save script, with base_url, human, limit and timeout_ms, as a recipe of this name, then run it." },
+                "list": { "type": "boolean", "description": "List the saved recipes and run nothing." },
+                "base_url": { "type": "string", "description": "The address relative goto addresses are taken from." },
+                "human": { "type": "boolean", "description": "Make every click move the pointer and scroll like a person unless a step says otherwise." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 8, "description": "The most pages of contexts open at once, and the default of parallel; 4 when omitted." },
+                "timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 600000, "description": "How long the script may run; 60000 when omitted." },
+                "record": { "type": "boolean", "description": "Record each step with a screenshot into a new recording, named in the answer." },
+            }),
+            &[],
+        ),
     ];
     for definition in &mut tools {
         definition["inputSchema"]["properties"]["tab"] = json!({
@@ -621,21 +469,7 @@ fn drag_end(target: &Value, description: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{definitions, ensure_started, offered, session_of};
-
-    /// Each session is given a token of its own, which names that session and no other, and the same session keeps its token.
-    #[test]
-    fn tokens_belong_to_one_session() {
-        ensure_started();
-        let (address, first) = offered(901).unwrap();
-        let (_, second) = offered(902).unwrap();
-        assert!(address.starts_with("http://127.0.0.1:"));
-        assert_ne!(first, second);
-        assert_eq!(offered(901).unwrap().1, first);
-        assert_eq!(session_of(&first), Some(901));
-        assert_eq!(session_of(&second), Some(902));
-        assert_eq!(session_of("not a token"), None);
-    }
+    use super::definitions;
 
     /// The names of the tools, in order.
     fn names() -> Vec<String> {
@@ -654,10 +488,10 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), names.len());
         let tail = &names[names.len() - 3..];
-        assert_eq!(tail, ["browser_cdp", "browser_emulate", "browser_tabs"]);
+        assert_eq!(tail, ["browser_emulate", "browser_run", "browser_tabs"]);
     }
 
-    /// The network and console tools take the new options.
+    /// The network, console and recording tools take their options.
     #[test]
     fn network_and_console_take_options() {
         let all = definitions();
@@ -665,11 +499,21 @@ mod tests {
             let tool = all.iter().find(|tool| tool["name"] == name).unwrap();
             tool["inputSchema"]["properties"].clone()
         };
-        for option in ["filter", "clear", "request"] {
+        for option in [
+            "filter",
+            "type",
+            "clear",
+            "request",
+            "wait_for",
+            "timeout_ms",
+        ] {
             assert!(properties("browser_network").get(option).is_some());
         }
-        for option in ["level", "clear"] {
+        for option in ["level", "since", "clear"] {
             assert!(properties("browser_console").get(option).is_some());
+        }
+        for option in ["action", "folder"] {
+            assert!(properties("browser_record").get(option).is_some());
         }
     }
 

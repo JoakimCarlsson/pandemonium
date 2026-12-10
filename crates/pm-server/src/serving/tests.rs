@@ -58,41 +58,6 @@ fn reads_listening_ports() {
     );
 }
 
-/// Answers a request on a local port with `reply` and returns the port.
-fn serve(reply: &'static str) -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().expect("address").port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().take(2).flatten() {
-            let mut stream = stream;
-            let mut request = [0u8; 512];
-            let _ = stream.read(&mut request);
-            let _ = stream.write_all(reply.as_bytes());
-        }
-    });
-    port
-}
-
-/// A page of HTML is told from an API, a redirect and a missing page.
-#[test]
-fn tells_pages_from_other_servers() {
-    let page = serve(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html></html>",
-    );
-    assert!(serves_page(page));
-    let api = serve(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"ok\":true}",
-    );
-    assert!(!serves_page(api));
-    let missing = serve(
-        "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html></html>",
-    );
-    assert!(!serves_page(missing));
-    let moved =
-        serve("HTTP/1.1 302 Found\r\nLocation: /login\r\nConnection: close\r\n\r\n<html></html>");
-    assert!(!serves_page(moved));
-}
-
 /// Output that never ends a line is not kept without bound.
 #[test]
 fn bounds_a_line_that_never_ends() {

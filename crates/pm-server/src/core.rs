@@ -7,7 +7,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use pm_acp::{Agent, Chat, Event};
+use pm_harness::{Agent, Chat, Event};
 use pm_protocol::{ServerMessage, SessionInfo};
 
 use crate::debugs::Debugging;
@@ -128,8 +128,12 @@ pub(crate) struct Session {
     pub(crate) held_by: Option<usize>,
     /// The id of the login the running agent was started as, or nothing for the agent's own.
     pub(crate) running_as: Option<String>,
-    /// Whether the reader trusted hooks since the running agent started, so that the next turn starts it again to run them.
-    pub(crate) hooks_trusted: bool,
+    /// The id of the turn the next start goes back to before in the saved history, after a rewind or a branch; all of it when there is none.
+    pub(crate) resume_before: Option<String>,
+    /// Where this chat is being continued as a session in a project, from when its agent is asked for the summary until the session is started or given up.
+    pub(crate) handoff: Option<crate::handoff::Handoff>,
+    /// The requests waiting for the agent's answer about the files of a turn, the one asked first first; the agent answers them in the order they were asked.
+    pub(crate) file_waiters: VecDeque<Sender<pm_harness::FileNews>>,
 }
 
 impl Session {
@@ -151,35 +155,29 @@ impl Session {
             next_queued: 1,
             held_by: None,
             running_as: None,
-            hooks_trusted: false,
+            resume_before: None,
+            handoff: None,
+            file_waiters: VecDeque::new(),
         }
     }
 
-    /// Starts the agent of the session numbered `number` in the session's folder as the session's login, without what the reader turned off, and gives it the settings the reader chose.
+    /// Starts the agent of the session in the session's folder as the session's login, without what the reader turned off, with the server's language servers to format and check what it writes, and gives it the `settings` the reader chose now; the harness gives back the ones it saved with the conversation.
     pub(crate) fn start_agent(&mut self, number: u64, settings: &[(String, String)]) {
-        let (tools, launch) = crate::library::given(self.agent, &self.directory, number);
         let home = crate::handler::login_folder(&self.meta.agent, self.meta.login.as_deref());
-        let enclosure = self.meta.container.then(|| {
-            let folder = self.directory.to_string_lossy().into_owned();
-            Box::new(move |progress: &dyn Fn(&str)| {
-                let enclosed = pm_transport::session_container(&folder, progress)?;
-                let workspace = std::path::PathBuf::from(&enclosed.workspace);
-                let enclose: pm_acp::Enclose =
-                    Arc::new(move |command| enclosed.wrap(&command, false));
-                Ok((workspace, enclose))
-            }) as pm_acp::Enclosure
-        });
+        let mut given = crate::library::given(self.agent, &self.directory, number);
+        given.conversation = Some(crate::sessions::HISTORY.to_owned());
+        given.history = crate::sessions::history_folder(number);
+        given.before = self.resume_before.take();
+        given.defaults = crate::machine::settings().agents.conversation_defaults();
+        given.languages = crate::documents::shared_hub().map(pm_harness::LanguageServers);
         let chat = Chat::start(
             self.agent,
             self.directory.clone(),
             home,
-            tools,
-            launch,
-            enclosure,
+            given,
             Arc::new(|| BELL.ring()),
         );
         self.running_as = self.meta.login.clone();
-        self.hooks_trusted = false;
         for (setting, value) in settings {
             chat.set(setting, value);
         }
@@ -189,6 +187,20 @@ impl Session {
     /// The number the next event noted in the log of this session gets.
     pub(crate) fn next_seq(&self) -> u64 {
         self.log.last().map_or(0, |(seq, _)| *seq) + 1
+    }
+
+    /// The id the next turn the reader hands the agent is saved under: one more than the largest id any turn in the log has, or the log has reached, so that it never repeats an id the log was rebuilt with.
+    pub(crate) fn next_turn_id(&self) -> u64 {
+        let used = self
+            .log
+            .iter()
+            .map(|(seq, event)| match event {
+                Event::Prompted { turn, .. } if *turn != 0 => *turn,
+                _ => *seq,
+            })
+            .max()
+            .unwrap_or(0);
+        used + 1
     }
 
     /// Whether the log ends on a turn handed to the agent that never ended.
@@ -206,40 +218,113 @@ impl Session {
             return Told::new();
         }
         self.busy = false;
-        [Event::Halted, Event::Finished(Some(reason.to_owned()))]
+        let told = [Event::Halted, Event::Finished(Some(reason.to_owned()))]
             .into_iter()
             .map(|event| (number, self.note(number, &event), event))
+            .collect();
+        self.settle_handoff();
+        told
+    }
+
+    /// Notes, for the session numbered `number`, the end of every command or task its log says was left running and never said ended, and returns what it noted; for when the harness that ran them is gone, so that no client, now or replaying the log later, shows them running.
+    pub(crate) fn end_background(&mut self, number: u64) -> Told {
+        let mut open: Vec<pm_harness::Background> = Vec::new();
+        for (_, event) in &self.log {
+            if let Event::Background(background) = event {
+                open.retain(|held| held.id != background.id);
+                if background.running {
+                    open.push(background.clone());
+                }
+            }
+        }
+        open.into_iter()
+            .map(|background| {
+                let event = Event::Background(pm_harness::Background {
+                    running: false,
+                    ..background
+                });
+                (number, self.note(number, &event), event)
+            })
             .collect()
+    }
+
+    /// Drops the agent of the session numbered `number`, if one runs, and notes the end of every command it left running, as those end with it; returns what it noted.
+    pub(crate) fn drop_agent(&mut self, number: u64) -> Told {
+        self.chat = None;
+        self.end_background(number)
+    }
+
+    /// Drops the agent of the session numbered `number`, if one runs, and notes that what it left running and the turn it left open ended, the turn as stopped for `reason`; returns what it noted.
+    pub(crate) fn agent_gone(&mut self, number: u64, reason: &str) -> Told {
+        let mut told = self.drop_agent(number);
+        told.extend(self.end_open_turn(number, reason));
+        told
+    }
+
+    /// Says again that the session numbered `number` was last worked in at `updated`, on disk as well, for after the server noted something of its own that the reader had no part in.
+    pub(crate) fn keep_updated(&mut self, number: u64, updated: u64) {
+        if self.meta.updated != updated {
+            self.meta.updated = updated;
+            sessions::save_meta(number, &self.meta);
+        }
     }
 
     /// Takes `event`, which the agent of the session numbered `number` reported, into the log, does what it calls for and returns what it noted.
     ///
-    /// When the agent stopped, what it had running stopped with it, so a `Halted` is noted before the `Failed`, as when a turn is ended for it. Nothing is noted when `event` only says again what the log said.
+    /// A prompt the agent reports is a turn it started itself, toward its goal, so the session is busy until that turn finishes; it says, as a turn the reader hands over does, whether the harness keeps the files around it.
+    ///
+    /// When the agent stopped, what it had running stopped with it, so a `Halted` is noted before the `Failed`, as when a turn is ended for it, the end of every command it left running is noted, and the trust request it waited on is dropped. Nothing is noted when `event` only says again what the log said.
     pub(crate) fn take_in(&mut self, number: u64, event: Event) -> Told {
         let mut told = Told::new();
         if self.repeats(&event) {
             return told;
         }
+        if let Event::Spent(spent) = &event {
+            crate::ledger::heard(number, &self.meta, spent);
+        }
+        let event = match event {
+            Event::Prompted {
+                text,
+                files,
+                turn,
+                saved,
+                ..
+            } => Event::Prompted {
+                text,
+                files,
+                checkpoint: self.keeps_files(),
+                turn,
+                saved,
+            },
+            other => other,
+        };
         if matches!(event, Event::Failed(_)) {
             told.push((number, self.note(number, &Event::Halted), Event::Halted));
         }
         told.push((number, self.note(number, &event), event.clone()));
+        if let Event::SignedOut { reason, .. } = &event {
+            self.fail_handoff(reason);
+        }
         match event {
             Event::Failed(_) | Event::SignedOut { .. } => {
-                self.chat = None;
                 self.busy = false;
+                self.settle_handoff();
+                told.extend(self.drop_agent(number));
                 told.extend(self.drop_queue(number));
+                told.extend(self.drop_trust(number));
             }
             Event::Finished(_) => {
                 self.busy = false;
+                self.settle_handoff();
                 told.extend(self.advance(number));
             }
+            Event::Prompted { .. } => self.busy = true,
             _ => {}
         }
         told
     }
 
-    /// Whether `event` only says again what the last context usage or the last held-back hooks in the log said; no hooks held back is what a log without any says.
+    /// Whether `event` only says again what the last context usage, or the last cost, in the log said.
     pub(crate) fn repeats(&self, event: &Event) -> bool {
         let last = |kind: fn(&Event) -> bool| {
             self.log
@@ -250,10 +335,7 @@ impl Session {
         };
         match event {
             Event::Used(_) => last(|held| matches!(held, Event::Used(_))) == Some(event),
-            Event::Hooks(hooks) => match last(|held| matches!(held, Event::Hooks(_))) {
-                Some(held) => held == event,
-                None => hooks.is_empty(),
-            },
+            Event::Spent(_) => last(|held| matches!(held, Event::Spent(_))) == Some(event),
             _ => false,
         }
     }
@@ -336,6 +418,12 @@ impl Core {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Numbers new sessions from `next` on, so that a test never takes the number of a session the reader has.
+    #[cfg(test)]
+    pub(crate) fn number_from(&self, next: u64) {
+        self.next.store(next, Ordering::Relaxed);
+    }
+
     /// The number for a new shell.
     pub(crate) fn next_terminal(&self) -> u64 {
         self.next_terminal.fetch_add(1, Ordering::Relaxed)
@@ -346,18 +434,22 @@ impl Core {
         self.next_debug.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Holds again the sessions kept on disk, without their agents, and numbers new ones after them.
+    /// Holds again the sessions kept on disk, without their agents, and numbers new ones after them; the commands, turns and trust requests their agents left open are closed, as those agents are gone. Closing them leaves when each session was last worked in as it was, so that a server starting does not make an old session look recent.
     pub(crate) fn load(&self) {
         let mut highest = 0;
         if let Ok(mut sessions) = self.sessions.lock() {
             for (number, meta, log) in sessions::load_all() {
+                crate::ledger::backfill(number, &meta, &log);
                 let Some(agent) = crate::handler::agent_named(&meta.agent) else {
                     continue;
                 };
                 highest = highest.max(number);
+                let updated = meta.updated;
                 let mut session = Session::new(agent, meta.agent_folder(), log, meta);
                 session.forget_queue(number);
-                session.end_open_turn(number, INTERRUPTED);
+                session.agent_gone(number, INTERRUPTED);
+                session.drop_trust(number);
+                session.keep_updated(number, updated);
                 sessions.insert(number, session);
             }
         }
@@ -406,6 +498,8 @@ impl Core {
                 running: session.chat.is_some(),
                 login: session.meta.login.clone(),
                 submodule: session.meta.submodule.clone(),
+                chat: session.meta.chat,
+                tree: tree_of(&session.directory),
             })
             .collect();
         infos.sort_by_key(|info| info.session);
@@ -441,11 +535,18 @@ impl Core {
         }
     }
 
-    /// Takes what the agents did since the last look into the sessions' logs, hands the agents that ended a turn what waits for them and tells the clients.
+    /// Takes what the agents did since the last look into the sessions' logs, hands the agents that ended a turn what waits for them and tells the clients; what an agent answered about the files of a turn goes to the request waiting for it, and a request whose agent is gone stops waiting.
     pub(crate) fn pump(&self) {
         let mut told = Told::new();
         if let Ok(mut sessions) = self.sessions.lock() {
             for (number, session) in sessions.iter_mut() {
+                let Some(chat) = &session.chat else {
+                    session.file_waiters.clear();
+                    continue;
+                };
+                for news in chat.file_news() {
+                    told.extend(session.take_files(*number, news));
+                }
                 let Some(chat) = &session.chat else {
                     continue;
                 };
@@ -469,6 +570,11 @@ pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// The working tree `directory` is in, as the canonical path clients compare to tell which sessions share a checkout, or nothing when it cannot be resolved.
+pub(crate) fn tree_of(directory: &std::path::Path) -> Option<String> {
+    pm_git::working_tree(directory).map(|tree| tree.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pm_acp::Agent;
+use pm_harness::Agent;
 use pm_protocol::{Attachment, Request, Response, ServerMessage};
 
+use crate::browser_sites;
 use crate::conversation;
 use crate::core::{Connection, Core, Session, Told, now};
 use crate::debugs;
@@ -36,31 +37,9 @@ fn saved_list<T: serde::Serialize>(name: &str, list: &[T]) -> Response {
     }
 }
 
-/// Every agent the server can start: the ones saved, or the ones the app ships and those saved by an earlier version when none were.
-pub fn saved_agents() -> Vec<pm_protocol::AgentServer> {
-    match stored_list("agents") {
-        Ok(agents) if pm_store::load_text("agents").is_some() => agents,
-        _ => {
-            let mut agents = pm_protocol::builtin_agents();
-            agents.extend(stored_list("agent-servers").unwrap_or_default());
-            agents
-        }
-    }
-}
-
-/// The agent whose id is `id`: one in the list, or one the app ships that was taken out of it, so that sessions it ran keep running.
+/// The agent whose id is `id`, when the app offers one by that name.
 pub(crate) fn agent_named(id: &str) -> Option<Agent> {
-    let agents = saved_agents();
-    let record = agents
-        .iter()
-        .find(|record| record.id == id)
-        .cloned()
-        .or_else(|| {
-            pm_protocol::builtin_agents()
-                .into_iter()
-                .find(|record| record.id == id)
-        })?;
-    record.agent()
+    pm_harness::agent(id)
 }
 
 /// The folder `path` names on this machine, with a leading `~` taken to be the reader's home folder.
@@ -139,10 +118,7 @@ fn debug_done(found: bool, debug: u64) -> Response {
 
 /// Points every agent at the folder of the login in use for it, or at its own when none is.
 fn apply_accounts(logins: &[pm_protocol::Login], in_use: &[(String, String)]) {
-    for agent in saved_agents()
-        .iter()
-        .filter_map(|record| agent_named(&record.id))
-    {
+    for &agent in pm_harness::agents() {
         let home = in_use
             .iter()
             .find(|(owner, _)| owner == agent.id)
@@ -159,12 +135,27 @@ fn apply_accounts(logins: &[pm_protocol::Login], in_use: &[(String, String)]) {
 /// The folder of the login `login` of `agent`, when the login is still kept; nothing for the agent's own folder.
 pub(crate) fn login_folder(agent: &str, login: Option<&str>) -> Option<PathBuf> {
     let login = login?;
-    let (logins, _) = pm_store::load_accounts();
+    let (logins, _, _) = pm_store::load_accounts();
     logins
         .iter()
         .any(|(owner, id, _)| owner == agent && id == login)
         .then(|| pm_store::account_directory(agent, login).ok())
         .flatten()
+}
+
+/// Keeps `key` as the API key of `agent` for its added account `login`, or for its own login when there is none, or forgets the key saved there when `key` is nothing.
+fn save_key(agent: pm_harness::Agent, key: Option<&str>, login: Option<&str>) -> Response {
+    let home = match login {
+        Some(login) => match login_folder(agent.id, Some(login)) {
+            Some(home) => Some(home),
+            None => return failed(format!("no account {login} is kept for {}", agent.name)),
+        },
+        None => None,
+    };
+    match agent.save_key_in(key, home) {
+        Ok(()) => Response::Done,
+        Err(error) => failed(error),
+    }
 }
 
 /// The display name of a named account on this server.
@@ -179,7 +170,7 @@ pub(crate) fn login_name(agent: &str, login: Option<&str>) -> Option<String> {
 
 /// The id of the login new sessions of `agent` start as, or nothing for the agent's own.
 fn login_for_new_work(agent: &str) -> Option<String> {
-    let (_, in_use) = pm_store::load_accounts();
+    let (_, in_use, _) = pm_store::load_accounts();
     in_use
         .into_iter()
         .find(|(owner, _)| owner == agent)
@@ -218,21 +209,58 @@ fn telling(core: &Core, number: u64, action: impl FnOnce(&mut Session) -> Told) 
     response
 }
 
-/// Has the running agents of every session of `agent` that is between turns read their skills again, so that a skill added since they started can be used in the conversations already open.
-fn reload_skills(core: &Core, agent: Agent) {
-    if !agent.reloads_skills() {
-        return;
-    }
-    let Ok(sessions) = core.sessions.lock() else {
-        return;
+/// How long a request about the files of a turn waits for the agent's answer, which has to start first when it is not running.
+const FILES_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Has `ask` put a request about the files of a turn to the agent of the session numbered `number`, tells the clients what that noted, and waits, without holding the sessions, for the agent's answer.
+///
+/// # Errors
+///
+/// Says why when there is no such session, the request could not be asked, the agent could not carry it out, or it gave no answer within [`FILES_WAIT`].
+fn asking_files(
+    core: &Core,
+    number: u64,
+    ask: impl FnOnce(&mut Session) -> Result<Told, String>,
+) -> Result<pm_harness::FileNews, String> {
+    let (waiter, answer) = std::sync::mpsc::channel();
+    let told = {
+        let mut sessions = core
+            .sessions
+            .lock()
+            .map_err(|_| "the server is shutting down".to_owned())?;
+        let held = sessions
+            .get_mut(&number)
+            .ok_or_else(|| format!("no session is numbered {number}"))?;
+        let told = ask(held)?;
+        held.file_waiters.push_back(waiter);
+        told
     };
-    for session in sessions.values() {
-        if session.agent.id == agent.id
-            && !session.busy
-            && let Some(chat) = &session.chat
-        {
-            chat.reload_skills();
-        }
+    core.tell_all(told);
+    match answer.recv_timeout(FILES_WAIT) {
+        Ok(pm_harness::FileNews::Failed(reason)) => Err(reason),
+        Ok(news) => Ok(news),
+        Err(_) => Err("the agent gave no answer".to_owned()),
+    }
+}
+
+/// The file `change` a turn made, as the files a commit changed are told.
+fn turn_change(change: pm_harness::TurnChange) -> pm_git::Change {
+    pm_git::Change {
+        path: change.path,
+        words: pm_git::words(&change.diff),
+        diff: change.diff,
+        staged: false,
+        untracked: false,
+        index: change.status.chars().next(),
+        worktree: None,
+        conflicted: false,
+        from: change.from,
+        submodule: None,
+        repository: None,
+        moved: None,
+        added: change.added as usize,
+        removed: change.removed as usize,
+        lazy: false,
     }
 }
 
@@ -253,9 +281,120 @@ fn trying(
     }
 }
 
-/// Starts a session, its agent in `submodule` of its folder when one is given, and hands the agent the first prompt.
+/// Whether worktrees can be made of the folder `repository` on this machine.
+///
+/// # Errors
+///
+/// Says that the folder holds no git repository when it holds none.
+pub(crate) fn has_worktrees(repository: &str) -> Result<(), String> {
+    if pm_git::layout(&place(repository)) == pm_git::Layout::Neither {
+        return Err(format!(
+            "{repository} holds no git repository, so it has no worktrees"
+        ));
+    }
+    Ok(())
+}
+
+/// A session made ready for `start_session`, before its agent is started.
+pub(crate) struct Seat {
+    /// The number it is held under.
+    pub(crate) number: u64,
+    /// The session, with no agent running.
+    pub(crate) session: Session,
+    /// The folder of its worktree, its project or its scratch folder.
+    pub(crate) folder: PathBuf,
+    /// The submodules and files that could not be brought into its worktree, each with why.
+    pub(crate) skipped: Vec<(String, String)>,
+}
+
+/// Makes ready the session of `agent` that a `start_session` asks for, without starting its agent: it works in a scratch folder made for it when `scratch` is set, which makes it a chat that belongs to no project, in a worktree made from `base` when one is given, and in `directory` otherwise.
+///
+/// # Errors
+///
+/// Says why when the scratch folder or the worktree cannot be made, `directory` is not a folder, or the folder has no dev container to run in.
 #[allow(clippy::too_many_arguments)]
-fn start_session(
+pub(crate) fn seat(
+    core: &Core,
+    agent: Agent,
+    repository: &str,
+    directory: &str,
+    title: &str,
+    base: Option<&str>,
+    submodule: Option<&str>,
+    container: bool,
+    scratch: bool,
+) -> Result<Seat, String> {
+    let (repository, base, submodule, container) = if scratch {
+        ("", None, None, false)
+    } else {
+        (repository, base, submodule, container)
+    };
+    let reserved = scratch.then(|| core.next_session());
+    if reserved.is_none() && base.is_some() {
+        has_worktrees(repository)?;
+    }
+    let mut skipped = Vec::new();
+    let (folder, head) = match (reserved, base) {
+        (Some(number), _) => {
+            let folder = crate::chats::create(number)
+                .map_err(|reason| format!("could not make a folder for the chat: {reason}"))?;
+            (folder, None)
+        }
+        (None, Some(base)) => match pm_git::add_worktree(
+            &place(repository),
+            title,
+            base,
+            &crate::machine::placement_for(container),
+        ) {
+            Ok(made) => {
+                skipped = made.skipped;
+                (made.path, Some((made.head, made.branch)))
+            }
+            Err(reason) => return Err(format!("could not make a worktree: {reason}")),
+        },
+        (None, None) => {
+            let folder = place(directory);
+            if !folder.is_dir() {
+                return Err(format!("{directory} is not a folder on this machine"));
+            }
+            (folder, None)
+        }
+    };
+    if container && !pm_transport::configured(&folder) {
+        return Err(format!(
+            "{} has no devcontainer.json to run the agent in",
+            folder.display()
+        ));
+    }
+    let (head, branch) = head.map_or((None, None), |(head, branch)| (Some(head), branch));
+    let meta = Meta {
+        agent: agent.id.to_owned(),
+        repository: repository.to_owned(),
+        directory: folder.to_string_lossy().into_owned(),
+        branch,
+        head,
+        base: base.map(str::to_owned),
+        title: title.to_owned(),
+        closed: false,
+        updated: now(),
+        login: login_for_new_work(agent.id),
+        submodule: submodule.map(str::to_owned),
+        container,
+        chat: scratch,
+        started_by: None,
+    };
+    let session = Session::new(agent, meta.agent_folder(), Vec::new(), meta);
+    Ok(Seat {
+        number: reserved.unwrap_or_else(|| core.next_session()),
+        session,
+        folder,
+        skipped,
+    })
+}
+
+/// Starts a session, its agent in `submodule` of its folder when one is given, or, when `scratch` is set, a chat in a scratch folder of its own, and hands the agent the first prompt.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_session(
     core: &Arc<Core>,
     connection: &Arc<Connection>,
     agent: &str,
@@ -268,60 +407,36 @@ fn start_session(
     attachments: &[Attachment],
     submodule: Option<&str>,
     container: bool,
+    scratch: bool,
 ) -> Response {
     let Some(agent) = agent_named(agent) else {
         return failed(format!("no agent is called {agent}"));
     };
-    let mut skipped = Vec::new();
-    let (folder, head) = match base {
-        Some(_) if pm_git::layout(&place(repository)) == pm_git::Layout::Neither => {
-            return failed(format!(
-                "{repository} holds no git repository, so it has no worktrees"
-            ));
-        }
-        Some(base) => match pm_git::add_worktree(
-            &place(repository),
-            title,
-            base,
-            &crate::machine::placement_for(container),
-        ) {
-            Ok(made) => {
-                skipped = made.skipped;
-                (made.path, Some((made.head, made.branch)))
-            }
-            Err(reason) => return failed(format!("could not make a worktree: {reason}")),
-        },
-        None => {
-            let folder = place(directory);
-            if !folder.is_dir() {
-                return failed(format!("{directory} is not a folder on this machine"));
-            }
-            (folder, None)
-        }
-    };
-    if container && !pm_transport::configured(&folder) {
-        return failed(format!(
-            "{} has no devcontainer.json to run the agent in",
-            folder.display()
-        ));
+    match seat(
+        core, agent, repository, directory, title, base, submodule, container, scratch,
+    ) {
+        Ok(seated) => start_seated(core, Some(connection), seated, settings, text, attachments),
+        Err(reason) => failed(reason),
     }
-    let (head, branch) = head.map_or((None, None), |(head, branch)| (Some(head), branch));
-    let meta = Meta {
-        agent: agent.id.to_owned(),
-        repository: repository.to_owned(),
-        directory: folder.to_string_lossy().into_owned(),
-        branch: branch.clone(),
-        head: head.clone(),
-        base: base.map(str::to_owned),
-        title: title.to_owned(),
-        closed: false,
-        updated: now(),
-        login: login_for_new_work(agent.id),
-        submodule: submodule.map(str::to_owned),
-        container,
-    };
-    let mut session = Session::new(agent, meta.agent_folder(), Vec::new(), meta);
-    let number = core.next_session();
+}
+
+/// Starts the agent of `seated`, a session `seat` made ready, with the `settings` given, holds the session, hands the agent `text` and `attachments` as its first prompt and tells the clients of it; `connection`, the client that asked when one did, watches it and is left out of the telling, as it learns of the session from the answer.
+pub(crate) fn start_seated(
+    core: &Arc<Core>,
+    connection: Option<&Arc<Connection>>,
+    seated: Seat,
+    settings: &[(String, String)],
+    text: &str,
+    attachments: &[Attachment],
+) -> Response {
+    let Seat {
+        number,
+        mut session,
+        folder,
+        skipped,
+    } = seated;
+    let (branch, head) = (session.meta.branch.clone(), session.meta.head.clone());
+    let tree = crate::core::tree_of(&session.directory);
     session.start_agent(number, &crate::machine::with_mode(settings));
     hold_session_as(core, connection, number, session);
     let first = prompt(number, text, attachments);
@@ -333,14 +448,15 @@ fn start_session(
         branch,
         head,
         skipped,
+        tree,
     }
 }
 
-/// Stops the agent of session `number` and waits for it to exit, ends the shells that work in its worktree, removes the worktree it made when no other open session works in it, deletes the branch it made there when nothing would be lost, and marks it closed.
+/// Stops the agent of session `number` and waits for it to exit, notes the end of the commands it left running, ends the shells that belong to it and those that work in its worktree, removes the worktree it made when no other open session works in it, deletes the branch it made there when nothing would be lost, and marks it closed.
 ///
-/// A worktree with changes that are not committed is kept and the request answered with `Uncommitted`, unless `discard` is set.
+/// A worktree with changes that are not committed is kept and the request answered with `Uncommitted`, unless `discard` is set. The scratch folder of a chat is kept, so that the chat can be opened again, unless `discard` is set: then the shells in it are ended and it is removed with everything in it, when no other open session works in it.
 pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response {
-    let (chat, removal, enclosed) = {
+    let (chat, ended, removal, enclosed, scratch) = {
         let Ok(mut sessions) = core.sessions.lock() else {
             return failed("the server is shutting down");
         };
@@ -355,6 +471,7 @@ pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response
         });
         let worktree = held.meta.head.is_some() && !shared;
         let container = held.meta.container && !shared;
+        let scratch = held.meta.chat && discard && !shared;
         if worktree && !discard && !pm_git::changes(&folder).is_empty() {
             return Response::Uncommitted;
         }
@@ -362,6 +479,7 @@ pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response
             .get_mut(&number)
             .expect("the session was just found");
         held.busy = false;
+        held.fail_handoff("the chat was closed");
         let removal = worktree.then(|| {
             (
                 place(&held.meta.repository),
@@ -371,15 +489,21 @@ pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response
                 held.meta.directory.clone(),
             )
         });
+        let chat = held.chat.take();
+        let ended = held.end_background(number);
         (
-            held.chat.take(),
+            chat,
+            ended,
             removal,
             container.then(|| held.meta.directory.clone()),
+            scratch.then(|| held.meta.directory.clone()),
         )
     };
     if let Some(chat) = chat {
         chat.stop();
     }
+    core.tell_all(ended);
+    core.close_terminals_of(number);
     if let Some(folder) = enclosed
         && let Err(reason) = pm_transport::remove_session_container(&folder)
     {
@@ -394,6 +518,12 @@ pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response
             pm_git::remove_worktree(&repository, &folder, branch.as_deref(), base.as_deref())
         {
             return failed(format!("could not remove the worktree: {reason}"));
+        }
+    }
+    if let Some(directory) = scratch {
+        core.close_terminals_in(&directory);
+        if let Err(reason) = crate::chats::remove(&place(&directory)) {
+            return failed(format!("could not remove the chat's folder: {reason}"));
         }
     }
     let told = {
@@ -431,12 +561,20 @@ fn fork_session(core: &Core, connection: &Arc<Connection>, source: u64, turn: u6
             title: format!("{} (branch)", held.meta.title),
             closed: false,
             updated: now(),
+            started_by: None,
             ..held.meta.clone()
         };
-        Session::new(held.agent, held.directory.clone(), log, meta)
+        let mut branch = Session::new(held.agent, held.directory.clone(), log, meta);
+        branch.resume_before = conversation::turns(&held.log)
+            .get(turn as usize + 1)
+            .map(|next| next.saved.clone());
+        branch
     };
-    let number = hold_session(core, connection, branch);
-    announce(core, connection, number);
+    let number = core.next_session();
+    crate::sessions::copy_history(source, number);
+    crate::ledger::inherit(source, number);
+    hold_session_as(core, Some(connection), number, branch);
+    announce(core, Some(connection), number);
     match core.info(number) {
         Some(info) => Response::Sessions {
             sessions: vec![info],
@@ -445,15 +583,13 @@ fn fork_session(core: &Core, connection: &Arc<Connection>, source: u64, turn: u6
     }
 }
 
-/// Holds `session` under a new number, keeps it and its log on disk, has `connection` watch it and returns the number.
-fn hold_session(core: &Core, connection: &Arc<Connection>, session: Session) -> u64 {
-    let number = core.next_session();
-    hold_session_as(core, connection, number, session);
-    number
-}
-
-/// Holds `session` under `number`, which the caller took from the core, keeps it and its log on disk and has `connection` watch it.
-fn hold_session_as(core: &Core, connection: &Arc<Connection>, number: u64, session: Session) {
+/// Holds `session` under `number`, which the caller took from the core, keeps it and its log on disk and has `connection` watch it, when one is given.
+fn hold_session_as(
+    core: &Core,
+    connection: Option<&Arc<Connection>>,
+    number: u64,
+    session: Session,
+) {
     sessions::save_meta(number, &session.meta);
     for (seq, event) in &session.log {
         sessions::append(number, *seq, event);
@@ -461,15 +597,17 @@ fn hold_session_as(core: &Core, connection: &Arc<Connection>, number: u64, sessi
     if let Ok(mut held) = core.sessions.lock() {
         held.insert(number, session);
     }
-    if let Ok(mut attached) = connection.attached.lock() {
+    if let Some(connection) = connection
+        && let Ok(mut attached) = connection.attached.lock()
+    {
         attached.insert(number);
     }
 }
 
-/// Tells every client but `connection` of the session numbered `number`.
-fn announce(core: &Core, connection: &Arc<Connection>, number: u64) {
+/// Tells every client but `connection`, when one is given, of the session numbered `number`.
+fn announce(core: &Core, connection: Option<&Arc<Connection>>, number: u64) {
     if let Some(info) = core.info(number) {
-        core.broadcast(&ServerMessage::SessionAdded { info }, Some(connection));
+        core.broadcast(&ServerMessage::SessionAdded { info }, connection);
     }
 }
 
@@ -484,33 +622,6 @@ fn with_session(core: &Core, number: u64, action: impl FnOnce(&mut Session)) -> 
             Response::Done
         }
         None => failed(format!("no session is numbered {number}")),
-    }
-}
-
-/// Trusts those of `hooks` the Codex of session `number` still holds back as they were shown, tells the clients which it holds back after that, and has the session's next turn start its agent again so that it runs them.
-fn trust_hooks(core: &Core, number: u64, hooks: &[pm_acp::Hook]) -> Response {
-    let found = core.sessions.lock().ok().and_then(|sessions| {
-        sessions.get(&number).map(|held| {
-            (
-                held.agent,
-                held.directory.clone(),
-                login_folder(&held.meta.agent, held.meta.login.as_deref()),
-            )
-        })
-    });
-    let Some((agent, directory, home)) = found else {
-        return failed(format!("no session is numbered {number}"));
-    };
-    match pm_acp::trust_hooks(agent, &directory, home.as_deref(), hooks) {
-        Ok(held_back) => telling(core, number, |held| {
-            held.hooks_trusted = true;
-            let event = pm_acp::Event::Hooks(held_back);
-            if held.repeats(&event) {
-                return Told::new();
-            }
-            vec![(number, held.note(number, &event), event)]
-        }),
-        Err(reason) => failed(format!("could not trust the hooks: {reason}")),
     }
 }
 
@@ -535,33 +646,70 @@ fn attach(core: &Core, connection: &Arc<Connection>, number: u64, after: u64) ->
     Response::Done
 }
 
+/// The answer listing the model servers `listed`, or saying why they could not be read or changed.
+fn model_servers_answer(listed: Result<Vec<pm_harness::ModelServer>, String>) -> Response {
+    match listed {
+        Ok(servers) => Response::ModelServers { servers },
+        Err(reason) => failed(reason),
+    }
+}
+
+/// How long a running agent is given to answer a question about the model slots.
+const SLOT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Makes `change` to the model slots, when there is one, and reads the slots and the presets: through the conversation of `session` when its agent runs, which also sees its trusted project's file, or else through a conversation of the harness's own.
+fn model_slots(
+    core: &Core,
+    session: Option<u64>,
+    change: Option<pm_harness::SlotChange>,
+) -> Response {
+    let asked = session.and_then(|number| {
+        let sessions = core.sessions.lock().ok()?;
+        let chat = sessions.get(&number)?.chat.as_ref()?;
+        Some(chat.slots(change.clone()))
+    });
+    let answer = match asked {
+        Some(answer) => answer
+            .recv_timeout(SLOT_PATIENCE)
+            .map_err(|_| "the agent did not answer about its model slots".to_owned())
+            .and_then(|answer| answer),
+        None => pm_harness::model_slots(change),
+    };
+    match answer {
+        Ok(book) => Response::ModelSlots {
+            slots: book.slots,
+            presets: book.presets,
+        },
+        Err(reason) => failed(reason),
+    }
+}
+
 /// What the request `request` of `connection` comes to.
 pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Request) -> Response {
     match request {
         Request::Discover { agent } => match agent_named(&agent) {
-            Some(agent) => match pm_acp::discover(agent) {
+            Some(agent) => match pm_harness::discover(agent) {
                 Ok(found) => Response::Discovery(found),
                 Err(reason) => failed(reason),
             },
             None => failed(format!("no agent is called {agent}")),
         },
-        Request::Skills { agent, directory } => match agent_named(&agent) {
+        Request::Allowance { agent, login } => match agent_named(&agent) {
             Some(agent) => {
-                let withheld = crate::library::withheld();
-                reload_skills(core, agent);
-                Response::Skills {
-                    skills: pm_acp::skills(agent, &place(&directory), &withheld),
-                    names: pm_acp::skill_names(agent, &place(&directory), &withheld)
-                        .into_iter()
-                        .collect(),
+                let home = login_folder(agent.id, login.as_deref());
+                Response::Allowance {
+                    limits: pm_harness::allowance(agent, home),
                 }
             }
             None => failed(format!("no agent is called {agent}")),
         },
+        Request::UsageReport { days } => Response::UsageReport {
+            report: crate::ledger::asked(core, days),
+        },
         Request::Library { agent, directory } => match agent_named(&agent) {
             Some(agent) => Response::Library {
                 product: agent.product(),
-                items: crate::library::items(agent, &place(&directory)),
+                items: crate::library::items(&place(&directory)),
                 withheld: crate::library::withheld(),
             },
             None => failed(format!("no agent is called {agent}")),
@@ -575,29 +723,74 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             None => failed(format!("no agent is called {agent}")),
         },
         Request::SaveWithheld { keys } => saved_list(crate::library::WITHHELD, &keys),
+        Request::CreatePromptFile {
+            file,
+            scope,
+            directory,
+        } => match pm_agent_library::create_prompt_file(file, scope, &place(&directory)) {
+            Ok(path) => Response::Created {
+                path: path.to_string_lossy().into_owned(),
+            },
+            Err(reason) => failed(reason),
+        },
+        Request::CreateCustomization {
+            kind,
+            scope,
+            name,
+            description,
+            directory,
+        } => {
+            let draft = pm_agent_library::Draft {
+                kind,
+                scope,
+                name,
+                description,
+            };
+            match pm_agent_library::create(&draft, &place(&directory)) {
+                Ok(path) => Response::Created {
+                    path: path.to_string_lossy().into_owned(),
+                },
+                Err(reason) => failed(reason),
+            }
+        }
         Request::Files {
             directory,
             limit,
-            expanded: _,
+            expanded,
         } => {
             let place = place(&directory);
-            let children = pm_git::child_repositories(&place);
             let mut paths = pm_git::files(&place, limit);
             let mut folders = pm_git::untracked_folders(&place, limit);
             let mut ignored = Vec::new();
-            for entry in pm_git::ignored(&place, limit) {
-                for (index, _) in entry.match_indices('/') {
-                    if !children.iter().any(|child| *child == entry[..index]) {
-                        ignored.push(entry[..index].to_owned());
+            let mut listable = std::collections::HashSet::new();
+            for entry in pm_git::ignored_entries(&place, limit) {
+                match entry.strip_suffix('/') {
+                    Some(folder) => {
+                        listable.insert(folder.to_owned());
+                        folders.push(folder.to_owned());
+                        ignored.push(folder.to_owned());
+                    }
+                    None => {
+                        paths.push(entry.clone());
+                        ignored.push(entry);
                     }
                 }
-                paths.push(entry.clone());
-                ignored.push(entry);
             }
-            for folder in pm_git::ignored_folders(&place, limit) {
-                ignored.push(folder.clone());
-                folders.push(folder);
+            for folder in crate::entries::unfolded(expanded) {
+                if !listable.contains(&folder) {
+                    continue;
+                }
+                for (path, is_folder) in crate::entries::children(&place, &folder) {
+                    ignored.push(path.clone());
+                    if is_folder {
+                        listable.insert(path.clone());
+                        folders.push(path);
+                    } else {
+                        paths.push(path);
+                    }
+                }
             }
+            crate::entries::fit_listing(&mut folders, &mut paths, &mut ignored);
             Response::Files {
                 paths,
                 folders,
@@ -613,38 +806,47 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         Request::DevContainer { directory } => Response::DevContainer {
             configured: pm_transport::configured(&place(&directory)),
         },
-        Request::SubmoduleHeads { directory } => Response::SubmoduleHeads {
-            heads: pm_git::submodule_heads(&place(&directory)),
-        },
+        Request::SubmoduleHeads { directory } => {
+            let folder = place(&directory);
+            Response::SubmoduleHeads {
+                heads: pm_git::submodule_heads(&folder),
+                folder: matches!(pm_git::layout(&folder), pm_git::Layout::Repositories(_)),
+            }
+        }
         Request::Identity { agent, login } => match agent_named(&agent) {
             Some(agent) => Response::Identity {
-                default: pm_acp::default_account(agent),
+                default: pm_harness::default_account(agent),
                 selected: match login {
                     Some(login) => login_folder(agent.id, Some(&login))
                         .or_else(|| pm_store::account_directory(agent.id, &login).ok())
-                        .and_then(|home| pm_acp::account_in_folder(agent, home)),
-                    None => pm_acp::account(agent),
+                        .and_then(|home| pm_harness::account_in_folder(agent, home)),
+                    None => pm_harness::account(agent),
                 },
             },
             None => failed(format!("no agent is called {agent}")),
         },
-        Request::SetAccounts { logins, in_use } => {
+        Request::SetAccounts {
+            logins,
+            in_use,
+            removed_defaults,
+        } => {
             apply_accounts(&logins, &in_use);
             let accounts: Vec<pm_store::Account> = logins
                 .iter()
                 .map(|login| (login.agent.clone(), login.id.clone(), login.name.clone()))
                 .collect();
-            let _ = pm_store::save_accounts(&accounts, &in_use);
+            let _ = pm_store::save_accounts(&accounts, &in_use, &removed_defaults);
             Response::Done
         }
         Request::Accounts => {
-            let (accounts, in_use) = pm_store::load_accounts();
+            let (accounts, in_use, removed_defaults) = pm_store::load_accounts();
             Response::Accounts {
                 logins: accounts
                     .into_iter()
                     .map(|(agent, id, name)| pm_protocol::Login { agent, id, name })
                     .collect(),
                 in_use,
+                removed_defaults,
             }
         }
         Request::Projects => match pm_store::load_projects() {
@@ -692,29 +894,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             Ok(()) => Response::Done,
             Err(error) => failed(error.to_string()),
         },
-        Request::AgentServers => match Ok::<_, String>(saved_agents()) {
-            Ok(servers) => Response::AgentServers { servers },
-            Err(reason) => failed(reason),
-        },
-        Request::SaveAgentServers { servers } => saved_list("agents", &servers),
-        Request::RegistryAgents => match pm_acp::registry_agents() {
-            Ok(agents) => Response::RegistryAgents {
-                agents: agents
-                    .into_iter()
-                    .map(|agent| pm_protocol::RegistryAgent {
-                        id: agent.id,
-                        name: agent.name,
-                        version: agent.version,
-                        description: agent.description,
-                        website: agent.website,
-                        command: agent.command,
-                        env: agent.env,
-                    })
-                    .collect(),
-            },
-            Err(reason) => failed(reason),
-        },
-        Request::SearchTools { query } => match pm_acp::search_tools(&query) {
+        Request::SearchTools { query } => match pm_harness::search_tools(&query) {
             Ok(listings) => Response::ToolListings {
                 listings: listings
                     .into_iter()
@@ -745,10 +925,49 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             servers.retain(|server| server.extension.is_none());
             saved_list("mcp-servers", &servers)
         }
+        Request::ModelServers => model_servers_answer(pm_harness::model_servers()),
+        Request::SaveModelServer { server } => {
+            model_servers_answer(pm_harness::save_model_server(server))
+        }
+        Request::RemoveModelServer { id } => {
+            model_servers_answer(pm_harness::remove_model_server(&id))
+        }
+        Request::ModelSlots { session, change } => model_slots(core, session, change),
+        Request::BrowserSites => Response::BrowserSites {
+            sites: browser_sites::SITES.snapshot(),
+        },
+        Request::BrowserVisited { url, title, id } => browser_sites::answer(
+            core,
+            connection,
+            browser_sites::SITES.visited(&url, &title, id.as_deref()),
+        ),
+        Request::BrowserTitled { url, title } => browser_sites::answer(
+            core,
+            connection,
+            browser_sites::SITES.change(|sites| sites.titled(&url, &title)),
+        ),
+        Request::SetSiteZoom { url, percent } => browser_sites::answer(
+            core,
+            connection,
+            browser_sites::SITES.change(|sites| sites.set_zoom(&url, percent)),
+        ),
+        Request::FindModels { server } => match pm_harness::find_models(server) {
+            Ok(models) => Response::FoundModels {
+                models,
+                error: None,
+            },
+            Err(reason) => Response::FoundModels {
+                models: Vec::new(),
+                error: Some(reason),
+            },
+        },
         Request::WatchFolders { directories } => {
             core.folders.watch(connection, directories);
             Response::Done
         }
+        Request::Diagnostics => Response::Diagnostics {
+            files: crate::diagnostics::files(crate::diagnostics::SERVER),
+        },
         Request::MachineSettings => Response::MachineSettings {
             settings: crate::machine::settings(),
         },
@@ -773,12 +992,25 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             held.meta.login = login;
             sessions::save_meta(session, &held.meta);
         }),
-        Request::SignInSession { session } => sign_in_session(core, session),
-        Request::SignIn { agent, login } => match agent_named(&agent) {
-            Some(agent) => match sign_in_login(agent, login.as_deref()) {
+        Request::SignInSession { session } => sign_in_session(core, connection, session),
+        Request::SaveKey { agent, key, login } => match agent_named(&agent) {
+            Some(agent) => save_key(agent, key.as_deref(), login.as_deref()),
+            None => failed(format!("no agent is called {agent}")),
+        },
+        Request::SignOut { agent } => match agent_named(&agent) {
+            Some(agent) => match agent.sign_out() {
                 Ok(()) => Response::Done,
-                Err(reason) => failed(reason),
+                Err(error) => failed(error),
             },
+            None => failed(format!("no agent is called {agent}")),
+        },
+        Request::SignIn { agent, login } => match agent_named(&agent) {
+            Some(agent) => {
+                match sign_in_login(agent, login.as_deref(), &code_teller(connection, agent)) {
+                    Ok(()) => Response::Done,
+                    Err(reason) => failed(reason),
+                }
+            }
             None => failed(format!("no agent is called {agent}")),
         },
         Request::StartSession {
@@ -792,6 +1024,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             attachments,
             submodule,
             container,
+            scratch,
         } => start_session(
             core,
             connection,
@@ -805,6 +1038,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             &attachments,
             submodule.as_deref(),
             container,
+            scratch,
         ),
         Request::CloseSession { session, discard } => {
             let closed = close_session(core, session, discard);
@@ -819,7 +1053,14 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
                 if title.is_empty() {
                     return Err("a session needs a title".to_owned());
                 }
-                let event = pm_acp::Event::Titled(title);
+                if let Some(chat) = &held.chat {
+                    chat.rename(&title);
+                    return Ok(Vec::new());
+                }
+                if let Some(folder) = crate::sessions::history_folder(session) {
+                    pm_harness::rename_saved(crate::sessions::HISTORY, &folder, &title)?;
+                }
+                let event = pm_harness::Event::Titled(title);
                 Ok(vec![(session, held.note(session, &event), event)])
             })
         }
@@ -877,9 +1118,31 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             trying(core, session, |held| held.rewind(session, turn))
         }
         Request::ForkSession { session, turn } => fork_session(core, connection, session, turn),
+        Request::ContinueChat {
+            session,
+            repository,
+            base,
+            title,
+        } => crate::handoff::begin(core, connection, session, &repository, &base, &title),
         Request::Restore { session, turn } => {
-            trying(core, session, |held| held.restore(session, turn))
+            done(asking_files(core, session, |held| held.ask_restore(session, turn)).map(|_| ()))
         }
+        Request::TurnChanges { session, turn } => {
+            match asking_files(core, session, |held| held.ask_changes(session, turn)) {
+                Ok(pm_harness::FileNews::Changes { files, .. }) => Response::RevisionChanges {
+                    changes: files.into_iter().map(turn_change).collect(),
+                },
+                Ok(_) => failed("the agent answered something else"),
+                Err(reason) => failed(reason),
+            }
+        }
+        Request::UndoTurn {
+            session,
+            turn,
+            paths,
+        } => done(
+            asking_files(core, session, |held| held.ask_undo(session, turn, &paths)).map(|_| ()),
+        ),
         Request::Choose {
             session,
             ticket,
@@ -898,17 +1161,52 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
                 chat.answer(ticket, replies);
             }
         }),
-        Request::TrustHooks { session, hooks } => trust_hooks(core, session, &hooks),
+        Request::Trust {
+            session,
+            ticket,
+            verdict,
+        } => {
+            let answered = match core.sessions.lock() {
+                Ok(mut sessions) => crate::trust::answer(&mut sessions, session, ticket, verdict),
+                Err(_) => Err("the server is shutting down".to_owned()),
+            };
+            match answered {
+                Ok(told) => {
+                    core.tell_all(told);
+                    Response::Done
+                }
+                Err(reason) => failed(reason),
+            }
+        }
         Request::Cancel { session } => telling(core, session, |held| {
             let mut told = match &held.chat {
                 Some(chat) => {
                     chat.cancel();
                     Told::new()
                 }
-                None => held.end_open_turn(session, crate::core::NOT_RUNNING),
+                None => held.agent_gone(session, crate::core::NOT_RUNNING),
             };
             told.extend(held.drop_queue(session));
             told
+        }),
+        Request::StopSubagent { session, subagent } => {
+            trying(core, session, |held| match &held.chat {
+                Some(chat) => {
+                    chat.stop_subagent(&subagent);
+                    Ok(Told::new())
+                }
+                None => Err(format!("the agent of {} is not running", held.meta.title)),
+            })
+        }
+        Request::StopBackground {
+            session,
+            background,
+        } => trying(core, session, |held| match &held.chat {
+            Some(chat) => {
+                chat.stop_background(&background);
+                Ok(Told::new())
+            }
+            None => Err(format!("the agent of {} is not running", held.meta.title)),
         }),
         Request::Set {
             session,
@@ -1005,6 +1303,11 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         Request::RemoveEntry { directory, path } => {
             done(crate::entries::remove(&place(&directory), &path))
         }
+        Request::ImportFile {
+            directory,
+            path,
+            data,
+        } => done(crate::entries::import(&place(&directory), &path, &data)),
         Request::Discard { directory, paths } => done(pm_git::discard(&place(&directory), &paths)),
         Request::Ignore { directory, paths } => done(pm_git::ignore(&place(&directory), &paths)),
         Request::Checkout { directory, branch } => {
@@ -1400,6 +1703,13 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             },
             Err(reason) => failed(reason),
         },
+        Request::SearchChats { query, limit } => Response::ChatsFound {
+            hits: crate::chat_index::search_core(
+                core,
+                &query,
+                limit.unwrap_or(crate::chat_index::DEFAULT_LIMIT),
+            ),
+        },
         Request::WorkspaceSymbols {
             directory,
             path,
@@ -1672,12 +1982,13 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             directory,
             columns,
             rows,
+            session,
         } => {
             let folder = place(&directory);
             if !folder.is_dir() {
                 return failed(format!("{directory} is not a folder on this machine"));
             }
-            match core.open_terminal(&folder, &directory, columns, rows) {
+            match core.open_terminal(&folder, &directory, session, columns, rows) {
                 Ok(terminal) => {
                     core.attach_terminal(connection, terminal, 0);
                     Response::Terminal { terminal }
@@ -1693,6 +2004,9 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             columns,
             rows,
         } => terminal_done(core.resize_terminal(terminal, columns, rows), terminal),
+        Request::ClaimTerminal { terminal, session } => {
+            terminal_done(core.claim_terminal(terminal, session), terminal)
+        }
         Request::CloseTerminal { terminal } => {
             terminal_done(core.close_terminal(terminal), terminal)
         }
@@ -1709,10 +2023,12 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             task,
             columns,
             rows,
+            session,
         } => run_started(
             core.run_task(
                 &place(&directory),
                 &directory,
+                session,
                 project.as_deref(),
                 &task,
                 (columns, rows),
@@ -1732,6 +2048,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             task,
             columns,
             rows,
+            session,
         } => {
             let root = place(&directory);
             let found = tasks::Place {
@@ -1748,6 +2065,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
                     core.run_task(
                         &root,
                         &directory,
+                        session,
                         project.as_deref(),
                         &task,
                         (columns, rows),
@@ -1877,6 +2195,34 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             directory,
             operation,
         } => done(pm_git::remote(&place(&directory), &operation)),
+        Request::PullRequest { directory, branch } => {
+            let folder = place(&directory);
+            Response::PullRequest {
+                request: pm_git::pull_request_status(&folder, &branch),
+                host: Some(pm_git::code_host(&folder)),
+            }
+        }
+        Request::PullRequestAction {
+            directory,
+            branch,
+            base,
+            action,
+            title,
+            plan,
+        } => match pm_git::pull_request_action(
+            &place(&directory),
+            &branch,
+            base.as_deref(),
+            &action,
+            &title,
+            &plan,
+        ) {
+            Ok(outcome) => Response::PullRequestActed {
+                request: outcome.request,
+                compare: outcome.compare,
+            },
+            Err(message) => Response::Failed { message },
+        },
         Request::BranchInfo { directory, branch } => {
             let info = pm_git::branch_info(&place(&directory), branch.as_deref());
             Response::BranchInfo {
@@ -1906,19 +2252,35 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
     }
 }
 
-/// Signs `agent` in under the folder of the login `login`, so that the sign-in does not depend on which folder other requests have set; the folder in use when there is no login.
-fn sign_in_login(agent: Agent, login: Option<&str>) -> Result<(), String> {
-    match login {
-        Some(login) => {
-            let home = pm_store::account_directory(agent.id, login).map_err(|e| e.to_string())?;
-            agent.sign_in_folder(home)
-        }
-        None => agent.sign_in(),
+/// What tells `connection` the page and code a sign-in of `agent` waits for the reader to enter.
+fn code_teller(connection: &Arc<Connection>, agent: Agent) -> impl Fn(&str, &str) {
+    let connection = Arc::clone(connection);
+    move |url: &str, code: &str| {
+        let _ = connection.outbox.send(ServerMessage::SignInCode {
+            agent: agent.id.to_owned(),
+            url: url.to_owned(),
+            code: code.to_owned(),
+        });
     }
 }
 
-/// Signs in on this server using the session's account, then tells every attached client.
-fn sign_in_session(core: &Core, number: u64) -> Response {
+/// Signs `agent` in under the folder of the login `login`, so that the sign-in does not depend on which folder other requests have set; the agent's own default folder when there is no login. `code` is told the page and code to show when the provider signs in with one.
+fn sign_in_login(
+    agent: Agent,
+    login: Option<&str>,
+    code: &dyn Fn(&str, &str),
+) -> Result<(), String> {
+    match login {
+        Some(login) => {
+            let home = pm_store::account_directory(agent.id, login).map_err(|e| e.to_string())?;
+            agent.sign_in_folder(home, code)
+        }
+        None => agent.sign_in_in(None, code),
+    }
+}
+
+/// Signs in on this server using the session's account, then tells every attached client; `connection`, which asked, is shown the code when the provider signs in with one.
+fn sign_in_session(core: &Core, connection: &Arc<Connection>, number: u64) -> Response {
     let found = core.sessions.lock().ok().and_then(|sessions| {
         let held = sessions.get(&number)?;
         Some((held.agent, held.meta.agent.clone(), held.meta.login.clone()))
@@ -1930,11 +2292,11 @@ fn sign_in_session(core: &Core, number: u64) -> Response {
     let result = if login.is_some() && home.is_none() {
         Err("the session's account no longer exists".to_owned())
     } else {
-        agent.sign_in_in(home)
+        agent.sign_in_in(home, &code_teller(connection, agent))
     };
     let event = match &result {
-        Ok(()) => pm_acp::Event::SignedIn,
-        Err(reason) => pm_acp::Event::SignedOut {
+        Ok(()) => pm_harness::Event::SignedIn,
+        Err(reason) => pm_harness::Event::SignedOut {
             reason: reason.clone(),
             account: login_name(&id, login.as_deref()),
         },

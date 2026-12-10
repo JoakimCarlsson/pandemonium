@@ -139,11 +139,11 @@ pub fn build_stopping(paths: &[&str], layout: Layout, stops: &[&str]) -> Vec<Ent
         let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
         let mut at = &mut root;
         for (depth, part) in parts.iter().enumerate() {
-            let here = parts[..=depth].join("/");
             let file = depth + 1 == parts.len() && !path.ends_with('/');
             let key = ((*part).to_owned(), file);
             let found = *at.positions.entry(key).or_insert_with(|| {
                 let position = at.children.len();
+                let here = parts[..=depth].join("/");
                 at.children
                     .push(Draft::new(part, here, file.then_some(index)));
                 position
@@ -154,20 +154,13 @@ pub fn build_stopping(paths: &[&str], layout: Layout, stops: &[&str]) -> Vec<Ent
     if layout.sorted {
         root = root.sorted();
     }
-    let children = root
-        .children
-        .into_iter()
-        .map(|child| {
-            if layout.compact {
-                child.compacted(stops)
-            } else {
-                child
-            }
-        })
-        .collect::<Vec<_>>();
     let mut counter = 0;
-    children
+    root.children
         .into_iter()
+        .map(|child| match layout.compact {
+            true => child.compacted(stops),
+            false => child,
+        })
         .map(|child| child.finish(&mut counter))
         .collect()
 }

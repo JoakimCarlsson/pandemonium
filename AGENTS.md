@@ -14,8 +14,13 @@
 - Keep dependencies pointing down the layers. Pages use components; components
   never depend on pages. Keep domain work on the server and the `pandemonium`
   binary limited to wiring the layers together.
-- Keep wgpu calls in `pm-renderer`. Build interface elements with `pm-ui` and
-  the existing styling and component APIs. Use winit and wgpu for portability.
+- Build interface elements as rustle composables and rustle widgets themed
+  through rustle's theme (`pm-components/src/theme` provides it), with plain
+  rustle modifiers, text styles and interaction support and the existing
+  component APIs; the binary runs them in rustle's own event loop
+  (`rustle::run_with`, with `rustle::window` for the windows beside the main
+  one) and reads the windows only through rustle's API, never winit itself.
+  Use wgpu, through rustle, for portability.
 - Give each operation one implementation. Reuse the same path for session
   creation, project resolution and worktree teardown wherever it is called.
 - When a control is repeated or needed by a second page, extract it into
@@ -42,6 +47,88 @@
 - Run `make languages` after changing a language folder to regenerate
   `languages/languages.json` and its checksums.
 
+## Building against a local oh-my-crab
+
+`pm-harness` and `pm-agent-library` depend on oh-my-crab's crates by git tag.
+To build against the oh-my-crab checkout next to this repository instead,
+create `.cargo/config.toml`, which git ignores:
+
+```toml
+[patch."https://github.com/JoakimCarlsson/oh-my-crab"]
+omc-session = { path = "../oh-my-crab/crates/omc-session" }
+omc-wire = { path = "../oh-my-crab/crates/omc-wire" }
+omc-context = { path = "../oh-my-crab/crates/omc-context" }
+```
+
+While it exists, Cargo rewrites oh-my-crab's entries in `Cargo.lock` to the
+local paths. Never commit those lines; CI builds with `--locked` and fails on
+them. To keep them out of `git status`, tell git to ignore local changes to
+the lock:
+
+```sh
+git update-index --skip-worktree Cargo.lock
+```
+
+Undo that before committing a real lock change, pulling one, or releasing,
+since git then also leaves out lock changes you want.
+
+A release always builds against a published oh-my-crab tag, never the local
+checkout. To release pandemonium with unreleased oh-my-crab work:
+
+1. Release oh-my-crab with a new tag (see its `docs/development.md`).
+2. Turn the override off and restore the committed lock:
+   `rm -r .cargo && git update-index --no-skip-worktree Cargo.lock && git checkout Cargo.lock`.
+3. Change `tag` in `crates/pm-harness/Cargo.toml` and
+   `crates/pm-agent-library/Cargo.toml`, then build once so `Cargo.lock`
+   follows the new tag.
+4. Commit, then run `scripts/release.sh`.
+5. Create `.cargo/config.toml` again, and run the `--skip-worktree` command
+   again, to go back to developing against the local checkout.
+
+`scripts/release.sh` stops when the crates name different tags, when the tag
+is not published on GitHub, or when any `omc-*` entry in `Cargo.lock` does not
+come from that tag, which catches a local override and a stale lock. It checks
+rustle's tag and its `rustle*` entries the same way.
+
+## Building against a local rustle
+
+`pm-components`, `pm-pages` and the `pandemonium` binary depend on rustle by
+git tag, as the crates above depend on oh-my-crab. To build against the rustle
+checkout beside this workspace instead, the same git-ignored
+`.cargo/config.toml` points every rustle crate at it:
+
+```toml
+[patch."https://github.com/JoakimCarlsson/rustle"]
+rustle = { path = "../../rustle/crates/rustle" }
+rustle-animation = { path = "../../rustle/crates/rustle-animation" }
+rustle-charts = { path = "../../rustle/crates/rustle-charts" }
+rustle-foundation = { path = "../../rustle/crates/rustle-foundation" }
+rustle-geometry = { path = "../../rustle/crates/rustle-geometry" }
+rustle-graphics = { path = "../../rustle/crates/rustle-graphics" }
+rustle-icons = { path = "../../rustle/crates/rustle-icons" }
+rustle-icons-macros = { path = "../../rustle/crates/rustle-icons-macros" }
+rustle-macros = { path = "../../rustle/crates/rustle-macros" }
+rustle-navigation = { path = "../../rustle/crates/rustle-navigation" }
+rustle-runtime = { path = "../../rustle/crates/rustle-runtime" }
+rustle-shaders = { path = "../../rustle/crates/rustle-shaders" }
+rustle-text = { path = "../../rustle/crates/rustle-text" }
+rustle-ui = { path = "../../rustle/crates/rustle-ui" }
+rustle-unit = { path = "../../rustle/crates/rustle-unit" }
+rustle-wgpu = { path = "../../rustle/crates/rustle-wgpu" }
+rustle-widgets = { path = "../../rustle/crates/rustle-widgets" }
+```
+
+The rules for `Cargo.lock` and for releasing are the ones above: never commit
+its local-path lines, and to release pandemonium with unreleased rustle work,
+release rustle with a new tag first, turn the override off, change `tag` in
+`crates/pm-components/Cargo.toml`, `crates/pm-pages/Cargo.toml` and
+`crates/pandemonium/Cargo.toml`, and build once so `Cargo.lock` follows the
+new tag. When the interface needs something rustle lacks, add it to rustle by its
+own rules, never as a framework of our own here. Icons are rustle's
+Phosphor constants (`rustle::phosphor::X`) used directly, never through a
+name enum of our own; only artwork that arrives while the app runs is
+rasterised here.
+
 ## Verification
 
 - Put build output and snapshots in the git-ignored `build/` directory. Set
@@ -65,6 +152,8 @@
 - Use [docs/protocol.md](docs/protocol.md) for requests, events and reconnects;
   [docs/extensions.md](docs/extensions.md) for extension packages;
   [docs/browser.md](docs/browser.md) for the embedded browser and its helper;
-  and [docs/performance.md](docs/performance.md) for performance work.
+  [docs/agent-sessions.md](docs/agent-sessions.md) for the tools that let
+  agents start sessions; and [docs/performance.md](docs/performance.md) for
+  performance work.
 - Keep project instructions in `AGENTS.md`. Keep project descriptions, crate
   inventories and long explanations in the reference docs.

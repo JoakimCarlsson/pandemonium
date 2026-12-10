@@ -7,30 +7,40 @@ use std::process::{Command, Stdio};
 
 mod branching;
 mod carry;
-mod checkpoint;
 mod conflict;
 mod file_log;
 mod github;
 mod graph;
+mod line_counts;
 mod multirepo;
 mod operation;
 mod places;
+mod pull_requests;
+mod review_host;
 mod revision;
 mod submodule;
 mod words;
+mod worktrees;
 
 pub use branching::{BranchInfo, branch_info, branch_operation};
-pub use checkpoint::{checkpoint, restore};
+pub use carry::carry_changes;
 pub use conflict::{Sides, sides};
 pub use file_log::{Blame, FileCommit, Found, blame, file_history, permalink, search};
-pub use github::{Owner, Repository, owners, repositories};
+pub use github::{Owner, PullRequest, Repository, owners, pull_request, repositories};
 pub use graph::{Edge, Half, Lanes};
 pub use multirepo::{Layout, child_repositories, layout};
 pub use operation::{Operation, operation, step};
 pub use places::{clone, folders};
+pub use pull_requests::{
+    Check, CheckState, CodeHost, Draft, Outcome, PullRequestStatus, ReviewDecision, UNSUPPORTED,
+    base_name, code_host, code_host_of, compose, delete_arguments, pull_request_action,
+    pull_request_status, template,
+};
+pub use review_host::{MergeStrategy, RemoteAddress, ReviewHost, TemplatePlaces, detect};
 pub use revision::revision_changes;
 pub use submodule::{populate, submodule_heads, submodules};
 pub use words::{Words, words};
+pub use worktrees::{HARNESS_LOCK_REASON, working_tree};
 
 /// Where, under a repository, the worktrees made for tasks are kept.
 const WORKTREES: &str = ".pandemonium/worktrees";
@@ -210,12 +220,21 @@ fn run_indexed(
     }
 }
 
+/// The paths of `listing`, which separates them with nul characters.
+fn nul_separated(listing: &str) -> Vec<String> {
+    listing
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The paths `git ls-files` lists in `directory` for `arguments`, each exactly as named on disk: the listing is nul separated, so no name is quoted, escaped or split, whatever it holds. Nothing when git fails.
 fn ls_files(directory: &Path, arguments: &[&str]) -> Vec<String> {
     let mut command = vec!["ls-files", "-z"];
     command.extend_from_slice(arguments);
     run(directory, &command)
-        .map(|listing| checkpoint::listed(&listing))
+        .map(|listing| nul_separated(&listing))
         .unwrap_or_default()
 }
 
@@ -339,24 +358,30 @@ pub fn ignored(directory: &Path, limit: usize) -> Vec<String> {
     found
 }
 
-/// The top-level ignored folders of the repository `directory` is in, including empty ones.
-pub fn ignored_folders(directory: &Path, limit: usize) -> Vec<String> {
+/// What git ignores in the repository `directory` is in, as paths from it, at most `limit` of them, without walking into a folder ignored as a whole: such a folder is written once with a `/` at its end, and an ignored file outside one is written as it is.
+pub fn ignored_entries(directory: &Path, limit: usize) -> Vec<String> {
     match layout(directory) {
         Layout::Repositories(children) => {
-            return multirepo::gathered(directory, &children, limit, ignored_folders);
+            return multirepo::gathered(directory, &children, limit, ignored_entries);
         }
         Layout::Neither => return Vec::new(),
         Layout::Repository => {}
     }
-    ls_files(
+    let mut found = ls_files(
         directory,
         &["--others", "--ignored", "--directory", "--exclude-standard"],
-    )
-    .iter()
-    .filter_map(|line| line.strip_suffix('/'))
-    .take(limit)
-    .map(str::to_owned)
-    .collect()
+    );
+    found.truncate(limit);
+    found
+}
+
+/// The folders of the repository `directory` is in that git ignores as a whole, including empty ones, at most `limit` of them.
+pub fn ignored_folders(directory: &Path, limit: usize) -> Vec<String> {
+    ignored_entries(directory, limit)
+        .iter()
+        .filter_map(|entry| entry.strip_suffix('/'))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The branch `directory` has checked out, or nothing when it has none or is not a repository. Of a folder of repositories, the one branch they are all on, or the branches they are on, each named once and told apart by a dot.
@@ -485,6 +510,25 @@ fn members(repository: &Path) -> Result<Vec<String>, String> {
     }
 }
 
+/// What `base` names for `member`, one of [`members`].
+///
+/// `base` is one reference, or a comma-separated list for a folder of several repositories: `name=reference` entries for the repositories that differ, and at most one bare reference for the rest. A repository no entry names and that has no bare reference falls back to the whole of `base`.
+fn base_for<'a>(member: &str, base: &'a str) -> &'a str {
+    let mut bare = None;
+    for entry in base
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        match entry.split_once('=') {
+            Some((name, reference)) if name.trim() == member => return reference.trim(),
+            Some(_) => {}
+            None => bare = bare.or(Some(entry)),
+        }
+    }
+    bare.unwrap_or(base)
+}
+
 /// The folder of `member`, one of [`members`], inside `root`.
 fn folder_in(root: &Path, member: &str) -> PathBuf {
     if member.is_empty() {
@@ -507,7 +551,7 @@ fn named(member: &str, text: &str) -> String {
 ///
 /// For a folder that holds several repositories the worktree is a folder, and each repository gets a worktree of its own in it under the repository's name, all on the one branch. When one of them cannot be made, those made before it are removed again and the one that failed is named.
 ///
-/// `base` is looked up in each repository now, so a branch deleted a moment ago is refused rather than assumed.
+/// `base` is looked up in each repository now, so a branch deleted a moment ago is refused rather than assumed. For a folder of several repositories it may name a different reference for each, as [`base_for`] describes.
 pub fn add_worktree(
     repository: &Path,
     title: &str,
@@ -518,8 +562,9 @@ pub fn add_worktree(
     let mut heads = members
         .iter()
         .map(|member| {
-            resolve(&folder_in(repository, member), base)
-                .ok_or_else(|| named(member, &format!("{base} does not exist")))
+            let wanted = base_for(member, base);
+            resolve(&folder_in(repository, member), wanted)
+                .ok_or_else(|| named(member, &format!("{wanted} does not exist")))
         })
         .collect::<Result<Vec<String>, String>>()?;
     if placement.root.is_none() && members.len() == 1 && members[0].is_empty() {
@@ -678,7 +723,7 @@ pub fn remove_worktree(
                 &folder_in(repository, member),
                 &folder_in(path, member),
                 branch,
-                base,
+                base.map(|base| base_for(member, base)),
                 !members[0].is_empty(),
             )
             .err()
@@ -810,11 +855,7 @@ fn own_changes(directory: &Path) -> Vec<Change> {
         };
         let untracked = index == '?';
         let conflicted = unmerged(index, tree);
-        let (added, removed) = if untracked {
-            (lines_of(&directory.join(path)), 0)
-        } else {
-            counted.get(path).copied().unwrap_or_default()
-        };
+        let (added, removed) = counted.get(path).copied().unwrap_or_default();
         let side = |mark: char| (!matches!(mark, ' ' | '!')).then_some(mark);
         let (index_side, worktree_side) = if untracked {
             (None, Some('?'))
@@ -838,6 +879,15 @@ fn own_changes(directory: &Path) -> Vec<Change> {
             removed,
             lazy: true,
         });
+    }
+    let fresh: Vec<&str> = found
+        .iter()
+        .filter(|change| change.untracked)
+        .map(|change| change.path.as_str())
+        .collect();
+    let mut lines = line_counts::line_counts(directory, &fresh).into_iter();
+    for change in found.iter_mut().filter(|change| change.untracked) {
+        change.added = lines.next().unwrap_or_default();
     }
     found
 }
@@ -867,18 +917,6 @@ fn counts(directory: &Path) -> std::collections::HashMap<String, (usize, usize)>
             ))
         })
         .collect()
-}
-
-/// How many lines the file at `path` has, or none when it is not text.
-fn lines_of(path: &Path) -> usize {
-    let Ok(held) = fs::read(path) else {
-        return 0;
-    };
-    if held.iter().take(8000).any(|byte| *byte == 0) {
-        return 0;
-    }
-    let breaks = held.iter().filter(|byte| **byte == b'\n').count();
-    breaks + usize::from(held.last().is_some_and(|last| *last != b'\n'))
 }
 
 /// How many lines `diff` puts in and takes out.
@@ -1622,6 +1660,10 @@ pub fn cherry_pick(directory: &Path, commit: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod base_tests;
+#[cfg(test)]
 mod listing_tests;
+#[cfg(test)]
+mod pull_request_tests;
 #[cfg(test)]
 mod remote_tests;

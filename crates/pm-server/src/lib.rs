@@ -4,7 +4,10 @@
 //! with [`pm_protocol::Request`] and are told what the agents do through
 //! numbered events. An agent keeps running when every client has gone.
 
+mod browser_sites;
 mod browser_tools;
+mod chat_index;
+mod chats;
 mod cli;
 mod connection;
 mod conversation;
@@ -12,30 +15,34 @@ mod core;
 mod credential;
 mod debugs;
 mod dependencies;
+pub mod diagnostics;
 mod documents;
 mod entries;
 mod extensions;
 mod fetch;
 mod folders;
 mod handler;
+mod handoff;
 mod languages;
+mod ledger;
 mod library;
 mod listener;
 mod local_history;
 mod machine;
+mod mcp_endpoint;
 mod provider;
 mod queue;
 mod releases;
 mod rewind;
 mod scan;
 mod serving;
-mod session_servers;
+mod session_tools;
 mod sessions;
 mod tasks;
 mod terminals;
+mod trust;
 mod uploads;
 
 pub use cli::run_with_arguments;
 pub use credential::FILE as CREDENTIAL_FILE;
-pub use handler::saved_agents;
 pub use listener::{Settings, run};

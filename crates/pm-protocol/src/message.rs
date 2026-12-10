@@ -1,6 +1,6 @@
 //! What goes over the connection, each message one JSON text message, possibly split across frames.
 
-use pm_acp::Event;
+use pm_harness::Event;
 use serde::{Deserialize, Serialize};
 
 use crate::{Request, Response, SessionInfo};
@@ -64,6 +64,11 @@ pub enum ServerMessage {
         /// The projects now, oldest first.
         paths: Vec<String>,
     },
+    /// Another client changed what the browser remembers of sites. Sent to every client but the one that changed it.
+    BrowserSitesChanged {
+        /// What is remembered now.
+        sites: crate::BrowserSites,
+    },
     /// Something a session's agent did, numbered so a client can ask for what it missed.
     Event {
         /// The session.
@@ -88,17 +93,10 @@ pub enum ServerMessage {
         /// The shell.
         terminal: u64,
     },
-    /// A program started in a shell serves a web page on a port of the server's machine, as the shell's output says and the port bears out.
+    /// A program started in a shell serves a web page on a port of the server's machine, as the shell's output says and the port listening bears out.
     TerminalServing {
         /// The shell.
         terminal: u64,
-        /// The address of the page, as the server's machine knows it.
-        url: String,
-    },
-    /// A program of a session serves a web page on a port of the server's machine, found by watching the ports and which processes listen on them.
-    SessionServing {
-        /// The session.
-        session: u64,
         /// The address of the page, as the server's machine knows it.
         url: String,
     },
@@ -151,4 +149,75 @@ pub enum ServerMessage {
         /// How many there are in all; zero when not known.
         total: u64,
     },
+    /// How continuing a chat in a project, asked for with `continue_chat`, went. Sent to the client that asked, or, when it has gone, to every client connected, so that it hears after connecting again; the other clients are told of the session with `session_added`.
+    ChatContinued {
+        /// The chat that was continued.
+        chat: u64,
+        /// The session that continues it, when one was started.
+        #[serde(default)]
+        started: Option<SessionInfo>,
+        /// Why no session was started: the summary turn failed or was stopped, or the session could not be made.
+        #[serde(default)]
+        failure: Option<String>,
+    },
+    /// A sign-in the client asked for with `sign_in` or `sign_in_session` waits for the reader to enter `code` on the page `url`. Sent to that client alone; the answer to its request says when the sign-in is over.
+    SignInCode {
+        /// The agent being signed in, by its id.
+        agent: String,
+        /// The page to enter the code on.
+        url: String,
+        /// The code to enter.
+        code: String,
+    },
+}
+
+#[cfg(test)]
+/// Tests for how the server's messages are written.
+mod tests {
+    use super::*;
+
+    /// A fallback to a backup model and the slots a conversation told are written as session events and read back as they were.
+    #[test]
+    fn slot_events_round_trip() {
+        for event in [
+            Event::ModelFallback {
+                slot: "main".to_owned(),
+                from: "claude-opus-4-5".to_owned(),
+                to: "openai/gpt-5".to_owned(),
+                reason: "provider returned 529: overloaded".to_owned(),
+            },
+            Event::Slots(vec![pm_harness::SlotInfo {
+                name: "fast".to_owned(),
+                model: Some("claude/haiku:low".to_owned()),
+                backups: vec!["openai/gpt-5-mini".to_owned()],
+                resolved: Some("claude/haiku:low".to_owned()),
+                source: pm_harness::SlotSource::User,
+                inherited: false,
+                suggested: None,
+                providers: Vec::new(),
+                description: None,
+                prompt: None,
+                category: false,
+            }]),
+        ] {
+            let message = ServerMessage::Event {
+                session: 2,
+                seq: 7,
+                event,
+            };
+            let text = serde_json::to_string(&message).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ServerMessage>(&text).unwrap(),
+                message
+            );
+        }
+        let text = serde_json::to_value(Event::ModelFallback {
+            slot: "plan".to_owned(),
+            from: "a".to_owned(),
+            to: "b".to_owned(),
+            reason: "overloaded".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(text["ModelFallback"]["to"], "b");
+    }
 }

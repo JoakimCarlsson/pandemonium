@@ -105,18 +105,19 @@ request with exactly one `response` carrying the same `id`.
 | `request`      | Fields                                                                                           | Normal response |
 | -------------- | ------------------------------------------------------------------------------------------------ | --------------- |
 | `discover`     | `agent`                                                                                          | `discovery`     |
-| `skills`       | `agent`, `directory`                                                                             | `skills`        |
 | `files`        | `directory`, `limit`, `expanded` (optional)                                                      | `files`         |
 | `branches`     | `directory`                                                                                      | `branches`      |
 | `submodules`   | `directory`                                                                                      | `submodules`    |
 | `dev_container` | `directory`                                                                                    | `dev_container` |
 | `submodule_heads` | `directory`                                                                                   | `submodule_heads` |
 | `identity`     | `agent`, `login` (optional): a login id whose folder answers `selected`, instead of the one in use | `identity`      |
-| `set_accounts` | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`                                       | `done`          |
+| `set_accounts` | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`, `removed_defaults` (optional): `[agent]` | `done`          |
 | `set_session_account` | `session`, `login` (a login id, or `null` for the agent's own)                            | `done`          |
-| `sign_in`      | `agent`, `login` (optional): a login id, signed in under its own folder and never the agent's default one | `done`          |
+| `sign_in`      | `agent`, `login` (optional): a login id, signed in under its own folder and never the agent's default one; without it, the agent's default login, whichever is in use | `done`          |
 | `sign_in_session` | `session` | `done` |
-| `start_session`| `agent`, `repository`, `directory`, `title`, `base`, `settings`, `text`, `attachments`, `submodule`, `container` | `started`       |
+| `save_key`     | `agent`, `key` (optional), `login` (optional): the API key to keep for an agent signed in with one, or `null` to forget it, in the folder of the added login `login` or the agent's default one; a key in the agent's environment variable still wins | `done` |
+| `sign_out`     | `agent`: signs the agent out of its default login, forgetting the login or key the harness keeps for it | `done` |
+| `start_session`| `agent`, `repository`, `directory`, `title`, `base`, `settings`, `text`, `attachments`, `submodule`, `container`, `scratch` (optional, `false` by default) | `started`       |
 | `prompt`       | `session`, `text`, `attachments`, `now` (optional, `false` by default)                           | `done`          |
 | `remove_queued` | `session`, `queued`                                                                            | `done`          |
 | `hold_queue`   | `session`, `held`                                                                                | `done`          |
@@ -124,11 +125,16 @@ request with exactly one `response` carrying the same `id`.
 | `hurry`        | `session`, `queued`                                                                              | `done`          |
 | `rewind`       | `session`, `turn`                                                                                | `done`          |
 | `restore`      | `session`, `turn`                                                                                | `done`          |
+| `turn_changes` | `session`, `turn`                                                                                | `revision_changes` |
+| `undo_turn`    | `session`, `turn`, `paths` (optional)                                                            | `done`          |
 | `fork_session` | `session`, `turn`                                                                                | `sessions`      |
+| `continue_chat`| `session`, `repository`, `base`, `title`                                                         | `done`          |
 | `choose`       | `session`, `ticket`, `option`                                                                    | `done`          |
 | `answer`       | `session`, `ticket`, `replies`                                                                   | `done`          |
-| `trust_hooks`  | `session`, `hooks`: `[Hook]`                                                                     | `done`          |
+| `trust`        | `session`, `ticket`, `verdict`                                                                   | `done`          |
 | `cancel`       | `session`                                                                                        | `done`          |
+| `stop_subagent`| `session`, `subagent`                                                                            | `done`          |
+| `stop_background`| `session`, `background`                                                                        | `done`          |
 | `close_session`| `session`, `discard`?                                                                           | `done`, or `uncommitted` |
 | `rename_session`| `session`, `title`                                                                              | `done`          |
 | `set`          | `session`, `setting`, `value`                                                                    | `done`          |
@@ -140,22 +146,32 @@ request with exactly one `response` carrying the same `id`.
 | `save_projects`| `paths`                                                                                          | `done`          |
 | `choices`      | none                                                                                             | `choices`       |
 | `save_choices` | `choices`: `[[agent, setting, value]]`                                                           | `done`          |
-| `agent_servers`| none                                                                                             | `agent_servers` |
-| `save_agent_servers`| `servers`: `[{id, name, command, env, package, installer, home}]`, `env`: `[[name, value]]`                                | `done`          |
 | `mcp_servers`  | none                                                                                             | `mcp_servers`   |
 | `save_mcp_servers`| `servers`: `[{name, target, env, description, website, enabled, extension}]`, `env`: `[[name, value]]`                                     | `done`          |
+| `model_servers` | none                                                                                            | `model_servers` |
+| `save_model_server` | `server`: `{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}` | `model_servers` |
+| `remove_model_server` | `id`                                                                                      | `model_servers` |
+| `find_models`  | `server`: as in `save_model_server`                                                              | `found_models`  |
+| `model_slots`  | `session`: number or null, `change`: `SlotChange` or null                                        | `model_slots`   |
+| `browser_sites` | none                                                                                          | `browser_sites` |
+| `browser_visited` | `url`, `title` (optional, empty keeps the title remembered), `id` (optional)                | `done`          |
+| `browser_titled` | `url`, `title`                                                                                | `done`          |
+| `set_site_zoom` | `url`, `percent`                                                                               | `done`          |
 | `library`      | `agent`, `directory`                                                                             | `library`       |
 | `tool_sets`    | `agent`                                                                                          | `tool_sets`     |
 | `save_withheld`| `keys`: `[string]`                                                                               | `done`          |
+| `create_prompt_file` | `file` (`replace` or `append`), `scope` (`workspace` or `user`), `directory` (empty when no project is open) | `created`, with `path` |
+| `create_customization` | `kind` (`skill`, `instruction` or `agent`), `scope` (`workspace` or `user`), `name`, `description`, `directory` | `created`, with `path` |
 | `watch_folders`| `directories`: `[string]`                                                                       | `done`          |
 | `machine_settings`| none                                                                                          | `machine_settings` |
 | `save_machine_settings`| `settings`: `{git, history, agents, shell, languages, workspace, extensions, servers}`              | `done`          |
+| `diagnostics`| none                                                                                          | `diagnostics`   |
 | `latest_release`| `channel`: `stable` or `preview`                                                                 | `latest_release` |
 | `download_update`| `channel`, `version`                                                                            | `update_staged` |
 | `cancel_update`| none                                                                                              | `done`          |
-| `registry_agents`| none                                                                                             | `registry_agents`|
 | `search_tools` | `query`                                                                                          | `tool_listings` |
 | `accounts`     | none                                                                                             | `accounts`      |
+| `usage_report` | `days`                                                                                           | `usage_report`  |
 | `sessions`     | none                                                                                             | `sessions`      |
 | `stage`        | `directory`, `paths`, `stage`                                                                    | `done`          |
 | `commit`       | `directory`, `message`, `tracked` (optional), `amend` (optional)                                 | `done`          |
@@ -163,6 +179,8 @@ request with exactly one `response` carrying the same `id`.
 | `sync`         | `directory`, `operation`                                                                         | `done`          |
 | `branch_info`  | `directory`, `branch` (optional)                                                                 | `branch_info`   |
 | `branch_operation` | `directory`, `action`, `branch`, `target` (optional), `remote` (optional), `with_remote` (default false) | `done`      |
+| `pull_request` | `directory`, `branch`                                                                           | `pull_request`  |
+| `pull_request_action` | `directory`, `branch`, `action`, `base` (optional), `title` (optional), `plan` (optional) | `pull_request_acted` |
 | `cherry_pick`  | `directory`, `commit`                                                                            | `done`          |
 | `stashes`      | `directory`                                                                                      | `stashes`       |
 | `stash`        | `directory`, `action`, `index`, `message`                                                        | `done`          |
@@ -175,20 +193,22 @@ request with exactly one `response` carrying the same `id`.
 | `rename_entry` | `directory`, `from`, `to`                                                                        | `done`, or `edited` |
 | `copy_entry`   | `directory`, `from`, `into`                                                                      | `done`          |
 | `remove_entry` | `directory`, `path`                                                                              | `done`          |
+| `import_file`  | `directory`, `path`, `data` (base64)                                                             | `done`          |
 | `write_file`   | `directory`, `path`, `text`                                                                      | `done`          |
 | `read_file`    | `directory`, `path`, `head`, `revision` (optional)                                               | `file`          |
 | `read_bytes`   | `directory`, `path`, `head`                                                                      | `bytes`         |
 | `fetch_bytes`  | `url`: an `http` or `https` address                                                              | `bytes`         |
-| `open_terminal`| `directory`, `columns`, `rows`                                                                   | `terminal`      |
+| `open_terminal`| `directory`, `columns`, `rows`, `session` (optional)                                             | `terminal`      |
 | `terminal_input`| `terminal`, `data` (base64)                                                                     | `done`          |
 | `resize_terminal`| `terminal`, `columns`, `rows`                                                                  | `done`          |
 | `close_terminal`| `terminal`                                                                                      | `done`          |
+| `claim_terminal`| `terminal`, `session`: makes the shell belong to the session, so `close_session` ends it        | `done`          |
 | `attach_terminal`| `terminal`, `after`                                                                            | `done`          |
 | `terminals`    | none                                                                                             | `terminals`     |
 | `tasks`        | `directory`                                                                                      | `tasks`         |
-| `run_task`     | `directory`, `project` (optional), `task`: a [task](#tasks), `columns`, `rows`                   | `terminal`      |
+| `run_task`     | `directory`, `project` (optional), `task`: a [task](#tasks), `columns`, `rows`, `session` (optional) | `terminal`      |
 | `runnable_tasks` | `directory`, `project` (optional), `path`, `tags`, `variables`, `position` (optional)       | `runnable_tasks` |
-| `run_runnable` | `directory`, `project` (optional), `path`, `kind` and `name` (optional, for clients that predate tags), `tags`, `variables`, `position` (optional), `task` (optional), `columns`, `rows` | `terminal`      |
+| `run_runnable` | `directory`, `project` (optional), `path`, `kind` and `name` (optional, for clients that predate tags), `tags`, `variables`, `position` (optional), `task` (optional), `columns`, `rows`, `session` (optional) | `terminal`      |
 | `toolchains`   | `directory`, `project` (optional)                                                                | `toolchains`    |
 | `select_toolchain`| `project`, `language`, `toolchain` (optional)                                                 | `done`          |
 | `debug_scenarios`| `directory`, `file` (optional)                                                                 | `debug_scenarios` |
@@ -235,6 +255,7 @@ request with exactly one `response` carrying the same `id`.
 | `definition`   | `directory`, `path`, `version`, `position`, `seek` (optional)                                    | `definitions`   |
 | `workspace_symbols` | `directory`, `path`, `query`                                                                | `definitions`   |
 | `search_files` | `directory`, `query`, `regex` (optional), `case` (optional)                                      | `definitions`   |
+| `search_chats` | `query`, `limit` (optional)                                                                     | `chats_found`, with `hits` |
 | `problems`     | `directory`                                                                                      | `problems`      |
 | `blame`        | `directory`, `path`, `line`                                                                      | `blamed`        |
 | `highlights`   | `directory`, `path`, `version`, `position`                                                       | `highlights`    |
@@ -251,12 +272,18 @@ request with exactly one `response` carrying the same `id`.
 | `revision_changes`| `directory`, `from` (optional), `to`                                                          | `revision_changes` |
 | `permalink`    | `directory`, `path`, `line` (optional), `end_line` (optional)                                    | `address`       |
 
-`agent` is an agent's id: `claude-code`, `codex` or `grok`.
+`agent` is an agent's id: `claude-code` or `codex`.
 
-`files` lists tracked, untracked and ignored files together, up to `limit` for
-each listing. Ignored paths are marked in the `ignored` response field so the
-tree can dim them. The optional `expanded` array is accepted for older clients
-and has no effect. Clients list again when notified of changes.
+`files` lists ignored folders without walking them. Its optional `expanded`
+array names repository-relative ignored folders whose immediate files and
+subfolders are included, all marked ignored; a folder inside an ignored folder
+is listed only when the folder holding it is expanded too. It defaults to an
+empty array. These contents do not consume the base listing's `limit`. Clients
+list again when an ignored folder is unfolded and when notified of changes.
+The window asks for every file by sending a `limit` of 4294967295. Whatever
+the `limit`, the server cuts a listing whose paths pass 40 MiB, folders kept
+first, then files, then ignored entries, so the answer stays inside the
+client's message limit.
 
 A `directory` that is no repository but has repositories as direct children
 (each with a `.git` entry, hidden and bulky folders such as `node_modules`,
@@ -276,11 +303,22 @@ one fails, and the `failed` message names each child that did, as `name: why`.
 `revision_changes` fail, for such a folder: they need one repository. Such a folder is one even when it sits inside another
 repository; a folder with a `.git` entry of its own is a repository. A child that has submodules keeps
 everything said of them, its submodules' paths written from `directory`.
+`submodule_heads` names each child, then its submodules, and says
+`folder: true` for such a folder (`false`, or absent from older servers,
+otherwise).
 
 - **`discover`:** starts the agent briefly and returns what it lets the reader
   change (models, modes, effort) and the commands it offers behind a slash.
   It can take several seconds.
-- **`start_session`:** if `base` is given, the server looks it up in the
+- **`start_session`:** with `scratch: true` the session is a chat that belongs
+  to no project: the server makes a folder of its own for it under its data
+  folder, in `chats/<number>/`, which only the user running the server can
+  open, and the agent works there. `repository`, `directory`, `base`,
+  `submodule` and `container` are then not used; `started` gives the folder
+  as `directory`, with no `branch` and no `head`, and the session's
+  `SessionInfo` has `chat: true` and an empty `repository`. The client never
+  names the folder, so a chat works the same on a remote server. Otherwise,
+  if `base` is given, the server looks it up in the
   repository at that moment, fails with `<base> does not exist` when it is
   gone, and otherwise makes a git worktree under
   `<repository>/.pandemonium/worktrees` with that commit checked out on a
@@ -336,11 +374,15 @@ everything said of them, its submodules' paths written from `directory`.
   it is also on the session's base or a remote, and kept otherwise. For a
   folder of repositories every child's worktree and its branch are removed,
   whatever commits the branch has, a child that fails does not stop the rest and is named in the
-  failure, and the folder goes when they are all removed. A later `prompt` opens a closed session
+  failure, and the folder goes when they are all removed. A chat's scratch folder is kept when the chat is closed, so that it can be
+  opened again; with `discard: true` the shells in it are ended and the folder
+  is removed with everything in it, unless another open session works in it. A later `prompt` opens a closed session
   again, and fails when its folder was removed. Other clients are told with `session_closed`.
 - **`rename_session`:** keeps `title` as the session's title, trimmed, and fails when it is empty.
   Every client watching the session is told with a `Titled` event, the one that asked included. The
-  agent may name the session again later.
+  title belongs to the conversation: the server hands it to the harness, which saves it with the
+  conversation, and reads it back from there when it starts. An agent that finds its conversation
+  unnamed may name it once; a name the reader gave always wins.
 - **`prompt`:** hands the agent its next turn. If the agent has stopped (after
   a `failed` event) the server starts it again first. A prompt sent while a
   turn is running waits in the session's queue, which the server keeps, and is
@@ -348,6 +390,14 @@ everything said of them, its submodules' paths written from `directory`.
   waited longest is handed over: an `Unqueued` event, then `Prompted`. With
   `now: true` the prompt goes to the front of the queue and the running turn is
   stopped, so it is handed over as soon as the agent ends the turn.
+  A prompt that starts with `/btw` asks the agent the question after it on
+  the side: it is handed over at once, turn or not, is neither queued nor
+  noted as a turn, and its files are dropped; the answer comes as an `Aside`
+  event. `/retry`, `/fresh` and `/handoff [goal]` are prompts like any other:
+  the agent answers the last prompt again, starts its conversation afresh, or
+  hands the work over to a new conversation (a `HandedOff` event, then the new
+  conversation's first turn). When the agent refuses one of them the turn ends
+  with a `Finished` carrying the reason, and the agent keeps running.
 - **`hurry`:** moves the queued prompt whose `Queued` event gave it the id
   `queued` to the front of the queue and stops the running turn, as `now`
   does for a new prompt. Fails when no prompt waits under that id.
@@ -374,28 +424,69 @@ everything said of them, its submodules' paths written from `directory`.
 - **`rewind`:** takes the conversation back to before the reader's turn
   `turn`, counted from 0 among the `Prompted` events a rewind has not
   dropped. The turn and everything after it are dropped, announced with a
-  `Rewound` event, and the agent stops. The next `prompt` starts it again as a
-  new conversation and hands it what came before the turn, as text ahead of
-  the prompt, with the settings it last reported. Files are left as they are.
+  `Rewound` event, and the agent stops. The next `prompt` starts it again on the
+  conversation the harness saved, cut back to before that turn by the turn's
+  id. Files are left as they are.
   Fails while a turn is running.
 - **`restore`:** puts the files of the session's folder back as they were
   before the reader's turn `turn`, counted as for `rewind`, and announces it
-  with a `Restored` event. Before every turn in a git repository the server
-  keeps the files, tracked or not but not ignored, under
-  `refs/worktree/pandemonium/sessions/<session>/turns/<seq>`, where `seq` is
-  the number of the turn's `Prompted` event; the files as they were before a
-  restore are kept under `…/sessions/<session>/before-restore`. Neither the
-  branch, the head nor the index changes. The agent's next prompt says that
-  the files were put back. Fails while a turn is running, or when no files
-  were kept before the turn.
+  with a `Restored` event. The harness keeps the files, tracked or not but
+  not ignored, before and after every turn in a git repository, under git
+  references of its own, and does the putting back; the server asks the
+  session's agent, starting it when it is not running, and answers once the
+  agent has. Neither the branch, the head nor the index changes. The harness
+  tells the agent with its next prompt that the files were put back. Fails
+  while a turn is running, when no files were kept before the turn, or when
+  the agent gives no answer.
+- **`turn_changes`:** the files the agent changed during the reader's turn
+  `turn`, counted as for `rewind`, with their diffs, as `revision_changes`
+  answers them: the files as they were when the turn ended set against the
+  files as they were before it, so the answer holds what shell commands,
+  formatters and generators wrote as well as the agent's own edits, and
+  nothing done after the turn. A turn that is still running is set against
+  the files as they are now. The server asks the session's agent, as for
+  `restore`. Fails when no files were kept before the turn, or none after it.
+- **`undo_turn`:** takes what the reader's turn `turn` changed, as
+  `turn_changes` answers it, back out of the files `paths`, from the root of
+  the repository, or out of every file it changed when `paths` is absent or
+  empty, and announces it with an `Undone` event. Only that change is taken
+  out: what was done to the same files since stays. The server asks the
+  session's agent, as for `restore`, and the harness tells the agent with its
+  next prompt which files changed. Fails, changing nothing, while a turn is
+  running, and when lines the turn changed were changed again since. A file
+  the turn renamed is put back only when both its names are among `paths`.
+- **`continue_chat`:** continues the chat `session` as a session in a project.
+  The server hands the chat's agent a fixed prompt as an ordinary turn of the
+  chat, so it shows in the chat's events: it asks for a handoff summary written
+  for a reader with none of the conversation, covering the goal, the decisions
+  made and why, what was found, the files in the scratch folder worth reading
+  with their absolute paths, and the next steps. The request is answered `done`
+  once the agent was asked. It fails when `session` is not a chat, when its
+  agent is on a turn or has prompts waiting, when the chat is being continued
+  already, when its scratch folder was removed, or when `repository` holds no
+  git repository. When the turn ends, the server takes the agent's final
+  message, what it said after the last tool it used, and starts a session as
+  `start_session` does: with the chat's agent and the settings that agent last
+  reported, in a worktree of `repository` made from `base`, called `title`,
+  its `text` the line `Continued from the chat "<chat title>".`, an empty line
+  and the message. Nothing of the chat's history or scratch folder is copied.
+  `repository` is a folder on the server that holds the chat, since the
+  summary names files in the chat's scratch folder. The server does all of
+  this whether or not the client that asked is still connected: that client
+  is sent `chat_continued`, or every client connected when it has gone, the
+  others `session_added`, and a client that connects later finds the session
+  in `sessions`. No session is started when
+  the turn was stopped, failed, or ended with the agent having said nothing,
+  or when the chat was closed meanwhile; `chat_continued` then says why. The
+  chat stays as it was and can be prompted and continued again.
 - **`fork_session`:** starts a session that branches off the conversation
   of `session` after the reader's turn `turn`, counted as for `rewind`, and
   the agent's reply to it. The new session works in the same folder, so the
   files are shared, and is titled after the source with ` (branch)`. Its log
   starts with the source's latest `Settings` and `Commands` and the events of
   those turns, numbered from 1, with no files kept before them. Its agent is
-  not started until the first `prompt`, which hands it the conversation so far
-  as text ahead of the prompt. The response is `sessions` holding the new
+  not started until the first `prompt`, and then carries on from a copy of the
+  conversation the harness saved, cut at the branch point. The response is `sessions` holding the new
   session; the connection is attached to it, and other clients are told with
   `session_added`. Fails while the agent is still writing that reply.
 - **`cancel`:** stops the running turn and drops the prompts queued behind it,
@@ -404,6 +495,17 @@ everything said of them, its submodules' paths written from `directory`.
   the turn is ended with `Halted` and a `Finished` that says why.
 - A turn the server was working on when it stopped is ended the same way the
   next time it loads its sessions, so no session stays working after a restart.
+- **`stop_subagent`:** stops one subagent of the session's agent, named by the
+  `id` its `Subagent` event gave it, and the subagents that one started. The
+  turn and the other subagents go on, and the agent is told the reader stopped
+  it. A `Subagent` event in the `Stopped` state follows for each one stopped.
+  Fails when the session's agent is not running. Stopping a subagent that has
+  just ended is answered `done` and changes nothing.
+- **`stop_background`:** stops one command or task the session's agent left
+  running in the background, named by the `id` its `Background` event gave it;
+  a command is killed with the processes it started. Any turn goes on, and a
+  `Background` event with `running` false follows once it has ended. Fails when
+  the session's agent is not running.
 - **`choose`:** answers an `ask` event. `ticket` is the ticket of the question
   and `option` is the `id` of one of its choices.
 - **`answer`:** answers an `Inquire` event. `ticket` is the ticket of the form
@@ -411,13 +513,14 @@ everything said of them, its submodules' paths written from `directory`.
   are the `label`s of the alternatives chosen and `other` is what the reader
   typed, both possibly empty to skip the question. A null `replies` abandons the
   form, which aborts the agent's use of the tool.
-- **`trust_hooks`:** trusts hooks a `Hooks` event of the session listed, on the
-  machine the session runs on, the way Codex records trust itself (asked of
-  `codex app-server`, so `codex` in a terminal sees the same state). A hook is
-  trusted only when its `key` and `hash` still match what Codex lists, so one
-  that changed since it was shown stays untrusted. A `Hooks` event follows with
-  what is still held back, and the session's next turn starts its agent again
-  so that it runs the hooks trusted. Nothing is trusted without this request.
+- **`trust`:** answers a `Trust` event. `ticket` is the ticket of the request
+  and `verdict` is `Always` to trust the project's repository for good, `Allow`
+  to trust it for this session's conversation only, or `Reject` to record that
+  it is not trusted. What a trusted project brings is used from the agent's
+  next turn. The server notes a `Trusted` event with the verdict. Since `Always`
+  and `Reject` are recorded for the whole repository, the server answers every
+  other session of the same repository that waits on a request the same way,
+  each with a `Trusted` event of its own; `Allow` answers this session alone.
 - **`attach`:** subscribes the connection to a session and replays the events
   numbered after `after`. See [Events](#events).
 - **`standing`:** where a folder stands, answered from git's refs alone and so
@@ -439,27 +542,99 @@ everything said of them, its submodules' paths written from `directory`.
 - **`set_accounts`:** keeps the logins and the login in use for each agent on
   the server's machine, and points the agents at them. `accounts` reads them
   back. The login in use for an agent is the one new sessions of it start
-  with; a session keeps its own login after that.
+  with; a session keeps its own login after that. `removed_defaults` lists the
+  agents whose default account the reader removed; clients leave it out of
+  their account lists.
 - **`set_session_account`:** has the session run as `login`, or as the agent's
   own login when it is `null`, without touching any other session or the login
   new sessions start with. The server keeps it with the session; a running
   agent is started again under the new login before the session's next turn,
-  and told the conversation so far.
+  on the same saved conversation.
 - **`projects`, `choices`:** what the reader set up, kept by the server so that
   every client sees the same. `projects` says `saved: false` when the list was
   never saved, which means the app has not been set up yet. A project is an
   address of a folder on the server's machine, such as `~/code/app`.
 - **`mcp_servers`, extensions:** `mcp_servers` also lists the tool servers the extensions installed on the machine bring, each with `extension` set to the extension's folder name; `save_mcp_servers` leaves those out of what it keeps, and they go when the extension does. A tool server started as a program is `enabled: false` while its extension is not allowed to run programs, and one reached by address while it is not allowed to download.
-- **`agent_servers`, `mcp_servers`:** the agents the server can start and
-  the tool servers every agent is started with, kept by the server and replaced
-  whole by the matching `save_` request. The agents the app ships are in the list the first time it is asked for, and are changed or removed like any other; `package`, `installer` and `home` are optional. A tool server's `target` is an address
+- **`mcp_servers`:** the tool servers every agent is started with, kept by the
+  server and replaced whole by `save_mcp_servers`. A tool server's `target` is an address
   when it begins with `http://` or `https://`, and `env` is then the headers it
   is sent; otherwise it is the command that starts it, and `env` its environment.
   Every new session is started with the tool servers saved at that moment that are `enabled`; `description` and `website` are optional and `enabled` is true when missing.
+- **`model_servers`:** the OpenAI-compatible servers declared on the server's
+  machine, such as a company gateway or a local vLLM, kept in the harness's
+  `providers.json`. Each is offered as an agent whose id is the server's `id`,
+  after the built-in ones, so `discover`, `start` and the model picker treat it
+  as any other agent. `wire` is `chat_completions` or `responses`; `models` is
+  the fixed list offered, or empty to ask the server. A key is never sent back:
+  `has_api_key` says whether one is saved. `save_model_server` keeps the saved
+  key when `api_key` is null and removes it when it is empty, and answers with
+  the servers as they then stand, as `remove_model_server` does; a server that is
+  not valid, or an `id` no server has, answers `failed`. `find_models` asks a
+  server, saved or not, for its models (with the saved key when `api_key` is
+  null) and answers `found_models`, with `error` set and `models` empty when it
+  could not be reached.
+- **`model_slots`:** the harness's model slots, the named jobs a conversation
+  asks a model for (`main`, `fast`, `plan`, `subagent`, `review`, `vision` and
+  any the reader adds), and its presets. With `change` it first makes that
+  change, one of `{"set": {name, scope, model, backups, provider}}`,
+  `{"clear": {name, scope, provider}}`,
+  `{"describe": {name, scope, description, prompt}}`,
+  `{"save_preset": {name, effort}}`,
+  `{"apply_preset": {name, scope}}` or `{"delete_preset": {name}}`, where
+  `scope` is `User` or `Project` and `model` and each backup is a selector such
+  as `claude/haiku:low`. `provider`, optional, names the provider id whose
+  assignment changes, such as `codex`; left out or null, the change is to the
+  assignment every provider without its own uses. `describe` sets what the
+  slot says it is for and the text added to the system prompt of a subagent
+  started in it as a work category to exactly `description` and `prompt`,
+  leaving its model and backups alone; either left out or null is cleared.
+  Every slot other than the six job slots above is a category, which the agent
+  picks from when the conversation setting `orchestrator` is `on`. With the `session` of a running agent it goes through
+  that agent's conversation, which also sees the trusted project's file, and the
+  agent then sends a `Slots` event; otherwise only the user's file and the
+  environment are seen and a `Project` change answers `failed`. Answers
+  `model_slots`, or `failed` with the harness's reason when a change is refused.
+- **`browser_sites`, `browser_visited`, `browser_titled`, `set_site_zoom`:**
+  what the embedded browser remembers of sites, which
+  belongs to the reader rather than a project, so the window sends these only
+  to the server on its own machine. The server keeps the zoom of each origin
+  (scheme, host and port) the reader zoomed, in percent, and the last 500 web
+  addresses visited with their titles, visit counts and last visit times, in
+  `browser-sites` in its data folder. `browser_visited` records a visit to an
+  `http` or `https` address, `browser_titled` gives a remembered visit the title
+  its page reported later, and `set_site_zoom` remembers the zoom of the origin
+  of `url`, 100 forgetting it; each answers `done`, and a change is sent to every
+  other client as `browser_sites_changed`. `browser_sites` answers everything
+  remembered, which a window copies so that its address bar suggests as the
+  reader types, asking again whenever it reaches the server anew; changes the
+  reader makes before the answer comes are made again on top of it and only
+  then sent. A window keeps each change it sent until the server answers
+  `done`, and after reaching the server anew makes the unanswered ones again
+  on top of the new answer and sends them again. A `browser_visited` with an
+  `id`, the client's name for the visit, is counted once however often it is
+  sent, among the last 1024 ids the server saw since it started. When the
+  server first reads the store and `browser-sites` is missing, it takes over
+  the `browser-sites.json` windows kept in the same folder before, with each
+  zoom a factor, and removes it.
+- **`create_customization`:** writes a new skill, instruction file or agent
+  definition on the server's machine from a short template, and answers
+  `created` with the `path` written. `name` is lowercase letters, digits and
+  hyphens. It goes in the harness's own folders, never Claude Code's or
+  Codex's: a `workspace` one under the project's `.oh-my-crab` folder and a
+  `user` one under crab's config folder (`~/.config/oh-my-crab`, or
+  `OMC_CONFIG_DIR`): `skills/<name>/SKILL.md`, `rules/<name>.md` or
+  `agents/<name>.md`, with `description` in its front matter, or as its first
+  line for instructions. It fails, writing nothing, when the file is already
+  there; hooks cannot be created this way.
+- **`create_prompt_file`:** makes crab's `SYSTEM.md` (`replace`), whose text
+  takes the place of crab's built-in instructions, or `APPEND_SYSTEM.md`
+  (`append`), added to the end of every prompt, in the same folders, empty
+  when it is not there yet, and answers `created` with its `path`. An empty
+  file changes nothing until something is written in it.
 - **`library`, `tool_sets`, `save_withheld`:** what an agent is given in a
   project, read on the server's machine from the folders the agent's product
   keeps it in, so a remote project lists the remote machine's files. `library`
-  answers with `product` (`claude`, `codex`, `grok`, `copilot`, or null), the
+  answers with `product` (`claude`, `codex`, or null), the
   `items` found (`[{kind, scope, name, description, path, applies, model, tools,
   command}]`, `kind` one of `skill`, `instruction`, `agent`, `hook` and `scope`
   one of `workspace`, `user`, `built_in`) and `withheld`. `tool_sets` answers
@@ -471,18 +646,43 @@ everything said of them, its submodules' paths written from `directory`.
   `tools/<id>` and one tool's `tool/<id>/<tool>`; `save_withheld` replaces it
   whole and the server keeps it. A session started afterwards is not given what
   is turned off where its product can leave it out: a tool server turned off
-  whole is left out of `mcpServers`, Claude Code is started without the skills,
-  agent definitions and tools turned off and without the instruction files, and
-  Codex without the skills; `skills` leaves out the skills turned off. The
+  whole is left out of the tool servers given to the harness, and the harness is
+  told the names of the tools turned off (its own lowercase names, and
+  `mcp__<server>__<tool>` for a server's) and the instruction files (by path),
+  skills and agent definitions (by name) turned off; `skills` leaves out the
+  skills turned off. The
   files on disk are never changed.
-- **`registry_agents`, `search_tools`:** what the public registries of agents and
-  of tool servers offer, read by the server so that a client needs no access to
-  the internet. Only agents that are a package a runner fetches are listed.
+- **`search_tools`:** what the public registry of tool servers offers, read by
+  the server so that a client needs no access to the internet.
   `search_tools` with a blank `query` lists the well known servers; `asks` says
   that installing a listing has to ask for something first.
 - **`sessions`:** every session the server holds, running or not, with enough
   to list it. To open one, send `attach` with `after: 0`: the log replays the
   whole conversation.
+- **`usage_report`:** what the sessions of the server used over the last
+  `days` days, today included (0 reads as 1), in the server's time zone. The
+  server keeps a ledger in its data folder, `usage.jsonl`: each time a
+  session's agent reports what its conversation has cost so far, the server
+  adds one line for each model that was asked more since the last report,
+  `{day, at_ms, session, project, model, requests, input, output, cache_read,
+  cache_write, cost, missed}`, holding only what was added. The last report of
+  each session is kept beside it in `usage-baselines.jsonl`, so a report heard
+  again, or after the server started again, adds nothing; one that went down,
+  as after a rewind, only becomes the new starting point. A session that was
+  there before the ledger is entered once from the cost saved with its
+  conversation, on the day it was last worked in. The answer's `report` is
+  `{days, models, sessions, total}`. `days` is `[{day, models}]`, one for every
+  day of the run, oldest first, `day` as `YYYY-MM-DD` and `models` empty when
+  nothing was used. `models` is `[{model, totals}]`, the costliest first.
+  `sessions` is `[{session, title, project, updated, totals}]`, the costliest
+  first and at most fifty: `title` is empty for a session the server no longer
+  holds, `project` is the project's folder and empty for a chat, and `updated`
+  is when it last used something in the run, in milliseconds since the epoch.
+  `total` and every `totals` are `{requests, input, output, cache_read,
+  cache_write, cost, missed}`: counts of requests and tokens, `cost` in
+  millionths of a US dollar at list prices, null when no model asked has known
+  prices, and `missed` the part of it paid for cache misses. A client
+  connected to several servers asks each and adds the reports up itself.
 - **`watch_folders`:** the server tells this connection with `folder_changed`
   whenever a file in one of `directories` changes, or what git keeps about it
   (the index, `HEAD`, the references, also where a worktree keeps them outside
@@ -491,6 +691,13 @@ everything said of them, its submodules' paths written from `directory`.
   `.pandemonium`, `node_modules`, `target`, `.git/objects` and `.git/logs` are
   left out, and changes coming close together are told once, at most every
   1.5 seconds while the folder keeps changing.
+- **`diagnostics`:** the files the server keeps about its own health, for a
+  bug report the window saves on its own machine: `facts.json`, with the
+  server's name (`pandemonium-server`), version, operating system and
+  architecture, then `crashes.json`, the last five panics the window and the
+  server of that machine recorded, when there are any. The window asks every
+  server it reaches and puts each one's files in a folder of its own in the
+  zip.
 - **`machine_settings`, `save_machine_settings`:** what the reader set up for
   the work the server does on its machine, kept by the server, replaced whole by
   the save and put to work at once. `git` is `{auto_fetch, fetch_minutes,
@@ -504,8 +711,21 @@ everything said of them, its submodules' paths written from `directory`.
   time it is written with `write_file`, how many days it keeps it and how many
   megabytes of states one project may take up (30 days and 256 megabytes when
   not set). `agents` is
-  `{default_agent, permission_mode}`, each optional: the agent a client offers
-  first for new work, by id, and the mode new sessions start in. `shell` is
+  `{default_agent, permission_mode, hidden, effort, memory, checkpoints, cache, cache_warming, plan_model, plan_autosave, orchestrator, subagent_budget}`,
+  each optional: the agent a client offers
+  first for new work, by id, the mode new sessions start in, and the ids of the
+  agents a client leaves out when a new session is started; a hidden agent still
+  runs its sessions and keeps its accounts. `effort` (`low`, `medium`, `high`,
+  `xhigh` or `max`; the harness's own when not set), `memory` (default `true`),
+  `checkpoints` (default `true`), `cache` (`5m` or `1h`, default `5m`),
+  `cache_warming` (default `true`), `plan_autosave` (default `false`),
+  `orchestrator` (default `false`; on, the agent leads and hands work to
+  subagents by work category, each on the model slot of that category) and
+  `subagent_budget` (`off`, the default, or a dollar amount such as `5`; a
+  subagent whose cost passes it is stopped)
+  are the settings every agent's conversation
+  starts with; a choice saved with a conversation wins over them. `plan_model`
+  is no longer used and is ignored. `shell` is
   `{program, arguments}`, the shell `open_terminal` starts when `program` is not
   empty. `extensions` maps an extension's folder name to `{granted}`, the
   capabilities it was allowed; `save_machine_settings` does not change it, only
@@ -555,7 +775,9 @@ everything said of them, its submodules' paths written from `directory`.
 - **`open_terminal`:** starts the user's shell (`$SHELL`, with `TERM=xterm-256color`)
   in a pseudo-terminal in `directory`, with a window of `columns` by `rows`. The
   connection is attached to the shell already. The shell keeps running when no
-  client is connected, until it exits or is closed. See [Terminals](#terminals).
+  client is connected, until it exits or is closed. With `session`, the shell
+  belongs to that session and `close_session` ends it, as it does the shells of
+  `run_task` and `run_runnable` given one. See [Terminals](#terminals).
 - **`owners`:** the GitHub account `gh` is signed in to on the server's
   machine, then the organizations it belongs to, as `{login, organization}`.
   Fails with what `gh` complained of when it is not installed or signed in.
@@ -627,6 +849,28 @@ everything said of them, its submodules' paths written from `directory`.
   `standing` and `inspected` and finished with `step`. The checked out branch
   cannot be deleted, and a branch checked out in another worktree can be neither
   renamed nor deleted. A folder of repositories runs it in each child.
+- **`pull_request`:** the newest pull request of `branch`, open or not, as
+  the code host of the folder's publishing remote (`origin`, or the first
+  remote) lists it, or null when it has none, the host is not supported, or
+  its program is missing or signed out. GitHub, on github.com or a GitHub
+  Enterprise server, is the one supported host today; it is read through `gh`.
+- **`pull_request_action`:** `action` is `push` (push `branch`, publishing it
+  when it follows nothing), `create` or `create_draft` (push, then open a pull
+  request into `base`, without its remote's name, or update the body of the
+  open one), `update` (push and redraft the body of the open one; its title is
+  left alone), `ready` (mark the open draft ready for review), `merge`,
+  `squash` or `rebase` (merge the open one that way, only while its head is
+  the commit last seen), `reopen` (the closed one) or `delete_branch` (delete
+  `branch` from its remote, leased to the commit last fetched, refused while
+  an open pull request needs it). A drafted body lists the steps of `plan`,
+  the subjects of the commits since `base` and then the repository's pull
+  request template, from where the host keeps it. The title is `title`, or the
+  first commit's subject. When the host's program cannot open the pull request,
+  `pull_request_acted` carries `compare`, the host's page for opening one
+  filled in with the draft, for the client to open. A branch named like an
+  option, or the same as `base`, is refused. On a host that is not supported,
+  only `push` is done; every other action fails with "this code host is not
+  supported yet".
 - **`create_branch`:** makes the branch `name` at the commit the folder is at
   and checks it out.
 - **`create_entry`:** makes an empty file, or a folder when `folder`, at
@@ -640,8 +884,12 @@ everything said of them, its submodules' paths written from `directory`.
 - **`copy_entry`:** copies `from` into the folder `into` (empty for the root of
   `directory`), under `name copy.ext`, `name copy 2.ext` and so on when the name
   is taken.
-- **`remove_entry`:** takes `path` and everything in it off the disk. Every
-  path of these four must stay inside `directory`.
+- **`remove_entry`:** takes `path` and everything in it off the disk.
+- **`import_file`:** writes `data`, a file of the client's machine, as a new
+  file at `path` and makes the folders above it; a name that is taken is
+  refused. A client brings a folder in one file at a time, and keeps each
+  request within the 16 MiB a frame may hold. Every path of these five must
+  stay inside `directory`.
 - **`write_file`:** replaces the contents of `path` (from the root of
   `directory`, which must stay inside it) with `text`, making the file when it is
   not there. A folder is refused. When the write succeeds and `directory` is in a
@@ -886,6 +1134,16 @@ everything said of them, its submodules' paths written from `directory`.
   tracked or not but not ignored, that hold `query`, as typed or as a regular
   expression when `regex`, matching case only when `case`; as `definitions`
   with `line` holding each line, at most 500 of them.
+- **`search_chats`:** the sessions the server holds, closed ones included,
+  whose titles or conversations hold every word of `query`, ignoring case, as
+  `chats_found` with `hits`, best first and at most `limit` of them (50 when
+  not given). Each hit names the `session`, the `field` its best match was in
+  (`title`, `prompt` for a message the reader sent, or `reply` for what the
+  agent said), a one-line `preview` of the text around the match, and a
+  `score`, higher being better: a title beats a message, a phrase found whole
+  beats words found apart, words found at their start beat words found inside
+  others, and a newer session wins a tie. A session is listed once, by its
+  best match. An empty query finds nothing.
 - **`workspace_symbols`:** the symbols of the folder whose names match
   `query`, as the language server of the open file `path` finds them, those
   defined inside the folder, or in a folder attached to its language server's
@@ -907,8 +1165,7 @@ embedded context, and anything else as a link to the stored file.
 | `done`       | none                                                      |
 | `failed`     | `message`                                                 |
 | `discovery`  | `settings`, `commands`                                    |
-| `skills`     | `skills` (`[{name, description}]`), `names` (`[string]`)  |
-| `files`      | `paths`: repository-relative tracked, untracked and ignored files, `folders` (optional): untracked and ignored folders that may hold no file yet, `ignored` (optional): which paths and folders git ignores, listed so a tree can dim them |
+| `files`      | `paths`: repository-relative, tracked or not ignored plus the immediate files in expanded ignored folders, `folders` (optional): untracked folders, ignored folders and the immediate subfolders of expanded ignored folders, which may hold no file yet, `ignored` (optional): which of `paths` and `folders` git ignores, listed so a tree can dim them |
 | `branches`   | `names`: local branches, the current one first, then remote ones such as `origin/main`; read from git at each request. Of a folder of repositories, those every child has, then the rest |
 | `submodules` | `paths`: every submodule's path from the root of the repository, nested ones included, initialised or not; in a folder of repositories, each child followed by its submodules, from the folder, so a child is listed like a submodule |
 | `branch_info` | `remotes`: remote names, `remote_branches`: their branches such as `origin/main`, `unmerged`, `unpushed`: counts, `elsewhere`: the folder of the other worktree that has the asked branch, or null, `follows`: the remote branch the asked branch follows such as `origin/main`, or null |
@@ -918,22 +1175,26 @@ embedded context, and anything else as a link to the stored file.
 | `file`       | `text`: string or null for a file that is not text, `truncated`: whether it was cut short, `language` (optional): the installed language it is written in |
 | `bytes`      | `bytes` (base64): what a file holds, `truncated`: whether it was cut short |
 | `identity`   | `default`, `selected`: who the agent is signed in as, or null |
-| `started`    | `session`, `directory`, `branch` (always null for now), `head` (null without a worktree), `skipped`: `[[path, reason]]` for submodules the worktree could not check out |
+| `started`    | `session`, `directory`, `branch` (always null for now), `head` (null without a worktree), `skipped`: `[[path, reason]]` for submodules the worktree could not check out, `tree`: the working tree as in `SessionInfo` |
 | `standing`   | `branch`: string or null, `head`: string or null, `tracking`: `{upstream, ahead, behind, remotes}`, `operation`: as in `inspected`, `repositories`: `[{path, branch, head, tracking}]`, `repository`: whether the folder is a repository or holds some |
 | `diffs`      | `files`: `[{path, diff, words}]`, one for each of the files asked for that a repository of the folder holds |
 | `inspected`  | `changes`: `[{path, diff, words, staged, untracked, index, worktree, conflicted, from, submodule, repository, moved, added, removed, lazy}]`, `added` and `removed` the lines the file puts in and takes out, counted over the whole file, and `lazy` true when `diff` and `words` are left out because the file's diff is asked for with `diffs` (an older server leaves `lazy` false and sends them), files inside submodules listed under their paths from the root with `submodule` the submodule's path, files of a folder of repositories listed under their paths from the folder with `repository` the child's folder name and null for one repository, and a submodule checked out at another commit than the one recorded as its own path with `moved`: `{from, to, commits, back}` (abbreviated commits, the subjects between them oldest first, `back` when it went back past them) and an empty `diff`, `commits`: `[string]` or null, `branch`: string or null, `head`: string or null, `tracking`: `{upstream, ahead, behind, remotes}`, `operation`: `Merge`, `Rebase` or `CherryPick` with what git prepared, or null, `repositories` (optional): `[{path, branch, head, tracking}]` for each child of a folder of repositories, empty for one repository; `branch`, `head` and `tracking` then sum up the children: the one branch they are all on or the branches joined by ` · `, the first child's commit, and the commits ahead and behind added up, following something only when every child does |
 | `projects`   | `paths`, `saved`                                          |
 | `choices`    | `choices`: `[[agent, setting, value]]`                    |
-| `agent_servers` | `servers`: `[{id, name, command, env, package, installer, home}]`                |
 | `mcp_servers` | `servers`: `[{name, target, env, description, website, enabled, extension}]`          |
+| `usage_report` | `report`: `{days: [{day, models}], models: [{model, totals}], sessions: [{session, title, project, updated, totals}], total}`, each `totals` and `total` being `{requests, input, output, cache_read, cache_write, cost, missed}` |
+| `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
+| `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
+| `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
+| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, suggested, providers, description, prompt, category}]`, built-in slots first; `description` and `prompt`, left out when unset, are what the slot is for and what it adds to a subagent's system prompt, and `category` is true for every slot other than the six job slots; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider, and `source` is `Environment`, `Project`, `User` or `Main`; `providers`: `[{provider, model, backups, suggested}]`, one per signed-in provider and per provider with an assignment of its own; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
 | `library`    | `product`, `items`, `withheld`, as described under `library` above |
 | `tool_sets`  | `product`, `sets`, `withheld`, as described under `library` above |
 | `machine_settings` | `settings`: `{git, history, agents, shell, languages, extensions, servers}`, as `save_machine_settings` takes them |
+| `diagnostics` | `files`: `[{name, text}]`, in the order they go into the report |
 | `latest_release` | `version`: the version, or null when none was found; `url`: its page; `name`, `published`, `body` (markdown notes): each null when absent; `assets`: `[{name, url, size}]` |
 | `update_staged` | `path`: where the checked and unpacked update is, to install from |
-| `registry_agents` | `agents`: `[{id, name, version, description, website, command, env}]` |
 | `tool_listings` | `listings`: `[{id, title, description, name, target, env, inputs, asks, website}]` |
-| `accounts`   | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]` |
+| `accounts`   | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`, `removed_defaults`: `[agent]` |
 | `sessions`   | `sessions`: `[SessionInfo]`                               |
 | `terminal`   | `terminal`: the number of the shell that was started      |
 | `terminals`  | `terminals`: `[{terminal, directory, columns, rows}]`, oldest first; `directory` is the address `open_terminal` was given |
@@ -982,16 +1243,19 @@ embedded context, and anything else as a link to the stored file.
 | `conflict`   | `files`: `{ours, theirs, base, merged, language}`: what each side of a conflicted file holds, each text or null for a side that has no such file, `merged` the file as the working folder holds it with the markers git wrote, `language` as of `file` |
 | `revision_changes` | `changes`: `[{path, diff, staged, untracked, index, worktree, conflicted, from}]`, as of `inspected`, for each file a commit or a branch changed |
 | `address`    | `url`: the web address of the file, at the line when one is given, on the host of the repository's remote, at the commit checked out |
+| `pull_request` | `request`: `{number, title, state, url, draft, review, checks, head, base, checks_url}` or null; `state` is `OPEN`, `CLOSED` or `MERGED`, whatever the host, `review` is `None`, `Required`, `Approved` or `ChangesRequested`, `checks` is `[{name, state, url}]` with `state` `Pending`, `Passed`, `Failed` or `Skipped`, `head` is the commit the pull request's head is at, and `checks_url` (optional, empty when the host has no such page) the page of its checks; `host` (optional, missing from older servers): `{kind, name, review_noun, supported}`, the code host of the remote, `kind` its stable name such as `github` (empty when not supported), `name` its name, or the remote's machine when not supported, `review_noun` what it calls a pull request, and `supported` false when only pushing can be offered |
+| `pull_request_acted` | `request`: as of `pull_request`, how it stands afterwards; `compare`: the host's page for opening a pull request, to open in a browser, or null |
 
 ## Changes other clients make
 
-Two messages tell a client about changes it did not make itself. Neither is
+These messages tell a client about changes it did not make itself. Neither is
 sent to the client that made the change.
 
 ```json
 { "type": "session_added", "info": { "session": 2, "agent": "codex", … } }
 { "type": "session_closed", "session": 2 }
 { "type": "projects_changed", "paths": ["~/code/app", "~/code/lib"] }
+{ "type": "browser_sites_changed", "sites": { "zoom": {}, "visits": [] } }
 ```
 
 - `session_added`: another client started or branched a session. `info` is a
@@ -1001,9 +1265,26 @@ sent to the client that made the change.
   what is going on.
 - `projects_changed`: another client saved the projects. The client adds the
   ones it does not have. Removing a project is not sent yet.
+- `browser_sites_changed`: another client changed what the browser remembers
+  of sites. `sites` is everything remembered now, as in the `browser_sites`
+  answer, and replaces the client's copy.
 
 A client that was disconnected misses these, so after every connect it asks
 `sessions` and `projects` again.
+
+## How continuing a chat went
+
+```json
+{ "type": "chat_continued", "chat": 3, "started": { "session": 4, … }, "failure": null }
+```
+
+Sent to the client that asked with `continue_chat` when the chat's summary
+turn is over. `started` is the `SessionInfo` of the session that continues the
+chat `chat`, whose events the asking connection already receives, or `null`
+with `failure` saying why no session was started. When the connection that
+asked has gone by then, the message goes to every client connected instead, so
+that the one that asked hears of it once it has connected again; a client that
+connects later still finds the session in `sessions`.
 
 ## Events
 
@@ -1027,12 +1308,21 @@ What an agent does arrives as an `event`, not as a response:
 - A client drops an event whose `seq` it already has, so replays are safe.
 
 A **SessionInfo** is `{session, agent, repository, directory, branch, head,
-base, title, closed, updated, last_seq, running, login, submodule}`. `updated` is milliseconds since the epoch,
+base, title, closed, updated, last_seq, running, login, submodule, chat, tree}`. `updated` is milliseconds since the epoch,
 `last_seq` is the number of the session's latest event, `running` says
 whether its agent is running now, and `login` is the id of the login the
 session runs as, `null` for the agent's own. `submodule` is the path of the
 submodule its agent works in, `null` for the project itself; `directory` is
-still the folder of the whole worktree.
+still the folder of the whole worktree. `chat` is `true` for a chat started
+with `scratch`: it belongs to no project, so `repository` is empty,
+`directory` is the scratch folder the server made for it, and `branch`,
+`head`, `base` and `submodule` are `null`. A server that predates chats leaves
+`chat` out, which reads as `false`. `tree` is the working tree the agent
+works in, as a canonical path on the server: the nearest folder above its
+folder that holds `.git`, or the folder itself outside a repository, so each
+worktree of a repository has its own. Two sessions with the same `tree` write
+to the same checkout. It is `null` when the server could not resolve the
+folder, and a server that predates it leaves it out.
 
 ### Signing in again during a session
 
@@ -1040,8 +1330,7 @@ still the folder of the whole worktree.
 that owns the session, using that session's account folder rather than the
 account selected for new work. It answers `done` or `failed`.
 
-`{"SignedOut": {"reason", "account"}}` ends a turn that failed with ACP `LOGIN_REQUIRED`
-(`-32000`) or an authentication failure. `account` names the session's account
+`{"SignedOut": {"reason", "account"}}` ends a turn that failed because the harness has no valid login for the agent's provider. `account` names the session's account
 on its server, or is null for the default account. It replaces `Finished` for that turn;
 clients show a sign-in notice and action, not an assistant message. The server
 stops the expired agent and drops queued prompts without sending them.
@@ -1050,6 +1339,19 @@ failure sends `SignedOut` with its reason instead. Both events are numbered,
 persisted, and replayed like other session events. The next prompt uses the
 same session and its conversation history with refreshed credentials.
 
+### Signing in with a code
+
+Some providers sign in with a short code the reader enters on a web page rather
+than with a page that hands back by itself. While `sign_in` or `sign_in_session`
+waits for such a login, the server sends the asking client
+
+```json
+{"type": "sign_in_code", "agent": "copilot", "url": "https://github.com/login/device", "code": "ABCD-1234"}
+```
+
+and opens the page. Show the code until the request is answered with `done` or
+`failed`.
+
 ### Event types
 
 Events use serde's default form, one key naming the type.
@@ -1057,41 +1359,61 @@ Events use serde's default form, one key naming the type.
 | Event                         | Meaning                                                                                                   |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `{"Settings": [Setting]}`     | What can be changed and how it stands now. Replaces the earlier list.                                     |
-| `{"Commands": [Slash]}`       | The commands offered behind a slash. Replaces the earlier list.                                           |
+| `{"Commands": [Slash]}`       | The commands and skills offered behind a slash, named alike, which the agent loads when a prompt starts with the name. Replaces the earlier list. |
 | `{"Used": {"used", "size"}}`  | How many tokens the context holds and how many it takes in all. Replaces the earlier count.               |
+| `{"Spent": {"models": [ModelSpend]}}` | What the conversation has cost so far, whole, for each model it asked, subagents included. Replaces the earlier figures. Not kept on disk: the harness saves it with the conversation. |
 | `{"Said": "text"}`            | More of the agent's reply. Append it to the reply so far.                                                 |
 | `{"Thought": "text"}`         | More of the agent's reasoning. Append it.                                                                 |
 | `{"Tool": Tool}`              | A tool the agent is using. Later events with the same `id` update it.                                     |
 | `{"Background": {id, label, running}}` | A command or task went on running beyond its call (`running` true), or ended (false). `id` is the handle the agent knows it by; for a command left running by a turn it is the `id` of its `Tool`. The agent is still at work while any runs, though the turn is over. |
+| `{"Subagent": {id, call, agent, label, model, category, background, state, spent}}` | A subagent started (`state` is `Running`), was answered again while running (`Running` again, with `spent`), or ended (`Finished`, `Failed` or `Stopped`). `id` names it for `stop_subagent`; `call` is the `id` of the `Tool` of the call that started it. When that call started several, `id` ends in `/` and its place, and its own `Tool` is `call`, `:` and that place. A subagent in the background, such as a long-lived one an `agent_spawn` call started, outlives its call: show the call as at work until the subagent ends. `model` is what the model it asks is called, when that is known, and `category`, left out when it has none, is the work category it was started in while the conversation setting `orchestrator` was `on`, whose slot decided that model; show the two on the subagent's row. `spent`, left out until its first answered request, is `{requests, input, output, cache_read, cache_write, cost}` for the subagent, the subagents below it and its follow-ups, with `cost` in millionths of a US dollar and left out when unpriced; keep the latest for each `id`, and never add it to `Spent`, which already counts it. Not kept on disk, so it is not replayed after the server restarts. |
 | `{"Halted": null}`            | The turn was stopped or failed: nothing the agent had running goes on. A `Finished`, `SignedOut` or `Failed` follows.              |
 | `{"Plan": [PlanStep]}`        | The agent's plan, whole. Replaces the earlier one.                                                        |
 | `{"Ask": Permission}`         | The agent waits for an answer: send `choose` with the `ticket` and the `id` of a choice.                  |
 | `{"Inquire": Inquiry}`      | The agent waits for answers to a form of questions: send `answer` with the `ticket` and a reply for each question. |
 | `{"Answered": [[question, answer]]}` | A client answered a form of questions. `answer` is null for a question that was skipped. |
+| `{"Trust": TrustRequest}`    | The agent left out what the project folder brings until the reader trusts the project, and goes on without it: send `trust` with the `ticket`. Sent when the agent starts and again when what is left out changes; a later request replaces an earlier one. |
+| `{"Trusted": {ticket, verdict}}` | The trust request under `ticket` stopped waiting: a client answered it with `verdict`, or it was dropped (`verdict` null) because the agent it came from stopped. Clear it when it is the one shown. |
 | `{"Finished": null}`          | The turn ended. A string instead of null means it failed with that reason.                                |
 | `{"SignedOut": {"reason", "account"}}` | The turn ended because the session account needs signing in again. Send `sign_in_session`; do not append the reason as an assistant reply. |
 | `"SignedIn"` | The session account was signed in again. Clear its sign-in notice. |
 | `{"Failed": "reason"}`        | The agent could not be started or stopped. A `Halted` comes before it, and it ends an open turn. The next `prompt` starts it again. |
 | `{"Container": "step"}`       | The dev container of the session is coming up: what it is doing now. Cleared when the agent starts.      |
-| `{"Titled": "text"}`          | The agent named the session, or named it again. The server keeps it as the session's `title`.            |
-| `{"Hooks": [Hook]}`           | The hooks the session's Codex holds back until the reader trusts them, all of them as they stand now. Replaces the earlier list; empty when none is held back. Told when a Codex session starts and again when a file the hooks are read from changes. Trust them with `trust_hooks`. |
-| `{"Prompted": {text, files, checkpoint}}` | A client handed the agent a turn. Sent to every client watching the session, the one that sent it included. `files` are names. `checkpoint` (absent means `false`) says the files were kept before the turn, so `restore` can put them back. |
+| `{"Titled": "text"}`          | The session was named, by the reader or by the agent. The server keeps it as the session's `title`.      |
+| `{"Prompted": {text, files, checkpoint, turn, saved}}` | A client handed the agent a turn. Sent to every client watching the session, the one that sent it included. `files` are names. `checkpoint` (absent means `false`) says the session's folder is in a git repository, so the harness keeps the files before and after the turn and `restore`, `turn_changes` and `undo_turn` work on it. `turn` (absent or 0 means a turn from before turns had ids, which goes by the number of this event) is the id the harness saves the turn under; it names the files kept before the turn, and a rewind or a branch goes back to before a turn by it. `saved` (absent or null on a turn a client handed over) is the id the harness itself gave a turn it started toward the goal, which `turn` is then 0 for; the server uses it in place of `turn`, so such a turn is rewound to, shown, undone and restored like any other. |
 | `{"Queued": {id, text, files}}` | A client wrote while a turn was running, so the prompt waits under `id`, counted per session. `files` are names. Sent again under the same `id` when `edit_queued` changed the text: a client holding that `id` replaces its row. |
 | `{"Unqueued": id}`            | The prompt queued under `id` stopped waiting: it is handed over (a `Prompted` event follows) or dropped.  |
 | `{"Rewound": {turn}}`         | The conversation went back to before the reader's turn `turn`: drop that turn and everything after it.   |
 | `{"Restored": {turn, files}}` | The files were put back as they were before the reader's turn `turn`. `files` are the paths that changed, from the root of the repository. |
+| `{"Undone": {turn, files}}`   | What the reader's turn `turn` changed was taken back out of the files, what was done to them since left in. `files` are the paths that changed, from the root of the repository. |
+| `{"Aside": {question, answer, failed}}` | The agent answered `question`, asked on the side with a `/btw` prompt, with `answer`. It is not part of the conversation: show it beside the turns, and it is never told to the agent again. `failed` (absent means `false`) says there is no answer, `answer` saying why, and `question` is then empty. Kept on disk. |
+| `{"HandedOff": {prompt, turn}}` | The agent handed the work over to a new conversation after a `/handoff` prompt: its conversation started afresh, and the turn that follows, which starts with `prompt`, is the new conversation's first; `turn` is the id the harness saved it under. Show a mark between the two. Part of the turn it came in. |
+| `{"Slots": [slot]}`           | The conversation's model slots as they stand, each as in the `model_slots` answer; sent when the agent starts and after a change made through it. Offer each slot but `main` in the model picker as `@name`. Not kept on disk. |
+| `{"ModelFallback": {slot, from, to, reason}}` | The model `from` of `slot` kept failing in a way another model may not, such as being overloaded, so the rest of the turn asks the slot's backup `to`; `reason` is the provider's first line. Show a small notice in the conversation. Part of the turn it came in. |
+| `{"ToolSignIn": "address"}`   | A tool server the agent uses wants the reader to sign in to it with OAuth. Show the address in the conversation and, when the event is live rather than replayed history, open it in the reader's browser. The server's tools come with the next prompt once signed in. |
+| `{"Show": Exhibit}`          | The agent put a visual in front of the reader with its `show` tool, without waiting on them: show it in the conversation where it came, under its title. The harness does not tell it again when a conversation is resumed, so it is kept on disk, and a log rebuilt from what the harness saved puts it straight after the `Tool` events of the call that showed it (`id`), or drops it when that call's turn is gone. |
 
 Shapes used above:
 
+- **ModelSpend:** `{model, requests, input, output, cache_read, cache_write, cost, missed}`.
+  The four token counts are sums over the model's `requests`. `cost` is in
+  millionths of a US dollar at the model's list prices, null when its prices
+  are not known; `missed` is how much of it was paid for cache misses.
 - **Setting:** `{id, category, name, current, picks: [{value, name, description}]}`.
   `category` is `model`, `mode`, `thought_level` or something else. Change one
   with `set` and a `value` from `picks`.
-- **Tool:** `{id, title, kind, state, target, diff, output, parent, agent}`,
+- **Tool:** `{id, title, kind, state, target, diff, output, parent, agent, worktree}`,
   each but `id` possibly null. `agent`, when set, says the call starts a
   subagent of that kind; `parent` is the `id` of the subagent call whose work
   this is. Both may be absent in older logs. `kind` is `Read`, `Edit`, `Search`, `Execute`, `Fetch` or
   `Other`. `state` is `Running`, `Done` or `Failed`. `diff` is
-  `{path, old, new}`.
+  `{path, old, new}`. `worktree`, absent in older logs, is set on a call that
+  starts a subagent working in a git worktree of its own: `{path, merge}`,
+  where `path` is the folder it works in and `merge` is null while it works,
+  then `{"Applied": {files}}`, `"Unchanged"`, `{"Conflicted": {patch, files}}`
+  or `{"Held": {reason, patch}}` once its changes were applied to the session's
+  worktree, were none, did not apply cleanly and were saved to `patch`, or were
+  not applied for `reason`.
 - **PlanStep:** `{text, progress}` with `progress` one of `Pending`, `Doing`,
   `Done`.
 - **Permission:** `{ticket, title, command, plan?, choices: [{id, name, verdict}]}`
@@ -1103,8 +1425,26 @@ Shapes used above:
   `command` what it runs, `source` the file it is read from, `hash` what Codex
   makes of it as it stands, and `changed` whether it was trusted before and has
   changed since rather than new.
-- **Inquiry:** `{ticket, questions: [{header, text, multiple, alternatives: [{label, description}]}]}`.
-  Send the answers to the questions with `answer`.
+- **Inquiry:** `{ticket, questions: [{header, text, multiple, alternatives: [{label, description, mockup?}]}]}`.
+  Send the answers to the questions with `answer`. `mockup`, absent in older
+  logs and when the agent drew none, is a self-contained HTML document that
+  pictures the alternative: a client may render it, sandboxed and with the
+  network denied, beside those of the other alternatives so the reader can
+  compare them. It is content the agent wrote, never markup to trust.
+- **Exhibit:** `{id, title, kind, content}`. `id` is the id of the tool call
+  that showed it, as in that call's `Tool` events. `kind` is `Diagram`, with
+  Mermaid source in `content`, or `Prototype`, with a self-contained HTML
+  document of at most 256 KiB in `content`, which a client renders sandboxed
+  with the network denied (see [browser.md](browser.md#sealed-pages)). A
+  client that cannot render a prototype still shows its title.
+- **TrustRequest:** `{ticket, root, standing, skipped: [{kind, name, path}]}`.
+  `root` is the folder trust is recorded for: the repository's main checkout,
+  which its worktrees share, or the folder outside a repository. `standing` is
+  `Unknown` (never decided), `Changed` (trusted, but a hook was added or changed
+  since, so only the hooks are left out) or `Declined`. `kind` is `Hook`,
+  `Instruction`, `Skill` or `Agent`; `name` is a skill's or agent's name, an
+  instruction file's path, or a hook's event, matcher and command; `path` is the
+  file it is defined in.
 
 ## Terminals
 
@@ -1116,7 +1456,6 @@ keeps its own emulator for them.
 { "type": "terminal_output", "terminal": 1, "offset": 0, "data": "<base64>" }
 { "type": "terminal_exited", "terminal": 1 }
 { "type": "terminal_serving", "terminal": 1, "url": "http://localhost:5173/" }
-{ "type": "session_serving", "session": 3, "url": "http://localhost:5173/" }
 ```
 
 - `terminal_output`: bytes the shell printed. `offset` is how many bytes it had
@@ -1134,21 +1473,11 @@ keeps its own emulator for them.
   program started in it serves a web page. The server finds one when a line of
   output holds a bare `http://` address of a local port (`localhost`,
   `127.0.0.1`, `0.0.0.0` or `[::1]`, with no path), the port was not listening
-  when the reader last pressed Enter in that shell and is now, and a request for
-  `/` on it answers with an HTML document that is not a redirect, a 404 or the
-  discovery endpoint of a browser's debugger. It is sent once for each address a
+  when the reader last pressed Enter in that shell and is now. The port is never
+  sent a request. It is sent once for each address a
   command prints. `url` is the address on the server's machine, so a client
   carries it to that machine's port as it does for any page. A shell in a dev
   container is not seen, since its ports are the container's.
-- `session_serving` is sent to every client when a program that works in the
-  folder of a session starts to listen on a port and the port answers with a web page as above. This finds what an agent
-  starts with its own tools, which no shell shows the server. The server looks
-  at the listening ports once a second and ignores what listened when it
-  started; a program that works elsewhere is not the session's, even when a
-  shell of the session started it. A port that stops listening is forgotten, so the page is announced
-  again when a program listens on it again. A page is announced once, whether a
-  shell or this found it first. The program is matched to a session on Linux
-  through the sockets of `/proc`, elsewhere through `lsof`.
 - `terminal_input` carries what a terminal sends the shell for a key or a paste
   (`"\r"` for Enter, `"\u001b[A"` for the up arrow), and the answers an
   emulator gives to the shell's queries.
@@ -1287,12 +1616,15 @@ server hosts on its loopback address; the server hands each call to a window.
   `browser_back`, `browser_forward`, `browser_reload`, `browser_evaluate`,
   `browser_console`, `browser_network`, `browser_wait`, `browser_handle_dialog`,
   `browser_hover`, `browser_drag`, `browser_fill_form`, `browser_highlight`,
-  `browser_get_bounding_box` and `browser_resize`; `arguments` is the JSON the
+  `browser_get_bounding_box`, `browser_resize`, `browser_record` and `browser_run`; `arguments` is the JSON the
   agent gave. `browser_screenshot` also takes `full_page`, or `ref` or
   `selector` for one element. The schema of each tool is in
   `crates/pm-server/src/browser_tools.rs`; how the helper runs them is in
   [browser.md](browser.md#what-agents-can-do-with-a-page). The tools add no
   message: they travel in `browser_call` and `browser_result` as before.
+  `browser_run` runs a whole script in one call and may take up to ten minutes,
+  so the server waits up to 660 seconds for its `browser_result` instead of 90
+  (see [browser.md](browser.md#scripts-contexts-and-recipes)).
 - Tabs add a tool and an argument, not a message. `browser_tabs` (`action` is
   `list`, `open`, `select` or `close`, with `url` and `tab`) and an optional
   integer `tab` on every other tool travel in `arguments` of `browser_call` as
@@ -1356,10 +1688,24 @@ browser helper that take them are in [browser.md](browser.md#adding-screenshots-
 ## Not in the protocol yet
 
 - After a restart the server holds the sessions but not their agents. The
-  next `prompt` starts the agent again as a new conversation and hands it what
-  was said before as text ahead of the prompt. Queued prompts are not kept: the server drops them when it
-  starts again, with an `Unqueued` event for each.
-- The log of events is never trimmed.
+  conversation itself, its turns, its title and the settings chosen for it, is
+  kept by the harness, not the server: the server reads it back from the
+  harness when it starts, and the next `prompt` starts the agent again on the
+  same saved conversation. Only a session from before the harness kept
+  conversations is handed what was said before as text ahead of the prompt. A
+  turn that was stopped, failed or interrupted is kept by the harness as a
+  turn the model never sees, so it still shows in the session after a restart.
+  The harness also keeps what can be set and the choices made, the commands
+  it offers, how full the context is and the files each tool call changed, so
+  the server keeps none of those. What the server keeps itself is what the
+  harness cannot know: which turns have files kept, queued prompts, and
+  restore and rewind notes. A session from before the harness kept
+  conversations is handed to the harness the first time the server loads it,
+  as its prompts and what the agent said, without the tools it used, and the
+  copy is then cut from its log.
+  Queued prompts are not kept: the server drops them when it starts again,
+  with an `Unqueued` event for each.
+- The log of events is never trimmed while the server runs.
 - Shells do not survive a restart of the server.
 - There are no requests for file contents, file watching,
   listing checkpoints or deleting a session, and no message says that a project was

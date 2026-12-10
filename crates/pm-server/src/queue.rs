@@ -1,6 +1,6 @@
 //! Prompts that wait for the agent's turn to end, and the one place a prompt is handed to an agent.
 
-use pm_acp::Event;
+use pm_harness::Event;
 
 use crate::conversation;
 use crate::core::{Session, Told};
@@ -25,10 +25,21 @@ pub(crate) struct Waiting {
 }
 
 impl Session {
-    /// Hands `prompt` to the agent of this session, numbered `number`, or queues it behind the turn the agent is on; with `now`, stops that turn and puts the prompt first.
+    /// Hands `prompt` to the agent of this session, numbered `number`, or queues it behind the turn the agent is on; with `now`, stops that turn and puts the prompt first. A question asked on the side is handed over at once, turn or not.
     pub(crate) fn submit(&mut self, number: u64, prompt: Prompt, now: bool) -> Told {
+        if let Some(question) = pm_harness::aside_question(&prompt.text) {
+            let question = question.to_owned();
+            crate::uploads::discard(&prompt.paths);
+            return self.ask_aside(number, &question);
+        }
         if !self.busy {
             return self.hand(number, prompt);
+        }
+        if steers_goal(&prompt.text)
+            && let Some(chat) = &self.chat
+        {
+            chat.prompt(&prompt.text, &prompt.paths, self.next_turn_id(), "");
+            return Told::new();
         }
         let id = self.next_queued;
         self.next_queued += 1;
@@ -47,17 +58,28 @@ impl Session {
         vec![(number, self.note(number, &event), event)]
     }
 
-    /// Puts the waiting prompt `id` of this session, numbered `number`, first and stops the turn so it is handed over next. Returns nothing when no prompt waits under `id`.
+    /// Puts the waiting prompt `id` of this session, numbered `number`, first and stops the turn so it is handed over next, or hands it over at once when no turn runs. Returns nothing when no prompt waits under `id`.
     pub(crate) fn hurry(&mut self, number: u64, id: u64) -> Option<Told> {
+        if self.put_first(id)? {
+            self.interrupt();
+            return Some(Told::new());
+        }
+        Some(self.advance(number))
+    }
+
+    /// Moves the waiting prompt `id` to the front of the queue and clears what would keep it from being handed over next, returning whether a running turn must be stopped first, or nothing when no prompt waits under `id`.
+    ///
+    /// A hurry goes through a queue a client holds, as for an edit left open, since the reader asked for this prompt to be sent: the hold is let go. A session taken for busy with no agent to stop is taken for idle, so the prompt is handed over at once instead of waiting for a turn that never ends.
+    fn put_first(&mut self, id: u64) -> Option<bool> {
         let position = self.queue.iter().position(|waiting| waiting.id == id)?;
         let waiting = self.queue.remove(position)?;
         self.queue.push_front(waiting);
-        if self.busy {
-            self.interrupt();
-            Some(Told::new())
-        } else {
-            Some(self.advance(number))
+        self.held_by = None;
+        if self.busy && self.chat.is_some() {
+            return Some(true);
         }
+        self.busy = false;
+        Some(false)
     }
 
     /// Removes the waiting prompt `id` and its uploads, or does nothing if it has already left the queue.
@@ -170,29 +192,63 @@ impl Session {
 
     /// Opens the session again if it was closed, keeps its files as they are, starts its agent if it is not running and hands it `prompt` as its next turn.
     ///
-    /// An agent started afresh is told the conversation so far, and any agent is told of files put back since its last turn. An agent whose login changed, or whose reader trusted hooks since it started, is started afresh.
+    /// An agent started afresh is told the conversation so far, and any agent is told of files put back since its last turn. An agent whose login changed is started afresh, and the end of the commands it left running is noted. A trust request left from an agent that stopped is dropped before a new one starts, since the new one asks again.
     fn hand(&mut self, number: u64, prompt: Prompt) -> Told {
         if self.meta.closed {
             self.meta.closed = false;
             sessions::save_meta(number, &self.meta);
         }
-        if self.running_as != self.meta.login || self.hooks_trusted {
-            self.chat = None;
-        }
+        let mut told = if self.running_as != self.meta.login {
+            self.drop_agent(number)
+        } else {
+            Told::new()
+        };
         let afresh = self.chat.is_none();
-        let preface = conversation::preface(&self.log, afresh);
+        if afresh {
+            told.extend(self.drop_trust(number));
+        }
+        let preface =
+            conversation::preface(&self.log, afresh && !crate::sessions::has_history(number));
+        let turn = self.next_turn_id();
         let event = Event::Prompted {
             text: prompt.text.clone(),
             files: prompt.names,
-            checkpoint: self.checkpoint(number, self.next_seq()),
+            checkpoint: self.keeps_files(),
+            turn,
+            saved: None,
         };
-        let told = vec![(number, self.note(number, &event), event)];
+        told.push((number, self.note(number, &event), event));
         if afresh {
-            self.start_agent(number, &conversation::settings(&self.log));
+            let settings = if crate::sessions::has_history(number) {
+                Vec::new()
+            } else {
+                conversation::settings(&self.log)
+            };
+            self.start_agent(number, &settings);
         }
         if let Some(chat) = &self.chat {
-            chat.prompt(&format!("{preface}{}", prompt.text), &prompt.paths);
+            chat.prompt(&prompt.text, &prompt.paths, turn, &preface);
             self.busy = true;
+        }
+        told
+    }
+
+    /// Asks the agent of this session, numbered `number`, `question` on the side, starting the agent when it is not running: the question is neither queued nor noted as a turn, a turn the agent is on goes on, and the answer comes as an aside.
+    fn ask_aside(&mut self, number: u64, question: &str) -> Told {
+        let told = if self.chat.is_none() {
+            let told = self.drop_trust(number);
+            let settings = if crate::sessions::has_history(number) {
+                Vec::new()
+            } else {
+                conversation::settings(&self.log)
+            };
+            self.start_agent(number, &settings);
+            told
+        } else {
+            Told::new()
+        };
+        if let Some(chat) = &self.chat {
+            chat.btw(question);
         }
         told
     }
@@ -203,6 +259,15 @@ impl Session {
             chat.cancel();
         }
     }
+}
+
+/// Whether `text` is a `/goal` command the agent carries out at once while it works, starting no turn: showing the goal, pausing, clearing or budgeting it. Setting and resuming it start a turn, so they wait like any prompt.
+pub(crate) fn steers_goal(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    matches!(
+        words.as_slice(),
+        ["/goal"] | ["/goal", "pause" | "clear"] | ["/goal", "budget", _]
+    )
 }
 
 #[cfg(test)]

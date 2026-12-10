@@ -1,34 +1,35 @@
 //! The work behind the screen: asking the servers to run the agents and the git operations, and taking in what they answer.
 
+use pm_components::events::Event;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use pm_acp::{Discovery, Event};
+use crate::model::Model;
 use pm_client::{Client, Incoming};
 use pm_components::adder::{Found, Kind};
 use pm_components::figures::Drawing;
 use pm_components::git_controls::GRAPH_LIMIT;
-use pm_components::state::SESSION_BASE;
 use pm_components::tree_actions::EntryChange;
-use pm_input::FocusId;
+use pm_harness::{Discovery, Event as HarnessEvent};
 use pm_pages::{Outgoing, Screen, WorkspaceState};
 use pm_protocol::{Attachment, Login, Request, Response, Target};
-use pm_renderer::Picture;
-use pm_state::State;
+use rustle::ImageData;
 
 use crate::view::View;
 
+mod bug_report;
 pub(crate) mod code;
 mod debug;
+mod import;
 mod machine;
 pub(crate) mod picture;
 mod tasks;
 mod watch;
 
-/// The most files listed for the list behind an `@`.
-const FILE_LIMIT: usize = 20_000;
+/// The count of files asked for in a listing: more than any folder holds, so every file is listed, and small enough for a server of any word size to read.
+const FILE_LIMIT: usize = u32::MAX as usize;
 
 /// What failing to carry out `change` is called.
 fn entry_failure(change: &EntryChange) -> &'static str {
@@ -38,6 +39,7 @@ fn entry_failure(change: &EntryChange) -> &'static str {
         EntryChange::Rename { .. } => "rename it",
         EntryChange::Copy { .. } => "copy it",
         EntryChange::Remove { .. } => "delete it",
+        EntryChange::Import { .. } => "bring it in",
     }
 }
 
@@ -60,11 +62,16 @@ fn entry_request(change: EntryChange, directory: String) -> Request {
             into,
         },
         EntryChange::Remove { path } => Request::RemoveEntry { directory, path },
+        EntryChange::Import { path, data } => Request::ImportFile {
+            directory,
+            path,
+            data,
+        },
     }
 }
 
 /// A machine the servers run on: nothing for this one, or how a project's address names another.
-type Host = Option<String>;
+pub(crate) type Host = Option<String>;
 
 /// Whether `url` is what a server may say a shell serves: the root of a port of `localhost` over plain HTTP, nothing a server could use to send the browser elsewhere.
 fn is_served_address(url: &str) -> bool {
@@ -79,11 +86,11 @@ fn is_served_address(url: &str) -> bool {
 /// What a thread that did some of the work reports back.
 enum Job {
     /// The picture at this path was decoded, when it is one.
-    Previewed(String, Option<Picture>),
+    Previewed(String, Option<ImageData>),
     /// The picture file of the session at this position, at this path, and whether it was read from the last commit, was decoded, or could not be.
-    Pictured(usize, String, bool, Result<Picture, String>),
+    Pictured(usize, String, bool, Result<ImageData, String>),
     /// The text of the vector picture of the session at this position, at this path, and whether it was read from the last commit, was drawn, or could not be.
-    Drawn(usize, String, bool, Result<Picture, String>),
+    Drawn(usize, String, bool, Result<ImageData, String>),
     /// The figure kept under this key was drawn or decoded, or could not be.
     Figure(u64, Result<Drawing, String>),
     /// The server on this machine was found or reached, or could not be.
@@ -94,6 +101,8 @@ enum Job {
     Grammar(String, Result<(), String>),
     /// The downloaded update was put in place and the new version started, or it could not be.
     Installed(Result<(), String>),
+    /// The files and folders of this machine to bring into the folder of the session at this position were read.
+    Gathered(usize, import::Gathered),
 }
 
 /// What is to be done with the answer to a request.
@@ -101,30 +110,46 @@ enum Job {
 enum Pending {
     /// Nothing: the answer only matters if it says the request failed.
     Nothing,
+    /// Whether the server took on continuing the chat with this number in a project.
+    Continue(u64),
     /// What the server on this machine keeps for the work the servers do.
     MachineSettings,
     /// The newest release on a channel.
     LatestRelease,
     /// The update the reader asked for, being downloaded.
     Update,
-    /// The agents the reader added by hand.
-    AgentServers,
     /// The tool servers every agent is started with.
     McpServers,
-    /// The agents the public registry offers.
-    RegistryAgents,
+    /// What the sessions of the server on this machine used over this many days.
+    Usage(Host, u32),
+    /// The files the server of this machine keeps about its own health, for the bug report being gathered.
+    Diagnostics(Host),
+    /// The model servers declared on this machine's server, as they stand after a change or as they were asked for.
+    ModelServers,
+    /// What the browser remembers of sites, kept by the server on this machine, from the fetch with this number.
+    BrowserSites(u64),
+    /// The change to sites with this number was sent, kept until the server acknowledges it.
+    SiteChange(u64),
+    /// The model slots and presets, after a change to them or not.
+    ModelSlots,
+    /// The models a model server offers, asked for under this ticket.
+    FoundModels(u64),
     /// The tool servers the public registry offered for this search.
     Tools(String),
     /// The agent with this id told what it lets the reader change.
     Discover(Host, String),
+    /// The provider of the agent at this position said how much of the account's allowance is used, or did not.
+    Allowance(usize, Option<String>),
     /// The agent at this position was signed in, or could not be.
     SignIn(usize, Option<String>),
-    /// The skills of an agent in a project.
-    Skills(usize, usize),
+    /// A session's agent was signed in again, or could not be.
+    SignInSession,
     /// What the agent at the second position is given in the project at the first.
-    Library(usize, usize),
+    Library(Option<usize>, usize),
     /// The tools the agent at the second position is given on the machine of the project at the first.
-    ToolSets(usize, usize),
+    ToolSets(Option<usize>, usize),
+    /// A new customization was written for the project at this position, or could not be.
+    Created(Option<usize>),
     /// The sessions the server of this machine holds.
     Sessions(Host),
     /// The files listed for this key.
@@ -155,6 +180,10 @@ enum Pending {
     Commit(usize, bool),
     /// The remote answered the session at this position, which asked it to fetch, pull, push or sync.
     Remote(usize),
+    /// The newest pull request of the branch of the session at this position.
+    PullRequest(usize),
+    /// The server acted on the pull request of the branch of the session at this position.
+    PullRequestActed(usize),
     /// What the controls over branches and remotes asked about the repository of the session at this position, and the branch they asked about.
     BranchInfo(usize, Option<String>),
     /// The commits of the repository of the session at this position.
@@ -165,6 +194,8 @@ enum Pending {
     Git(usize, &'static str),
     /// A file or folder of the folder of the session at this position was made, renamed, copied or removed, with what failing at it is called.
     Entry(usize, &'static str),
+    /// One of the files brought into the folder of the session at this position was written, or an empty folder among them made.
+    Imported(usize),
     /// A file of the folder of the session at this position was written, at this path.
     Write(usize, String),
     /// The branches of the folder of the session at this position.
@@ -217,6 +248,8 @@ enum Pending {
     Problems(usize),
     /// The symbols of the project of the session at this position matching this query.
     Symbols(usize, String),
+    /// The sessions whose titles or conversations hold this query, as the server of one machine found them.
+    Chats(String),
     /// The file of the session at this position, at this path, as the last commit holds it.
     Base(usize, String),
     /// Where the thing at a place of the file of the session at this position, at this path and version, is used.
@@ -271,8 +304,8 @@ enum Pending {
     Version(usize, String, String),
     /// The versions of the conflicted file of the session at this position, at this path.
     Conflict(usize, String),
-    /// The files a commit or a branch changed in the folder of the session at this position, shown under this name.
-    Revisions(usize, String),
+    /// The files a commit or a branch changed in the folder of the session at this position, or its agent during the reader's turn given, shown under this name.
+    Revisions(usize, String, Option<u64>),
     /// The edits that format the file of the session at this position, at this path and version, and whether it is written afterwards.
     Formatted(usize, String, i32, bool),
     /// What the folder of the session at this position can be debugged as.
@@ -312,7 +345,192 @@ impl Pending {
 #[cfg(test)]
 /// Regression checks for visible request progress.
 mod tests {
-    use super::Pending;
+    use super::{Pending, SiteChange, SitesCopy, settle_sites};
+    use pm_protocol::{BrowserSites, Request};
+
+    /// A zoom change to the site of `url`.
+    fn zoom(url: &str, percent: u32) -> SiteChange {
+        SiteChange::Zoom {
+            url: url.to_owned(),
+            percent,
+        }
+    }
+
+    /// An answer to a fetch that a later one superseded is ignored, and the changes made meanwhile are kept for the latest answer.
+    #[test]
+    fn superseded_fetch_answers_are_ignored() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        assert_eq!(copy.change(zoom("https://a.com/", 150)), None);
+        let second = copy.fetch();
+        assert_ne!(first, second);
+        assert_eq!(copy.change(zoom("https://b.com/", 80)), None);
+        assert!(copy.fetched(first, BrowserSites::default()).is_none());
+        assert!(!copy.loaded);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        let requests = copy.fetched(second, BrowserSites::default()).unwrap();
+        assert!(copy.loaded);
+        assert_eq!(requests.len(), 2);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        assert_eq!(copy.sites.zoom_of("https://b.com/"), Some(80));
+    }
+
+    /// A refetch on reconnect without a disconnect first still queues changes made while it is in flight, so its answer cannot erase them.
+    #[test]
+    fn refetch_while_loaded_keeps_newer_changes() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        assert_eq!(
+            copy.fetched(first, BrowserSites::default()),
+            Some(Vec::new())
+        );
+        assert!(copy.change(zoom("https://a.com/", 150)).is_some());
+        let again = copy.fetch();
+        assert!(!copy.loaded);
+        assert_eq!(copy.change(zoom("https://b.com/", 80)), None);
+        let mut stale = BrowserSites::default();
+        stale.set_zoom("https://a.com/", 150);
+        let requests = copy.fetched(again, stale).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        assert_eq!(copy.sites.zoom_of("https://b.com/"), Some(80));
+    }
+
+    /// Changes pushed by the server replace the copy only once it is loaded.
+    #[test]
+    fn pushed_sites_wait_for_the_copy_to_load() {
+        let mut copy = SitesCopy::default();
+        let mut pushed = BrowserSites::default();
+        pushed.set_zoom("https://a.com/", 150);
+        copy.pushed(pushed.clone());
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), None);
+        let fetch = copy.fetch();
+        copy.fetched(fetch, BrowserSites::default());
+        copy.pushed(pushed);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        copy.lost();
+        assert!(!copy.loaded);
+    }
+
+    /// Changes made before the server's copy of sites came are made again on top of it and sent, while those it already holds are not sent again.
+    #[test]
+    fn changes_made_while_waiting_survive_the_fetched_sites() {
+        let mut fetched = BrowserSites::default();
+        fetched.visited("https://docs.rs/", "Docs", 1);
+        fetched.set_zoom("https://example.com/", 150);
+        let queued = vec![
+            SiteChange::Visited {
+                url: "https://crates.io/".to_owned(),
+                title: "Crates".to_owned(),
+                at: 2,
+                id: "v1".to_owned(),
+            },
+            SiteChange::Zoom {
+                url: "https://example.com/a".to_owned(),
+                percent: 150,
+            },
+            SiteChange::Zoom {
+                url: "https://docs.rs/x".to_owned(),
+                percent: 80,
+            },
+        ];
+        let queued = queued.into_iter().map(|change| (change, 0)).collect();
+        let (sites, changes) = settle_sites(fetched, queued);
+        let requests: Vec<Request> = changes.iter().map(|(change, _)| change.request()).collect();
+        assert_eq!(sites.visits.len(), 2);
+        assert_eq!(sites.zoom_of("https://docs.rs/"), Some(80));
+        assert_eq!(sites.zoom_of("https://example.com/"), Some(150));
+        assert_eq!(requests.len(), 2);
+        assert!(
+            matches!(&requests[0], Request::BrowserVisited { url, id: Some(id), .. } if url == "https://crates.io/" && id == "v1")
+        );
+        assert!(matches!(
+            requests[1],
+            Request::SetSiteZoom { percent: 80, .. }
+        ));
+    }
+
+    /// A change sent but never acknowledged is sent again, with the same visit id, after the next fetch, while an acknowledged one is not.
+    #[test]
+    fn unacknowledged_changes_are_sent_again_after_a_reconnect() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        copy.fetched(first, BrowserSites::default());
+        let (acked, _) = copy
+            .change(SiteChange::Visited {
+                url: "https://a.com/".to_owned(),
+                title: "A".to_owned(),
+                at: 1,
+                id: "a".to_owned(),
+            })
+            .unwrap();
+        copy.acknowledged(acked);
+        copy.change(SiteChange::Visited {
+            url: "https://b.com/".to_owned(),
+            title: "B".to_owned(),
+            at: 2,
+            id: "b".to_owned(),
+        })
+        .unwrap();
+        copy.change(zoom("https://c.com/", 150)).unwrap();
+        copy.lost();
+        let again = copy.fetch();
+        let mut server = BrowserSites::default();
+        server.visited("https://a.com/", "A", 1);
+        server.set_zoom("https://c.com/", 150);
+        let resent = copy.fetched(again, server).unwrap();
+        assert_eq!(resent.len(), 1);
+        assert!(matches!(&resent[0].1, Request::BrowserVisited { id: Some(id), .. } if id == "b"));
+        copy.acknowledged(resent[0].0);
+        assert!(copy.sent.is_empty());
+    }
+
+    /// A visit the server recorded before its acknowledgement was lost shows once in the window's copy and is not sent again, since the server's copy holds its id.
+    #[test]
+    fn a_visit_the_server_already_holds_is_not_counted_again() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        copy.fetched(first, BrowserSites::default());
+        copy.change(SiteChange::Visited {
+            url: "https://a.com/".to_owned(),
+            title: "A".to_owned(),
+            at: 1,
+            id: "a".to_owned(),
+        })
+        .unwrap();
+        copy.lost();
+        let again = copy.fetch();
+        let mut server = BrowserSites::default();
+        server.visited_as("https://a.com/", "A", 1, Some("a"));
+        let resent = copy.fetched(again, server).unwrap();
+        assert!(resent.is_empty());
+        assert_eq!(copy.sites.visits[0].count, 1);
+    }
+
+    /// A change the server refuses is sent again after the next fetch, and dropped once it was refused as often as allowed.
+    #[test]
+    fn a_change_refused_too_often_is_dropped() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        copy.fetched(first, BrowserSites::default());
+        let (mut sent, _) = copy.change(zoom("https://a.com/", 150)).unwrap();
+        for _ in 1..super::SITE_CHANGE_TRIES {
+            assert_eq!(copy.refused(sent), None);
+            let again = copy.fetch();
+            let resent = copy.fetched(again, BrowserSites::default()).unwrap();
+            assert_eq!(resent.len(), 1);
+            sent = resent[0].0;
+        }
+        assert_eq!(copy.refused(sent), Some(zoom("https://a.com/", 150)));
+        assert!(copy.sent.is_empty());
+        let again = copy.fetch();
+        assert!(
+            copy.fetched(again, BrowserSites::default())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(copy.refused(sent), None);
+    }
 
     /// Background reads leave icons steady while operations still advertise their progress.
     #[test]
@@ -349,6 +567,192 @@ enum Held {
     Close,
 }
 
+/// A change the reader made to what the browser remembers of sites, kept while the window's copy waits for the server's so that it is made again on top of it and only then sent.
+#[derive(Clone, Debug, PartialEq)]
+enum SiteChange {
+    /// A visit to `url`, called `title`, at `at` seconds since the Unix epoch, named `id` so that the server counts it once however often it is sent.
+    Visited {
+        /// The web address visited.
+        url: String,
+        /// The page's title.
+        title: String,
+        /// When, in seconds since the Unix epoch.
+        at: u64,
+        /// The window's name for this visit, unique to it.
+        id: String,
+    },
+    /// The title `title` a page at `url` reported after it loaded.
+    Titled {
+        /// The web address.
+        url: String,
+        /// The page's title.
+        title: String,
+    },
+    /// The zoom `percent` of the site of `url`.
+    Zoom {
+        /// An address on the site.
+        url: String,
+        /// The zoom, in percent.
+        percent: u32,
+    },
+}
+
+impl SiteChange {
+    /// Makes the change to `sites`, saying whether it changed anything.
+    fn apply(&self, sites: &mut pm_protocol::BrowserSites) -> bool {
+        match self {
+            Self::Visited { url, title, at, id } => sites.visited_as(url, title, *at, Some(id)),
+            Self::Titled { url, title } => sites.titled(url, title),
+            Self::Zoom { url, percent } => sites.set_zoom(url, *percent),
+        }
+    }
+
+    /// The request that makes the change on the server.
+    fn request(&self) -> Request {
+        match self {
+            Self::Visited { url, title, id, .. } => Request::BrowserVisited {
+                url: url.clone(),
+                title: title.clone(),
+                id: Some(id.clone()),
+            },
+            Self::Titled { url, title } => Request::BrowserTitled {
+                url: url.clone(),
+                title: title.clone(),
+            },
+            Self::Zoom { url, percent } => Request::SetSiteZoom {
+                url: url.clone(),
+                percent: *percent,
+            },
+        }
+    }
+}
+
+/// A name for a visit unique to it, from this process, the time and a counter, so that the server counts a visit sent again once.
+fn visit_id() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{nanos}-{next}", std::process::id())
+}
+
+/// How many times the server may refuse a change to sites before the window drops it.
+const SITE_CHANGE_TRIES: u32 = 3;
+
+/// Makes the changes `queued`, each with how many times the server refused it, again on top of `fetched`, what the server answered, giving the window's new copy and the changes that still change something, to send.
+fn settle_sites(
+    mut fetched: pm_protocol::BrowserSites,
+    queued: Vec<(SiteChange, u32)>,
+) -> (pm_protocol::BrowserSites, Vec<(SiteChange, u32)>) {
+    let changes = queued
+        .into_iter()
+        .filter(|(change, _)| change.apply(&mut fetched))
+        .collect();
+    (fetched, changes)
+}
+
+/// The window's copy of what the browser remembers of sites, kept by the server on this machine, with the fetch in flight numbered so that only the latest answer is taken, and each change sent kept until the server acknowledges it.
+#[derive(Debug, Default)]
+struct SitesCopy {
+    /// The copy, which the address bar suggests from as the reader types.
+    sites: pm_protocol::BrowserSites,
+    /// Whether the server was ever asked for its copy.
+    asked: bool,
+    /// Whether the copy holds the answer to the latest fetch.
+    loaded: bool,
+    /// The changes the reader made since the latest fetch was issued, made again on top of its answer and sent once it comes.
+    queued: Vec<(SiteChange, u32)>,
+    /// The number of the latest fetch; answers to earlier ones are ignored.
+    fetching: u64,
+    /// The changes sent that the server has not acknowledged yet, by their number, made again and sent again after the next fetch.
+    sent: std::collections::BTreeMap<u64, (SiteChange, u32)>,
+    /// The number of the latest change sent.
+    sending: u64,
+}
+
+impl SitesCopy {
+    /// Starts a new fetch, superseding any in flight, and gives its number; changes are queued until its answer comes, after the changes sent but not acknowledged.
+    fn fetch(&mut self) -> u64 {
+        self.asked = true;
+        self.loaded = false;
+        self.fetching += 1;
+        let unacknowledged = std::mem::take(&mut self.sent).into_values();
+        self.queued = unacknowledged
+            .chain(std::mem::take(&mut self.queued))
+            .collect();
+        self.fetching
+    }
+
+    /// Keeps `change`, which the server refused `refusals` times, until the server acknowledges it, giving its number with the request that sends it.
+    fn send(&mut self, change: SiteChange, refusals: u32) -> (u64, Request) {
+        self.sending += 1;
+        let request = change.request();
+        self.sent.insert(self.sending, (change, refusals));
+        (self.sending, request)
+    }
+
+    /// Makes `change` in the copy, giving the number and request to send now when the copy is loaded; otherwise it is queued for the latest fetch's answer.
+    fn change(&mut self, change: SiteChange) -> Option<(u64, Request)> {
+        if !change.apply(&mut self.sites) {
+            return None;
+        }
+        if self.loaded {
+            return Some(self.send(change, 0));
+        }
+        self.queued.push((change, 0));
+        None
+    }
+
+    /// Forgets the change numbered `sent`, which the server acknowledged.
+    fn acknowledged(&mut self, sent: u64) {
+        self.sent.remove(&sent);
+    }
+
+    /// Counts a refusal of the change numbered `sent`, which is sent again after the next fetch until the server has refused it [`SITE_CHANGE_TRIES`] times, when it is dropped and given back.
+    fn refused(&mut self, sent: u64) -> Option<SiteChange> {
+        let (_, refusals) = self.sent.get_mut(&sent)?;
+        *refusals += 1;
+        if *refusals < SITE_CHANGE_TRIES {
+            return None;
+        }
+        self.sent.remove(&sent).map(|(change, _)| change)
+    }
+
+    /// Takes `fetched`, the answer to fetch number `fetch`, giving the numbers and requests that send the queued changes, or nothing when a later fetch superseded it.
+    fn fetched(
+        &mut self,
+        fetch: u64,
+        fetched: pm_protocol::BrowserSites,
+    ) -> Option<Vec<(u64, Request)>> {
+        if fetch != self.fetching {
+            return None;
+        }
+        let queued = std::mem::take(&mut self.queued);
+        let (sites, changes) = settle_sites(fetched, queued);
+        self.sites = sites;
+        self.loaded = true;
+        Some(
+            changes
+                .into_iter()
+                .map(|(change, refusals)| self.send(change, refusals))
+                .collect(),
+        )
+    }
+
+    /// Takes `sites`, pushed by the server after another client changed them, when the copy is loaded.
+    fn pushed(&mut self, sites: pm_protocol::BrowserSites) {
+        if self.loaded {
+            self.sites = sites;
+        }
+    }
+
+    /// Marks the copy stale after the server went out of reach.
+    fn lost(&mut self) {
+        self.loaded = false;
+    }
+}
+
 /// A browser tool an agent called, to be run on the tabs of its own session.
 pub struct BrowserCall {
     /// The machine whose server the agent is on.
@@ -373,8 +777,10 @@ struct Placement {
     agent: usize,
     /// The branch its worktree was made from, when it has one of its own.
     base: Option<String>,
-    /// The folder of the project it belongs to.
+    /// The folder of the project it belongs to, empty for a chat, which belongs to none.
     repository: String,
+    /// Whether it is a chat, which works in a scratch folder its server makes and has no git state to read.
+    chat: bool,
     /// What it is called.
     title: String,
     /// The submodule its agent works in, or nothing for the project itself.
@@ -421,6 +827,8 @@ pub struct Work {
     watched: HashMap<Host, Vec<String>>,
     /// The sessions, by position, whose folders were asked to be read while a read of them was on its way, so they are read once more when it lands.
     read_again: HashSet<usize>,
+    /// How many of the files being brought into each session's folder, by position, the server has not answered for yet.
+    importing: HashMap<usize, usize>,
     /// The machine and the server's number of each session, by the session's position.
     numbers: HashMap<usize, (Host, u64)>,
     /// The session's position, by the machine and the server's number.
@@ -430,9 +838,11 @@ pub struct Work {
     /// The sessions, by position, that were closed while the server was still starting them, so the worktree is removed once it reports having made one.
     cancelled: HashSet<usize>,
     /// What agents did before their session was known by position, each with its number.
-    early: HashMap<(Host, u64), Vec<(u64, Event)>>,
+    early: HashMap<(Host, u64), Vec<(u64, HarnessEvent)>>,
     /// Whether this window can run the browser's tools, which each server is told as it connects.
     browser_available: bool,
+    /// The window's copy of what the browser remembers of sites, which the server on this machine keeps, so that the address bar suggests as the reader types.
+    browser_sites: SitesCopy,
     /// The browser tool calls agents made that the window has not taken yet, each with the machine, the call and the tool with its arguments.
     browser_calls: Vec<BrowserCall>,
     /// The web pages that programs started in shells serve and the window has not taken yet, each with the machine and the address on it.
@@ -471,6 +881,10 @@ pub struct Work {
     release: Option<pm_components::update::Update>,
     /// Tells the event loop that a connection has something to look at.
     wake: pm_client::Wake,
+    /// What would have been sent to the servers, while the work reaches none.
+    offline: Option<Vec<(Host, Request)>>,
+    /// The bug report being gathered, while the servers have not all answered.
+    gathering: Option<bug_report::Gathering>,
 }
 
 impl Work {
@@ -486,6 +900,8 @@ impl Work {
             unheard: VecDeque::new(),
             watched: HashMap::new(),
             read_again: HashSet::new(),
+            importing: HashMap::new(),
+            gathering: None,
             numbers: HashMap::new(),
             positions: HashMap::new(),
             forgotten: HashSet::new(),
@@ -493,6 +909,7 @@ impl Work {
             served: Vec::new(),
             followed: Vec::new(),
             browser_available: false,
+            browser_sites: SitesCopy::default(),
             cancelled: HashSet::new(),
             early: HashMap::new(),
             tabs: HashMap::new(),
@@ -502,9 +919,9 @@ impl Work {
             jobs,
             reporter,
             discovered: false,
-            agents: pm_protocol::builtin_agents()
-                .into_iter()
-                .map(|agent| agent.id)
+            agents: pm_harness::agents()
+                .iter()
+                .map(|agent| agent.id.to_owned())
                 .collect(),
             resume: None,
             read_receipts: Vec::new(),
@@ -514,12 +931,51 @@ impl Work {
             palette: picture::Palette::default(),
             release: None,
             wake,
+            offline: None,
         }
     }
 
-    /// Takes `agents` as the ones the server on this machine can start, before it has been asked.
-    pub fn know_agents(&mut self, agents: &[pm_protocol::AgentServer]) {
-        self.agents = agents.iter().map(|agent| agent.id.clone()).collect();
+    /// Work that reaches no server: what it would ask one is kept, for
+    /// [`Work::asked`] to give, and nothing is answered.
+    #[cfg(test)]
+    pub fn offline(wake: pm_client::Wake) -> Self {
+        Self {
+            offline: Some(Vec::new()),
+            ..Self::new(wake)
+        }
+    }
+
+    /// Takes the shell of `tab` to be the one numbered `terminal` on this machine, as the server says once it opened it.
+    #[cfg(test)]
+    pub fn terminal_opened(&mut self, model: &Model, tab: u64, terminal: u64) {
+        self.opened_terminal(model, &None, tab, terminal);
+    }
+
+    /// Takes the session at `session` to be the one numbered `number` on this machine, as the server says once it started it.
+    #[cfg(test)]
+    pub fn session_started(&mut self, model: &Model, session: usize, number: u64) {
+        self.answered(
+            model,
+            &None,
+            Pending::Start(session),
+            Response::Started {
+                session: number,
+                directory: String::new(),
+                branch: None,
+                head: None,
+                skipped: Vec::new(),
+                tree: Default::default(),
+            },
+        );
+    }
+
+    /// Takes what offline work was asked to send, by machine, since the last time.
+    #[cfg(test)]
+    pub fn asked(&mut self) -> Vec<(Host, Request)> {
+        self.offline
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// Has the window finish opening on `view` once the sessions it needs are listed.
@@ -583,6 +1039,85 @@ impl Work {
         self.ask(host, request, Pending::Nothing);
     }
 
+    /// The window's copy of what the browser remembers of sites, asking the server on this machine for it the first time; empty until it answers.
+    pub fn browser_sites(&mut self) -> &pm_protocol::BrowserSites {
+        if !self.browser_sites.asked {
+            self.fetch_sites();
+        }
+        &self.browser_sites.sites
+    }
+
+    /// Asks the server on this machine for its copy of sites, superseding any fetch in flight.
+    fn fetch_sites(&mut self) {
+        let fetch = self.browser_sites.fetch();
+        self.ask(&None, Request::BrowserSites, Pending::BrowserSites(fetch));
+    }
+
+    /// Records a visit to the web address `url`, called `title`, in the window's copy and on the server on this machine.
+    pub fn browser_visited(&mut self, url: &str, title: &str) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        self.change_sites(SiteChange::Visited {
+            url: url.to_owned(),
+            title: title.to_owned(),
+            at,
+            id: visit_id(),
+        });
+    }
+
+    /// Gives the visit to `url` the title `title` the page reported after it loaded, in the window's copy and on the server on this machine.
+    pub fn browser_titled(&mut self, url: &str, title: &str) {
+        self.change_sites(SiteChange::Titled {
+            url: url.to_owned(),
+            title: title.to_owned(),
+        });
+    }
+
+    /// Remembers that the reader zoomed the site of `url` to `percent`, in the window's copy and on the server on this machine.
+    pub fn set_site_zoom(&mut self, url: &str, percent: u32) {
+        self.change_sites(SiteChange::Zoom {
+            url: url.to_owned(),
+            percent,
+        });
+    }
+
+    /// Makes `change` in the window's copy of sites and sends it to the server on this machine, or, while the window waits for the server's copy, asks for it if never asked and keeps the change to make again on top of it.
+    fn change_sites(&mut self, change: SiteChange) {
+        if !self.browser_sites.asked {
+            self.fetch_sites();
+        }
+        if let Some((sent, request)) = self.browser_sites.change(change) {
+            self.ask(&None, request, Pending::SiteChange(sent));
+        }
+    }
+
+    /// Takes `fetched`, the server's answer to fetch number `fetch`, as the window's copy of sites with the changes made while waiting, and those sent but not acknowledged, made again on top and sent; an answer to a superseded fetch is ignored.
+    fn sites_fetched(&mut self, fetch: u64, fetched: pm_protocol::BrowserSites) {
+        for (sent, request) in self
+            .browser_sites
+            .fetched(fetch, fetched)
+            .unwrap_or_default()
+        {
+            self.ask(&None, request, Pending::SiteChange(sent));
+        }
+    }
+
+    /// Takes `response`, the server's answer to the change to sites numbered `sent`: forgets the change when it was done, and otherwise reports the refusal, dropping the change once it was refused too often.
+    fn site_change_answered(&mut self, sent: u64, response: Response) {
+        if matches!(response, Response::Done) {
+            self.browser_sites.acknowledged(sent);
+            return;
+        }
+        let reason = Self::trouble_of(response);
+        eprintln!("pandemonium: the server refused a change to the browser's sites: {reason}");
+        if let Some(change) = self.browser_sites.refused(sent) {
+            eprintln!(
+                "pandemonium: dropped the change {change:?} after the server refused it {SITE_CHANGE_TRIES} times"
+            );
+        }
+    }
+
     /// Tells every server this window is connected to whether it can run the browser's tools for their agents.
     pub fn announce_browser(&mut self, available: bool) {
         self.browser_available = available;
@@ -597,6 +1132,10 @@ impl Work {
     }
 
     fn ask(&mut self, host: &Host, request: Request, pending: Pending) {
+        if let Some(asked) = self.offline.as_mut() {
+            asked.push((host.clone(), request));
+            return;
+        }
         if !self.links.contains_key(host) {
             self.links.insert(host.clone(), Link::default());
             let host = host.clone();
@@ -636,11 +1175,12 @@ impl Work {
         }
     }
 
-    /// Points the agents of the server on this machine at the folder of the login in use for each.
+    /// Points the agents of the server on this machine at the folder of the login in use for each, and has it keep the logins and the agents whose default account was removed.
     pub fn set_accounts(
         &mut self,
         logins: &[(String, String, String)],
         in_use: &[(String, String)],
+        removed_defaults: &[String],
     ) {
         let logins = logins
             .iter()
@@ -655,6 +1195,7 @@ impl Work {
             Request::SetAccounts {
                 logins,
                 in_use: in_use.to_vec(),
+                removed_defaults: removed_defaults.to_vec(),
             },
             Pending::Nothing,
         );
@@ -666,7 +1207,6 @@ impl Work {
             return;
         }
         self.discovered = true;
-        self.ask(&None, Request::AgentServers, Pending::AgentServers);
         for agent in self.agents.clone() {
             self.ask(
                 &None,
@@ -693,28 +1233,6 @@ impl Work {
                 })
             })
             .collect()
-    }
-
-    /// Takes `ids` as the agents the server lists, and asks the ones this window had not heard of what they let the reader change, once the others were asked.
-    fn listed(&mut self, ids: Vec<String>) {
-        let new: Vec<String> = ids
-            .iter()
-            .filter(|id| !self.agents.contains(id))
-            .cloned()
-            .collect();
-        self.agents = ids;
-        if !self.discovered {
-            return;
-        }
-        for agent in new {
-            self.ask(
-                &None,
-                Request::Discover {
-                    agent: agent.clone(),
-                },
-                Pending::Discover(None, agent),
-            );
-        }
     }
 
     /// The agent at `position`, by the id the servers know it by.
@@ -763,7 +1281,7 @@ impl Work {
     }
 
     /// Carries out what the reader asked of the agents and the folders since the last look, and returns what to copy.
-    pub fn deliver(&mut self, model: &State<Screen>) -> Vec<String> {
+    pub fn deliver(&mut self, model: &Model) -> Vec<String> {
         let mut outbox = Vec::new();
         model.update(|screen| {
             screen.diffs_wanted();
@@ -788,6 +1306,9 @@ impl Work {
                     } else {
                         placement.directory
                     };
+                    if root.is_empty() {
+                        continue;
+                    }
                     let directory = if folder.is_empty() {
                         root
                     } else {
@@ -800,6 +1321,7 @@ impl Work {
                             directory,
                             columns,
                             rows,
+                            session: self.server_number(session).map(|(_, number)| number),
                         },
                         Pending::OpenTerminal(tab),
                     );
@@ -872,10 +1394,16 @@ impl Work {
                             attachments: Self::attachments(&files),
                             submodule: placement.submodule,
                             container,
+                            scratch: placement.chat,
                         },
                         Pending::Start(session),
                     );
                 }
+                Outgoing::ContinueChat {
+                    session,
+                    project,
+                    base,
+                } => self.continue_chat(model, session, project, base),
                 Outgoing::Prompt {
                     session,
                     text,
@@ -957,11 +1485,16 @@ impl Work {
                     },
                     Pending::Nothing,
                 ),
-                Outgoing::TrustHooks { session, hooks } => self.ask_session(
+                Outgoing::Trust {
                     session,
-                    |number| Request::TrustHooks {
+                    ticket,
+                    verdict,
+                } => self.ask_session(
+                    session,
+                    |number| Request::Trust {
                         session: number,
-                        hooks,
+                        ticket,
+                        verdict,
                     },
                     Pending::Nothing,
                 ),
@@ -989,9 +1522,49 @@ impl Work {
                     },
                     Pending::Back(session, "Could not restore the files"),
                 ),
+                Outgoing::TurnChanges { session, turn } => self.ask_session(
+                    session,
+                    |number| Request::TurnChanges {
+                        session: number,
+                        turn,
+                    },
+                    Pending::Revisions(session, format!("Turn {} changes", turn + 1), Some(turn)),
+                ),
+                Outgoing::UndoTurn {
+                    session,
+                    turn,
+                    paths,
+                } => self.ask_session(
+                    session,
+                    |number| Request::UndoTurn {
+                        session: number,
+                        turn,
+                        paths,
+                    },
+                    Pending::Back(session, "Could not undo the turn"),
+                ),
                 Outgoing::Cancel { session } => self.ask_session(
                     session,
                     |number| Request::Cancel { session: number },
+                    Pending::Nothing,
+                ),
+                Outgoing::StopSubagent { session, subagent } => self.ask_session(
+                    session,
+                    |number| Request::StopSubagent {
+                        session: number,
+                        subagent,
+                    },
+                    Pending::Nothing,
+                ),
+                Outgoing::StopBackground {
+                    session,
+                    background,
+                } => self.ask_session(
+                    session,
+                    |number| Request::StopBackground {
+                        session: number,
+                        background,
+                    },
                     Pending::Nothing,
                 ),
                 Outgoing::SessionAccount { session, login } => self.ask_session(
@@ -1091,6 +1664,29 @@ impl Work {
                     |directory| Request::CherryPick { directory, commit },
                     Pending::Git(session, "cherry-pick"),
                 ),
+                Outgoing::PullRequestAction {
+                    session,
+                    action,
+                    title,
+                    plan,
+                } => {
+                    if let Some(placement) = Self::session_of(model, session)
+                        && let Some(branch) = Self::branch_of(model, session)
+                    {
+                        self.ask(
+                            &placement.host,
+                            Request::PullRequestAction {
+                                directory: placement.directory,
+                                branch,
+                                base: placement.base,
+                                action: action.to_owned(),
+                                title,
+                                plan,
+                            },
+                            Pending::PullRequestActed(session),
+                        );
+                    }
+                }
                 Outgoing::Sync { session, operation } => self.ask_in_repository(
                     model,
                     session,
@@ -1172,6 +1768,9 @@ impl Work {
                         Pending::Entry(session, what),
                     );
                 }
+                Outgoing::Import { session, files } => self.spawn(move |reporter| {
+                    let _ = reporter.send(Job::Gathered(session, import::gather(files)));
+                }),
                 Outgoing::Ignore { session, paths } => self.ask_in_folder(
                     model,
                     session,
@@ -1268,7 +1867,7 @@ impl Work {
                     head,
                     text,
                 } => self.spawn(move |reporter| {
-                    let drawn = picture::draw(&path, &text);
+                    let drawn = picture::draw(&text);
                     let _ = reporter.send(Job::Drawn(session, path, head, drawn));
                 }),
                 Outgoing::DrawDiagram { key, source } => {
@@ -1300,12 +1899,38 @@ impl Work {
                     Request::FetchBytes { url: address },
                     Pending::Figure(key),
                 ),
-                Outgoing::Accounts { logins, in_use } => self.set_accounts(&logins, &in_use),
+                Outgoing::Accounts {
+                    logins,
+                    in_use,
+                    removed_defaults,
+                } => self.set_accounts(&logins, &in_use, &removed_defaults),
                 Outgoing::SignInSession { session } => self.ask_session(
                     session,
                     |session| Request::SignInSession { session },
-                    Pending::Nothing,
+                    Pending::SignInSession,
                 ),
+                Outgoing::SaveKey { agent, key, login } => {
+                    if let Some(id) = self.agent_id(agent) {
+                        self.ask(
+                            &None,
+                            Request::SaveKey {
+                                agent: id,
+                                key: key.clone(),
+                                login: login.clone(),
+                            },
+                            Pending::SignIn(agent, login),
+                        );
+                    }
+                }
+                Outgoing::SignOut { agent } => {
+                    if let Some(id) = self.agent_id(agent) {
+                        self.ask(
+                            &None,
+                            Request::SignOut { agent: id },
+                            Pending::SignIn(agent, None),
+                        );
+                    }
+                }
                 Outgoing::SignIn { agent, login } => {
                     if let Some(id) = self.agent_id(agent) {
                         self.ask(
@@ -1366,29 +1991,24 @@ impl Work {
                     Request::Submodules { directory },
                     Pending::Submodules(project),
                 ),
-                Outgoing::Skills {
-                    agent,
-                    project,
-                    host,
-                    directory,
-                } => {
-                    if let Some(id) = self.agent_id(agent) {
-                        self.ask(
-                            &host,
-                            Request::Skills {
-                                agent: id,
-                                directory,
-                            },
-                            Pending::Skills(agent, project),
-                        );
-                    }
-                }
                 Outgoing::Discover { agent, host } => {
                     if let Some(id) = self.agent_id(agent) {
                         self.ask(
                             &host.clone(),
                             Request::Discover { agent: id.clone() },
                             Pending::Discover(host, id),
+                        );
+                    }
+                }
+                Outgoing::Allowance { agent, login } => {
+                    if let Some(id) = self.agent_id(agent) {
+                        self.ask(
+                            &None,
+                            Request::Allowance {
+                                agent: id,
+                                login: login.clone(),
+                            },
+                            Pending::Allowance(agent, login),
                         );
                     }
                 }
@@ -1407,10 +2027,17 @@ impl Work {
                 Outgoing::Open { address } => {
                     self.followed.push(address);
                 }
+                Outgoing::UsageReport { days } => {
+                    for host in self.usage_hosts() {
+                        self.ask(
+                            &host,
+                            Request::UsageReport { days },
+                            Pending::Usage(host.clone(), days),
+                        );
+                    }
+                }
                 Outgoing::LoadServers => {
-                    self.ask(&None, Request::AgentServers, Pending::AgentServers);
                     self.ask(&None, Request::McpServers, Pending::McpServers);
-                    self.ask(&None, Request::RegistryAgents, Pending::RegistryAgents);
                     self.ask(
                         &None,
                         Request::SearchTools {
@@ -1426,17 +2053,48 @@ impl Work {
                     },
                     Pending::Tools(query),
                 ),
-                Outgoing::SaveAgentServers(servers) => {
-                    self.listed(servers.iter().map(|server| server.id.clone()).collect());
-                    self.ask(
-                        &None,
-                        Request::SaveAgentServers { servers },
-                        Pending::Nothing,
-                    );
-                }
                 Outgoing::SaveMcpServers(servers) => {
                     self.ask(&None, Request::SaveMcpServers { servers }, Pending::Nothing)
                 }
+                Outgoing::ModelSlots { session, change } => {
+                    let host = session.and_then(|session| self.numbers.get(&session).cloned());
+                    match host {
+                        Some((host, number)) => self.ask(
+                            &host,
+                            Request::ModelSlots {
+                                session: Some(number),
+                                change,
+                            },
+                            Pending::ModelSlots,
+                        ),
+                        None => self.ask(
+                            &None,
+                            Request::ModelSlots {
+                                session: None,
+                                change,
+                            },
+                            Pending::ModelSlots,
+                        ),
+                    }
+                }
+                Outgoing::ModelServers => {
+                    self.ask(&None, Request::ModelServers, Pending::ModelServers)
+                }
+                Outgoing::SaveModelServer(server) => self.ask(
+                    &None,
+                    Request::SaveModelServer { server: *server },
+                    Pending::ModelServers,
+                ),
+                Outgoing::RemoveModelServer { id } => self.ask(
+                    &None,
+                    Request::RemoveModelServer { id },
+                    Pending::ModelServers,
+                ),
+                Outgoing::FindModels { ticket, server } => self.ask(
+                    &None,
+                    Request::FindModels { server: *server },
+                    Pending::FoundModels(ticket),
+                ),
                 Outgoing::Library {
                     agent,
                     project,
@@ -1467,6 +2125,40 @@ impl Work {
                         );
                     }
                 }
+                Outgoing::CreatePromptFile {
+                    project,
+                    host,
+                    directory,
+                    file,
+                    scope,
+                } => self.ask(
+                    &host,
+                    Request::CreatePromptFile {
+                        file,
+                        scope,
+                        directory,
+                    },
+                    Pending::Created(project),
+                ),
+                Outgoing::CreateCustomization {
+                    project,
+                    host,
+                    directory,
+                    kind,
+                    scope,
+                    name,
+                    description,
+                } => self.ask(
+                    &host,
+                    Request::CreateCustomization {
+                        kind,
+                        scope,
+                        name,
+                        description,
+                        directory,
+                    },
+                    Pending::Created(project),
+                ),
                 Outgoing::SaveWithheld { host, keys } => {
                     self.ask(&host, Request::SaveWithheld { keys }, Pending::Nothing)
                 }
@@ -1498,12 +2190,14 @@ impl Work {
                     Pending::Added,
                 ),
                 Outgoing::Copy { text } => copies.push(text),
-                Outgoing::SaveMachineSettings(settings) => self.save_machine_settings(settings),
+                Outgoing::SaveMachineSettings(settings) => self.save_machine_settings(*settings),
                 Outgoing::LatestRelease { channel } => self.ask_release(channel),
                 Outgoing::DownloadUpdate { channel, version } => {
                     self.download_update(channel, version)
                 }
                 Outgoing::CancelUpdate => self.ask(&None, Request::CancelUpdate, Pending::Nothing),
+                Outgoing::ReportBug => self.report_bug(model),
+                Outgoing::RevealReport { path } => code::reveal(std::path::Path::new(&path)),
                 Outgoing::Notify { title, body, how } => crate::notify::tell(how, &title, &body),
                 debugging @ (Outgoing::DebugScenarios { .. }
                 | Outgoing::DebugProcesses { .. }
@@ -1525,7 +2219,7 @@ impl Work {
     }
 
     /// Takes in what the servers and the threads have reported since the last look.
-    pub fn poll(&mut self, model: &State<Screen>) {
+    pub fn poll(&mut self, model: &Model) {
         self.ask_wanted_grammars(model);
         self.watch_shown(model);
         while let Ok(job) = self.jobs.try_recv() {
@@ -1541,9 +2235,7 @@ impl Work {
                 match item {
                     Incoming::UpdateProgress { received, total } => {
                         if host.is_none() {
-                            Self::in_workspace(model, |state| {
-                                state.with_update_progress(received, total)
-                            });
+                            model.change(|state| state.with_update_progress(received, total));
                         }
                     }
                     Incoming::Connected => {
@@ -1559,20 +2251,23 @@ impl Work {
                                 Pending::Nothing,
                             );
                         }
-                        model.update(|screen| {
-                            *screen = std::mem::take(screen).reopen_documents(&host);
-                        });
-                        Self::in_workspace(model, |state| state.host_reached(&host));
+                        if host.is_none() && self.browser_sites.asked {
+                            self.fetch_sites();
+                        }
+                        model.change(|state| state.reopen_documents(&host));
+                        model.change(|state| state.host_reached(&host));
                     }
                     Incoming::Disconnected(reason) => {
                         eprintln!("the server on {host:?} is out of reach: {reason}");
                         if host.is_none() {
                             self.resume = None;
+                            self.browser_sites.lost();
                         }
                         model.update(|screen| {
                             *screen = std::mem::take(screen).with_git_working(false);
                         });
-                        Self::in_workspace(model, |state| state.host_lost(&host));
+                        self.diagnosed(model, &host, Err(format!("out of reach: {reason}")));
+                        model.change(|state| state.host_lost(&host));
                     }
                     Incoming::Response { id, response } => {
                         let pending = self
@@ -1613,18 +2308,7 @@ impl Work {
                                 .shells
                                 .get(&(host.clone(), terminal))
                                 .copied()
-                                .and_then(|tab| {
-                                    model.read(|screen| {
-                                        let Screen::Workspace(state) = screen;
-                                        state.session_of_terminal(tab)
-                                    })
-                                });
-                            self.served.push((host.clone(), url, owner));
-                        }
-                    }
-                    Incoming::SessionServing { session, url } => {
-                        if is_served_address(&url) {
-                            let owner = self.positions.get(&(host.clone(), session)).copied();
+                                .and_then(|tab| model.read(|state| state.session_of_terminal(tab)));
                             self.served.push((host.clone(), url, owner));
                         }
                     }
@@ -1636,6 +2320,11 @@ impl Work {
                         *screen = std::mem::take(screen).with_debug(debug, view, events);
                     }),
                     Incoming::SessionAdded(info) => self.adopt(model, &host, vec![info]),
+                    Incoming::ChatContinued {
+                        chat,
+                        started,
+                        failure,
+                    } => self.chat_continued(model, &host, chat, started, failure),
                     Incoming::SessionClosed(number) => {
                         if let Some(position) = self.positions.get(&(host.clone(), number)).copied()
                         {
@@ -1649,18 +2338,18 @@ impl Work {
                             Self::projects_changed(model, &paths);
                         }
                     }
+                    Incoming::BrowserSitesChanged(sites) => {
+                        if host.is_none() {
+                            self.browser_sites.pushed(sites);
+                        }
+                    }
                     Incoming::Diagnostics {
                         directory,
                         path,
                         diagnostics,
                         ..
-                    } => model.update(|screen| {
-                        *screen = std::mem::take(screen).with_diagnostics(
-                            &host,
-                            &directory,
-                            &path,
-                            diagnostics,
-                        );
+                    } => model.change(|state| {
+                        state.with_diagnostics(&host, &directory, &path, diagnostics)
                     }),
                     Incoming::BrowserCall {
                         call,
@@ -1677,16 +2366,14 @@ impl Work {
                     Incoming::FolderChanged(directory) => {
                         self.folder_changed(model, &host, &directory);
                     }
+                    Incoming::SignInCode { agent, url, code } => {
+                        model.change(|state| state.with_sign_in_code(&agent, url, code));
+                    }
                     Incoming::ExtensionsChanged(extensions) => {
                         self.ask_extension_assets(&host);
-                        model.update(|screen| {
-                            *screen =
-                                std::mem::take(screen).with_host_extensions(&host, &extensions);
-                        });
+                        model.change(|state| state.with_host_extensions(&host, &extensions));
                         if host.is_none() {
-                            model.update(|screen| {
-                                *screen = std::mem::take(screen).with_extensions(extensions);
-                            });
+                            model.change(|state| state.with_extensions(extensions));
                         }
                     }
                 }
@@ -1705,9 +2392,56 @@ impl Work {
                 continue;
             };
             let items = client.incoming();
-            self.unheard
-                .extend(items.into_iter().map(|item| (host.clone(), item)));
+            for item in items {
+                self.queue_heard(host.clone(), item);
+            }
         }
+    }
+
+    /// Puts `item`, reported by the server on `host`, at the end of the queue of what the
+    /// window has yet to act on. Words the agent of a session said live, right after other
+    /// live words of the same session still queued, are added to those, so a burst of
+    /// streamed text is taken into the screen as one change.
+    fn queue_heard(&mut self, host: Host, item: Incoming) {
+        if let Incoming::Event {
+            session,
+            seq,
+            event: HarnessEvent::Said(text),
+        } = item
+        {
+            let heard_up_to = self
+                .history
+                .get(&(host.clone(), session))
+                .copied()
+                .unwrap_or(0);
+            if let Some((
+                last_host,
+                Incoming::Event {
+                    session: last_session,
+                    seq: last_seq,
+                    event: HarnessEvent::Said(said),
+                },
+            )) = self.unheard.back_mut()
+                && *last_host == host
+                && *last_session == session
+                && *last_seq > heard_up_to
+                && seq > *last_seq
+            {
+                said.push_str(&text);
+                *last_seq = seq;
+                return;
+            }
+            self.unheard.push_back((
+                host,
+                Incoming::Event {
+                    session,
+                    seq,
+                    event: HarnessEvent::Said(text),
+                },
+            ));
+            return;
+        }
+        self.unheard.push_back((host, item));
     }
 
     /// Whether reports from the servers are queued that the window has not acted on yet.
@@ -1750,13 +2484,11 @@ impl Work {
     }
 
     /// Takes in one report of a thread.
-    fn finish(&mut self, model: &State<Screen>, job: Job) {
+    fn finish(&mut self, model: &Model, job: Job) {
         match job {
             Job::Previewed(path, picture) => {
                 if let Some(picture) = picture {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_preview(&path, picture)
-                    });
+                    model.change(|state| state.with_preview(&path, picture));
                 }
             }
             Job::Pictured(session, path, head, read) => {
@@ -1791,7 +2523,8 @@ impl Work {
                 link.client = Some(client);
             }
             Job::Grammar(language, outcome) => self.grammar_compiled(model, &language, outcome),
-            Job::Installed(outcome) => Self::in_workspace(model, |state| match outcome {
+            Job::Gathered(session, gathered) => self.import(model, session, gathered),
+            Job::Installed(outcome) => model.change(|state| match outcome {
                 Ok(()) => state.with_update_installed(),
                 Err(reason) => state.with_update_failed(reason),
             }),
@@ -1809,9 +2542,7 @@ impl Work {
                     .collect();
                 for session in starting {
                     let line = format!("{text}\n");
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).heard(session, Event::Thought(line));
-                    });
+                    model.change(|state| state.heard(session, HarnessEvent::Thought(line)));
                 }
             }
             Job::Server(host, Err(reason)) => {
@@ -1823,11 +2554,16 @@ impl Work {
                     return;
                 };
                 for (_, pending) in link.backlog {
-                    if let Pending::Start(session) = pending {
-                        let reason = reason.clone();
-                        model.update(|screen| {
-                            *screen = std::mem::take(screen).heard(session, Event::Failed(reason));
-                        });
+                    match pending {
+                        Pending::Start(session) => {
+                            let reason = reason.clone();
+                            model
+                                .change(|state| state.heard(session, HarnessEvent::Failed(reason)));
+                        }
+                        Pending::Diagnostics(asked) => {
+                            self.diagnosed(model, &asked, Err(reason.clone()));
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1865,7 +2601,7 @@ impl Work {
     }
 
     /// Passes what the agent of the session numbered `number` on `host` did on to the screen.
-    fn heard(&mut self, model: &State<Screen>, host: &Host, number: u64, seq: u64, event: Event) {
+    fn heard(&mut self, model: &Model, host: &Host, number: u64, seq: u64, event: HarnessEvent) {
         let key = (host.clone(), number);
         let live = seq > self.history.get(&key).copied().unwrap_or(0);
         if self.forgotten.contains(&key) {
@@ -1877,27 +2613,32 @@ impl Work {
         };
         let files_moved = matches!(
             event,
-            Event::Finished(_)
-                | Event::SignedOut { .. }
-                | Event::Failed(_)
-                | Event::Restored { .. }
+            HarnessEvent::Finished(_)
+                | HarnessEvent::SignedOut { .. }
+                | HarnessEvent::Failed(_)
+                | HarnessEvent::Restored { .. }
+                | HarnessEvent::Undone { .. }
         );
-        let finished = live && matches!(event, Event::Finished(_));
-        model.update(|screen| screen.hear_in_place(session, event));
+        let finished = live && matches!(event, HarnessEvent::Finished(_));
+        if live && let HarnessEvent::ToolSignIn(address) = &event {
+            open_sign_in(address);
+        }
+        model.hear(session, event);
         let history_ends = !live && Some(&seq) >= self.history.get(&key);
         if files_moved && !live {
             self.moved_in_history.insert(key.clone());
         }
         if (files_moved && live) || (history_ends && self.moved_in_history.remove(&key)) {
             self.refresh(model, session);
+            model.change(|state| state.with_tree_stale().open_files_wanted(session));
         }
         if finished {
-            model.update(|screen| *screen = std::mem::take(screen).agent_finished(session));
+            model.change(|state| state.agent_finished(session));
         }
     }
 
     /// Tells the window whether the server is busy with something about a session's folder, when that has changed.
-    fn publish_working(&self, model: &State<Screen>) {
+    fn publish_working(&self, model: &Model) {
         let working = self
             .links
             .values()
@@ -1908,13 +2649,7 @@ impl Work {
     }
 
     /// Does what the answer to a request calls for.
-    fn answered(
-        &mut self,
-        model: &State<Screen>,
-        host: &Host,
-        pending: Pending,
-        response: Response,
-    ) {
+    fn answered(&mut self, model: &Model, host: &Host, pending: Pending, response: Response) {
         let failure = match &response {
             Response::Failed { message } => Some(message.clone()),
             _ => None,
@@ -1933,9 +2668,13 @@ impl Work {
                 if origin.is_none() && !found.settings.is_empty() {
                     let _ = pm_store::save_text(&format!("discovery-{id}"), &found.to_text());
                 }
-                model.update(|screen| {
-                    *screen = std::mem::take(screen).with_discovery_of(origin, &id, found);
-                });
+                model.change(|state| state.with_discovery_of(origin, &id, found));
+            }
+            Pending::SignInSession => {
+                model.change(WorkspaceState::sign_in_code_ended);
+                if let Some(message) = failure {
+                    eprintln!("sign-in failed: {message}");
+                }
             }
             Pending::SignIn(agent, login) => {
                 model.update(|screen| *screen = std::mem::take(screen).signed_in(agent, login));
@@ -1978,35 +2717,25 @@ impl Work {
                     self.adopt_terminals(model, &origin, terminals);
                 }
             }
-            Pending::Skills(agent, project) => {
-                if let Response::Skills { skills, names } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_skills(
-                            agent,
-                            project,
-                            skills,
-                            names.into_iter().collect(),
-                        );
-                    });
-                }
-            }
-            Pending::AgentServers => {
-                if let Response::AgentServers { servers } = response {
-                    self.listed(servers.iter().map(|server| server.id.clone()).collect());
-                    Self::in_workspace(model, |state| state.with_agent_servers(servers));
-                }
-            }
             Pending::Library(project, agent) => match response {
                 Response::Library {
                     product,
                     items,
                     withheld,
-                } => Self::in_workspace(model, |state| {
-                    state.with_library(project, agent, product, items, withheld)
-                }),
+                } => model
+                    .change(|state| state.with_library(project, agent, product, items, withheld)),
                 other => {
                     let reason = Self::trouble_of(other);
-                    Self::in_workspace(model, |state| state.with_library_failed(reason));
+                    model.change(|state| state.with_library_failed(reason));
+                }
+            },
+            Pending::Created(project) => match response {
+                Response::Created { path } => {
+                    model.change(|state| state.with_customization_created(project, path))
+                }
+                other => {
+                    let reason = Self::trouble_of(other);
+                    model.change(|state| state.with_customization_failed(reason));
                 }
             },
             Pending::ToolSets(project, agent) => match response {
@@ -2014,32 +2743,85 @@ impl Work {
                     product,
                     sets,
                     withheld,
-                } => Self::in_workspace(model, |state| {
-                    state.with_tool_sets(project, agent, product, sets, withheld)
-                }),
+                } => model
+                    .change(|state| state.with_tool_sets(project, agent, product, sets, withheld)),
                 other => {
                     let reason = Self::trouble_of(other);
-                    Self::in_workspace(model, |state| state.with_library_failed(reason));
+                    model.change(|state| state.with_library_failed(reason));
                 }
             },
-            Pending::McpServers => {
-                if let Response::McpServers { servers } = response {
-                    Self::in_workspace(model, |state| state.with_mcp_servers(servers));
-                }
-            }
-            Pending::RegistryAgents => {
+            Pending::Usage(host, days) => {
                 let answer = match response {
-                    Response::RegistryAgents { agents } => Ok(agents),
+                    Response::UsageReport { report } => Ok(report),
                     other => Err(Self::trouble_of(other)),
                 };
-                Self::in_workspace(model, |state| state.with_registry_agents(answer));
+                model.change(|state| state.with_usage_report(host, days, answer));
+            }
+            Pending::Diagnostics(host) => {
+                let answer = match response {
+                    Response::Diagnostics { files } => Ok(files),
+                    other => Err(Self::trouble_of(other)),
+                };
+                self.diagnosed(model, &host, answer);
+            }
+            Pending::McpServers => {
+                if let Response::McpServers { servers } = response {
+                    model.change(|state| state.with_mcp_servers(servers));
+                }
+            }
+            Pending::BrowserSites(fetch) => {
+                if let Response::BrowserSites { sites } = response {
+                    self.sites_fetched(fetch, sites);
+                }
+            }
+            Pending::SiteChange(sent) => self.site_change_answered(sent, response),
+            Pending::ModelServers => match response {
+                Response::ModelServers { servers } => {
+                    let mut agents = Vec::new();
+                    model.change(|state| {
+                        let state = state.with_model_servers(servers);
+                        agents = state
+                            .settings_servers
+                            .agents
+                            .iter()
+                            .map(|agent| agent.id.clone())
+                            .collect();
+                        state
+                    });
+                    self.agents = agents;
+                }
+                other => {
+                    let reason = Self::trouble_of(other);
+                    model.change(|state| state.with_model_servers_failed(reason));
+                }
+            },
+            Pending::ModelSlots => match response {
+                Response::ModelSlots { slots, presets } => {
+                    let book = pm_harness::SlotBook { slots, presets };
+                    model.change(|state| state.with_model_slots(book));
+                }
+                other => {
+                    let reason = Self::trouble_of(other);
+                    model.change(|state| state.with_model_slots_failed(reason));
+                }
+            },
+            Pending::FoundModels(ticket) => {
+                let answer = match response {
+                    Response::FoundModels {
+                        error: Some(reason),
+                        ..
+                    } => Err(reason),
+                    Response::FoundModels { models, .. } => Ok(models),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_found_models(ticket, answer));
             }
             Pending::Tools(query) => {
                 let answer = match response {
                     Response::ToolListings { listings } => Ok(listings),
                     other => Err(Self::trouble_of(other)),
                 };
-                Self::in_workspace(model, |state| state.with_tool_listings(&query, answer));
+                model.change(|state| state.with_tool_listings(&query, answer));
             }
             Pending::Owners => {
                 let listed = match response {
@@ -2057,7 +2839,7 @@ impl Work {
                         .collect()),
                     other => Err(Self::trouble_of(other)),
                 };
-                Self::in_workspace(model, |state| state.with_owners(listed));
+                model.change(|state| state.with_owners(listed));
             }
             Pending::Repositories(login) => {
                 let listed = match response {
@@ -2075,7 +2857,7 @@ impl Work {
                         .collect()),
                     other => Err(Self::trouble_of(other)),
                 };
-                Self::in_workspace(model, |state| state.with_repositories(&login, listed));
+                model.change(|state| state.with_repositories(&login, listed));
             }
             Pending::Folders(requested) => {
                 let listed = match response {
@@ -2088,14 +2870,14 @@ impl Work {
             }
             Pending::Added => match response {
                 Response::Directory { path } => {
-                    Self::in_workspace(model, |state| state.adder_landed(&path));
-                    if let Some(paths) = model.get().project_paths() {
+                    model.change(|state| state.adder_landed(&path));
+                    if let Some(paths) = model.read(Screen::project_paths) {
                         self.save_projects(paths);
                     }
                     self.relist();
                 }
                 Response::Failed { message } => {
-                    Self::in_workspace(model, |state| state.adder_failed(&message));
+                    model.change(|state| state.adder_failed(&message));
                 }
                 _ => {}
             },
@@ -2106,38 +2888,37 @@ impl Work {
                     ignored,
                 } = response
                 {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_files(&key, paths, folders, ignored);
-                    });
+                    model.change(|state| state.with_files(&key, paths, folders, ignored));
                 }
             }
             Pending::Branches(project) => {
                 if let Response::Branches { names } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_branches(project, names)
-                    });
+                    model.change(|state| state.with_branches(project, names));
                 }
             }
             Pending::DevContainer(project) => {
                 if let Response::DevContainer { configured } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_devcontainer(project, configured)
-                    });
+                    model.change(|state| state.with_devcontainer(project, configured));
                 }
             }
             Pending::Submodules(project) => {
                 if let Response::Submodules { paths } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_submodules(project, paths)
-                    });
+                    model.change(|state| state.with_submodules(project, paths));
                 }
+            }
+            Pending::Allowance(agent, login) => {
+                let limits = match response {
+                    Response::Allowance { limits } => limits.map(|allowance| allowance.0),
+                    _ => None,
+                };
+                model.change(|state| state.with_allowance(agent, login, limits));
             }
             Pending::Identity(agent, naming) => {
                 if let Response::Identity { default, selected } = response {
                     model.update(|screen| {
-                        *screen = screen
-                            .clone()
-                            .with_identity(agent, default, selected, naming);
+                        *screen = screen.clone().in_workspace(|state| {
+                            state.with_identity(agent, default, selected, naming)
+                        });
                     });
                 }
             }
@@ -2148,6 +2929,7 @@ impl Work {
                     branch,
                     head,
                     skipped,
+                    tree,
                 } => {
                     if self.cancelled.remove(&session) {
                         self.ask(
@@ -2162,22 +2944,31 @@ impl Work {
                     }
                     self.numbers.insert(session, (host.clone(), number));
                     self.positions.insert((host.clone(), number), session);
+                    self.claim_shells(model, session);
                     if let Some(client) = self.links.get(host).and_then(|link| link.client.as_ref())
                     {
                         client.watch(number, 0);
                     }
                     model.update(|screen| {
-                        *screen = std::mem::take(screen).worktree_ready(
-                            session,
-                            &directory,
-                            branch.as_deref(),
-                            head.as_deref(),
-                        );
-                        for (path, reason) in &skipped {
-                            *screen = std::mem::take(screen).noted(
+                        *screen = std::mem::take(screen).in_workspace(|state| {
+                            state.worktree_ready(
                                 session,
-                                &format!("Could not check out the submodule {path}: {reason}"),
-                            );
+                                &directory,
+                                branch.as_deref(),
+                                head.as_deref(),
+                            )
+                        });
+                        let Screen::Workspace(state) = screen;
+                        if let Some(held) = state.sessions.get_mut(session) {
+                            held.tree = tree.clone();
+                        }
+                        for (path, reason) in &skipped {
+                            *screen = std::mem::take(screen).in_workspace(|state| {
+                                state.noted(
+                                    session,
+                                    &format!("Could not check out the submodule {path}: {reason}"),
+                                )
+                            });
                         }
                     });
                     for (seq, event) in self
@@ -2189,27 +2980,32 @@ impl Work {
                     }
                 }
                 Response::Failed { message } if !self.cancelled.contains(&session) => {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).heard(session, Event::Failed(message));
-                    });
+                    model.change(|state| state.heard(session, HarnessEvent::Failed(message)));
                 }
                 Response::Failed { .. } => {
                     self.cancelled.remove(&session);
                 }
                 _ => {}
             },
+            Pending::Continue(number) => {
+                if let Response::Failed { message } = response {
+                    self.chat_continued(model, host, number, None, Some(message));
+                }
+            }
             Pending::Close(number) => {
                 if let Some(position) = self.positions.get(&(host.clone(), number)).copied() {
-                    model.update(|screen| {
-                        let taken = std::mem::take(screen);
-                        *screen = match response {
-                            Response::Done => taken.closed_elsewhere(position),
-                            Response::Uncommitted => taken.asking_to_close(position),
-                            Response::Failed { message } => {
-                                taken.git_failed(&format!("Could not close the session: {message}"))
-                            }
-                            _ => taken,
-                        };
+                    let chat =
+                        Self::session_of(model, position).is_some_and(|placement| placement.chat);
+                    model.change(|state| match response {
+                        Response::Done => state.closed_session(position, false, false),
+                        Response::Uncommitted => state.asking_to_close(position),
+                        Response::Failed { message } if chat => {
+                            state.noted(position, &format!("Could not close the chat: {message}"))
+                        }
+                        Response::Failed { message } => {
+                            state.git_failed(&format!("Could not close the session: {message}"))
+                        }
+                        _ => state,
                     });
                 }
             }
@@ -2226,14 +3022,18 @@ impl Work {
                 {
                     model.update(|screen| {
                         *screen = std::mem::take(screen)
-                            .refreshed(session, &changes, commits)
-                            .checked_out(session, branch.as_deref(), head.as_deref())
-                            .tracked(session, branch.as_deref(), tracking, operation)
-                            .with_standings(session, repositories);
+                            .in_workspace(|state| state.refreshed(session, &changes, commits))
+                            .in_workspace(|state| {
+                                state.checked_out(session, branch.as_deref(), head.as_deref())
+                            })
+                            .in_workspace(|state| {
+                                state.tracked(session, branch.as_deref(), tracking, operation)
+                            })
+                            .in_workspace(|state| state.with_standings(session, repositories));
                     });
                 } else if let Some(message) = failure {
                     let reason = format!("Could not read the folder: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).git_failed(&reason));
+                    model.change(|state| state.git_failed(&reason));
                 }
                 if self.read_again.remove(&session) {
                     self.refresh(model, session);
@@ -2249,8 +3049,8 @@ impl Work {
                     repository: _,
                 } = response
                 {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_standing(
+                    model.change(|state| {
+                        state.with_standing(
                             session,
                             pm_components::lazy_diffs::Standing {
                                 branch,
@@ -2259,7 +3059,7 @@ impl Work {
                                 operation,
                                 repositories,
                             },
-                        );
+                        )
                     });
                 }
             }
@@ -2268,24 +3068,20 @@ impl Work {
                     Response::Diffs { files } => files,
                     _ => Vec::new(),
                 };
-                model.update(|screen| {
-                    *screen = std::mem::take(screen).with_diffs(session, &asked, files);
-                });
+                model.change(|state| state.with_diffs(session, &asked, files));
             }
             Pending::Stage(session) => {
                 if let Some(message) = failure {
                     let reason = format!("Could not stage the files: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).git_failed(&reason));
+                    model.change(|state| state.git_failed(&reason));
                 }
                 self.refresh(model, session);
             }
             Pending::Git(session, what) => {
-                model.update(|screen| {
-                    *screen = std::mem::take(screen).remote_done(session, None);
-                });
+                model.change(|state| state.remote_done(session, None));
                 if let Some(message) = failure {
                     let reason = format!("Could not {what}: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).git_failed(&reason));
+                    model.change(|state| state.git_failed(&reason));
                 }
                 self.refresh(model, session);
             }
@@ -2293,37 +3089,46 @@ impl Work {
                 let failed = failure.is_some();
                 if let Some(message) = failure {
                     let reason = format!("Could not save {path}: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).git_failed(&reason));
+                    model.change(|state| state.git_failed(&reason));
                 }
-                model.update(|screen| {
-                    *screen = std::mem::take(screen).with_file_written(session, &path, failed);
-                });
+                model.change(|state| state.with_file_written(session, &path, failed));
                 self.refresh(model, session);
             }
             Pending::Entry(session, what) => {
                 if let Response::Edited { files } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_edited_files(session, files);
-                    });
+                    model.change(|state| state.with_edited_files(session, files));
                 } else if let Some(message) = failure {
                     let reason = format!("Could not {what}: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).git_failed(&reason));
+                    model.change(|state| state.git_failed(&reason));
                 }
-                model.update(|screen| *screen = std::mem::take(screen).with_tree_stale());
+                model.change(|state| state.with_tree_stale());
                 self.refresh(model, session);
             }
+            Pending::Imported(session) => {
+                if let Some(message) = failure {
+                    let reason = format!("Could not bring it in: {message}");
+                    model.change(|state| state.git_failed(&reason));
+                }
+                let left = self
+                    .importing
+                    .get(&session)
+                    .map_or(0, |left| left.saturating_sub(1));
+                if left == 0 {
+                    self.importing.remove(&session);
+                    model.change(|state| state.with_tree_stale());
+                    self.refresh(model, session);
+                } else {
+                    self.importing.insert(session, left);
+                }
+            }
             Pending::SubmoduleHeads(session) => {
-                if let Response::SubmoduleHeads { heads } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_submodule_heads(session, heads);
-                    });
+                if let Response::SubmoduleHeads { heads, folder } = response {
+                    model.change(|state| state.with_submodule_heads(session, heads, folder));
                 }
             }
             Pending::SessionBranches(session) => {
                 if let Response::Branches { names } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_session_branches(session, names);
-                    });
+                    model.change(|state| state.with_session_branches(session, names));
                 }
             }
             Pending::ReadFile(session, path, head) => {
@@ -2342,7 +3147,7 @@ impl Work {
             }
             Pending::ReadPicture(session, path, head) => match response {
                 Response::Bytes { bytes, truncated } => self.spawn(move |reporter| {
-                    let read = picture::decode(&path, &bytes, truncated);
+                    let read = picture::decode(&bytes, truncated);
                     let _ = reporter.send(Job::Pictured(session, path, head, read));
                 }),
                 other => {
@@ -2376,12 +3181,10 @@ impl Work {
                 let failed = failure.is_some();
                 if let Some(message) = failure {
                     let reason = format!("The commit failed: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).git_failed(&reason));
+                    model.change(|state| state.git_failed(&reason));
                 }
                 if failed || !push {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).remote_done(session, None);
-                    });
+                    model.change(|state| state.remote_done(session, None));
                 }
                 self.refresh(model, session);
                 if push && !failed {
@@ -2397,9 +3200,25 @@ impl Work {
                 }
             }
             Pending::Remote(session) => {
-                model.update(|screen| {
-                    *screen = std::mem::take(screen).remote_done(session, failure);
-                });
+                model.change(|state| state.remote_done(session, failure));
+                self.refresh(model, session);
+            }
+            Pending::PullRequest(session) => {
+                if let Response::PullRequest { request, host } = response {
+                    model.change(|state| state.with_pull_request(session, request, host));
+                }
+            }
+            Pending::PullRequestActed(session) => {
+                let (request, compare) = match response {
+                    Response::PullRequestActed { request, compare } => (request, compare),
+                    _ => (None, None),
+                };
+                if let Some(address) = compare
+                    && let Err(reason) = pm_harness::open_address(&address)
+                {
+                    eprintln!("could not open the page to open a pull request on: {reason}");
+                }
+                model.change(|state| state.pull_request_done(session, request, failure));
                 self.refresh(model, session);
             }
             Pending::BranchInfo(session, branch) => {
@@ -2420,23 +3239,17 @@ impl Work {
                         elsewhere,
                         follows,
                     };
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_branch_info(session, branch, info);
-                    });
+                    model.change(|state| state.with_branch_info(session, branch, info));
                 }
             }
             Pending::Stashes(session) => {
                 if let Response::Stashes { stashes } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_stashes(session, stashes);
-                    });
+                    model.change(|state| state.with_stashes(session, stashes));
                 }
             }
             Pending::Log(session) => {
                 if let Response::Log { commits } = response {
-                    model.update(|screen| {
-                        *screen = std::mem::take(screen).with_history(session, commits);
-                    });
+                    model.change(|state| state.with_history(session, commits));
                 }
             }
             Pending::Fork(session) => match response {
@@ -2444,8 +3257,10 @@ impl Work {
                     let branched = sessions.first().map(|info| (host.clone(), info.session));
                     self.adopt(model, host, sessions);
                     if let Some(position) = branched.and_then(|key| self.positions.get(&key)) {
-                        let open = FocusId(SESSION_BASE + *position as u64);
-                        model.update(|screen| *screen = std::mem::take(screen).after(open));
+                        let open = pm_components::target::Target::Sidebar(
+                            pm_components::areas::SidebarEvent::Session(*position),
+                        );
+                        model.change(|state| state.handle(Event::pressing(open)));
                     }
                 }
                 _ => {
@@ -2453,7 +3268,7 @@ impl Work {
                         "Could not branch from this reply: {}",
                         failure.unwrap_or_else(|| "the server answered something else".to_owned())
                     );
-                    model.update(|screen| *screen = std::mem::take(screen).noted(session, &reason));
+                    model.change(|state| state.noted(session, &reason));
                 }
             },
             Pending::Grammar(_)
@@ -2464,6 +3279,7 @@ impl Work {
             | Pending::Definitions(..)
             | Pending::Base(..)
             | Pending::Symbols(..)
+            | Pending::Chats(_)
             | Pending::Problems(_)
             | Pending::Blame(..)
             | Pending::Highlights(..)
@@ -2515,7 +3331,7 @@ impl Work {
             Pending::Back(session, failing) => {
                 if let Some(message) = failure {
                     let reason = format!("{failing}: {message}");
-                    model.update(|screen| *screen = std::mem::take(screen).noted(session, &reason));
+                    model.change(|state| state.noted(session, &reason));
                 }
             }
         }
@@ -2551,7 +3367,7 @@ impl Work {
     }
 
     /// Takes in the server's number for the shell of `tab`: what was done to it meanwhile is sent, and what it printed meanwhile is shown.
-    fn opened_terminal(&mut self, model: &State<Screen>, host: &Host, tab: u64, terminal: u64) {
+    fn opened_terminal(&mut self, model: &Model, host: &Host, tab: u64, terminal: u64) {
         self.tabs.insert(tab, (host.clone(), terminal));
         self.shells.insert((host.clone(), terminal), tab);
         if let Some(client) = self.links.get(host).and_then(|link| link.client.as_ref()) {
@@ -2563,12 +3379,48 @@ impl Work {
         for item in self.held.remove(&tab).unwrap_or_default() {
             self.send_to_terminal(host, tab, terminal, item);
         }
+        if let Some(session) = model.read(|screen| {
+            let Screen::Workspace(state) = screen;
+            state
+                .sessions
+                .iter()
+                .position(|held| held.terminals.iter().any(|shell| shell.id == tab))
+        }) {
+            self.claim_shells(model, session);
+        }
+    }
+
+    /// Has the server make every shell the session at `session` shows belong to it, once the server has numbered both, so that closing the session ends them: a shell opened on the page for starting work moves to the session started there without the server knowing.
+    fn claim_shells(&mut self, model: &Model, session: usize) {
+        let Some((_, number)) = self.server_number(session) else {
+            return;
+        };
+        let tabs: Vec<u64> = model.read(|screen| {
+            let Screen::Workspace(state) = screen;
+            state
+                .sessions
+                .get(session)
+                .map(|held| held.terminals.iter().map(|shell| shell.id).collect())
+                .unwrap_or_default()
+        });
+        for tab in tabs {
+            if let Some((host, terminal)) = self.tabs.get(&tab).cloned() {
+                self.ask(
+                    &host,
+                    Request::ClaimTerminal {
+                        terminal,
+                        session: number,
+                    },
+                    Pending::Nothing,
+                );
+            }
+        }
     }
 
     /// Adds a tab for each shell of the server on `origin` that runs in the folder of a session the window shows and has no tab yet, as after a reconnect. It never starts a shell that was not running.
     fn adopt_terminals(
         &mut self,
-        model: &State<Screen>,
+        model: &Model,
         origin: &Host,
         terminals: Vec<pm_protocol::TerminalInfo>,
     ) {
@@ -2577,7 +3429,8 @@ impl Work {
             if self.shells.contains_key(&key) {
                 continue;
             }
-            let Some(session) = model.get().session_in(origin, &info.directory) else {
+            let Some(session) = model.read(|screen| screen.session_in(origin, &info.directory))
+            else {
                 continue;
             };
             let mut adopted = None;
@@ -2595,13 +3448,64 @@ impl Work {
         }
     }
 
-    /// Adds the sessions of the server of `origin` that the window does not show yet, and starts watching them.
-    fn adopt(
+    /// Asks the server of the chat at `session` to continue it as a session in the project at `project`, in a worktree made from `base`, when the project is on the chat's machine; the session is called what the chat is.
+    fn continue_chat(&mut self, model: &Model, session: usize, project: usize, base: String) {
+        let placement = Self::session_of(model, session);
+        let repository = model.read(|state| {
+            let machine = placement.as_ref().map(|placement| &placement.host)?;
+            state
+                .projects
+                .get(project)
+                .filter(|held| held.host() == *machine)
+                .map(|held| held.directory().to_string_lossy().into_owned())
+        });
+        let (Some(placement), Some(repository), Some((host, number))) =
+            (placement, repository, self.numbers.get(&session).cloned())
+        else {
+            model.change(|state| {
+                state.chat_continued(
+                    session,
+                    None,
+                    Some("the chat or the project is not on a server"),
+                )
+            });
+            return;
+        };
+        self.ask(
+            &host,
+            Request::ContinueChat {
+                session: number,
+                repository,
+                base,
+                title: placement.title,
+            },
+            Pending::Continue(number),
+        );
+    }
+
+    /// Takes in how continuing the chat numbered `chat` on `host` went: the session that continues it is listed and shown, or the chat is told why there is none.
+    fn chat_continued(
         &mut self,
-        model: &State<Screen>,
-        origin: &Host,
-        sessions: Vec<pm_protocol::SessionInfo>,
+        model: &Model,
+        host: &Host,
+        chat: u64,
+        started: Option<pm_protocol::SessionInfo>,
+        failure: Option<String>,
     ) {
+        let number = started.as_ref().map(|info| info.session);
+        if let Some(info) = started {
+            self.adopt(model, host, vec![info]);
+        }
+        let Some(position) = self.positions.get(&(host.clone(), chat)).copied() else {
+            return;
+        };
+        let session =
+            number.and_then(|number| self.positions.get(&(host.clone(), number)).copied());
+        model.change(|state| state.chat_continued(position, session, failure.as_deref()));
+    }
+
+    /// Adds the sessions of the server of `origin` that the window does not show yet, starts watching them, and takes in what their agents did before the window knew them.
+    fn adopt(&mut self, model: &Model, origin: &Host, sessions: Vec<pm_protocol::SessionInfo>) {
         let fresh: Vec<_> = sessions
             .into_iter()
             .filter(|info| !self.positions.contains_key(&(origin.clone(), info.session)))
@@ -2622,8 +3526,7 @@ impl Work {
                 .iter()
                 .find(|receipt| receipt.host == *origin && receipt.number == number)
             {
-                model.update(|screen| {
-                    let Screen::Workspace(state) = screen;
+                model.update(|state| {
                     let session = &mut state.sessions[position];
                     session.read_through = receipt.through;
                     session.marked_unread = receipt.marked;
@@ -2636,8 +3539,7 @@ impl Work {
                 .find(|saved| saved.host == *origin && saved.number == number)
             {
                 let (tabs, active, tools, width) = saved.tabs();
-                model.update(|screen| {
-                    let Screen::Workspace(state) = screen;
+                model.update(|state| {
                     state.restore_session_browser(position, &tabs, active, tools, width);
                 });
             }
@@ -2647,12 +3549,19 @@ impl Work {
             if let Some(client) = self.links.get(origin).and_then(|link| link.client.as_ref()) {
                 client.watch(number, 0);
             }
+            for (seq, event) in self
+                .early
+                .remove(&(origin.clone(), number))
+                .unwrap_or_default()
+            {
+                self.heard(model, origin, number, seq, event);
+            }
         }
         self.finish_resuming(model, origin);
     }
 
     /// Opens the session the window was left on, and scrolls the sidebar as it was, once the server of `origin` that holds the session has listed its sessions.
-    fn finish_resuming(&mut self, model: &State<Screen>, origin: &Host) {
+    fn finish_resuming(&mut self, model: &Model, origin: &Host) {
         if self
             .resume
             .as_ref()
@@ -2672,6 +3581,18 @@ impl Work {
         });
     }
 
+    /// The machines whose servers are asked what their sessions used: this one, then every other the window is connected to, in the order of their names.
+    fn usage_hosts(&self) -> Vec<Host> {
+        let mut others: Vec<Host> = self
+            .links
+            .keys()
+            .filter(|host| host.is_some())
+            .cloned()
+            .collect();
+        others.sort();
+        std::iter::once(None).chain(others).collect()
+    }
+
     /// Why `response` is not the answer that was waited for.
     fn trouble_of(response: Response) -> String {
         match response {
@@ -2680,47 +3601,58 @@ impl Work {
         }
     }
 
-    /// Replaces the workspace with what `change` makes of it, while the workspace is showing.
-    fn in_workspace(model: &State<Screen>, change: impl FnOnce(WorkspaceState) -> WorkspaceState) {
-        model.update(|screen| {
-            let Screen::Workspace(state) = screen;
-            *state = change(std::mem::replace(state, WorkspaceState::new(&[])));
-        });
-    }
-
     /// Adds the projects another client added on this machine.
-    fn projects_changed(model: &State<Screen>, paths: &[String]) {
+    fn projects_changed(model: &Model, paths: &[String]) {
         model.update(|screen| {
             let mut next = std::mem::take(screen);
             for path in paths {
-                next = next.with_project(path);
+                next = next.in_workspace(|state| state.with_project(path));
             }
             *screen = next;
         });
     }
 
     /// Where the session at `session` works.
-    fn session_of(model: &State<Screen>, session: usize) -> Option<Placement> {
-        model.read(|screen| {
-            let Screen::Workspace(state) = screen;
+    fn session_of(model: &Model, session: usize) -> Option<Placement> {
+        model.read(|state| {
             let held = state.sessions.get(session)?;
-            let project = state.projects.get(held.project)?;
+            let repository = match held.project {
+                Some(project) => state
+                    .projects
+                    .get(project)?
+                    .directory()
+                    .to_string_lossy()
+                    .into_owned(),
+                None => String::new(),
+            };
             Some(Placement {
-                host: project.host(),
+                host: state.machine_of(held)?,
                 directory: held.directory.clone(),
                 agent: held.agent,
                 base: held.base.clone(),
-                repository: project.directory().to_string_lossy().into_owned(),
+                repository,
+                chat: held.is_chat(),
                 title: held.title.clone(),
                 submodule: held.submodule.clone(),
             })
         })
     }
 
+    /// The branch the session at `session` has checked out, or nothing when it is at a bare commit or not known.
+    fn branch_of(model: &Model, session: usize) -> Option<String> {
+        model.read(|state| {
+            state
+                .sessions
+                .get(session)
+                .filter(|held| held.on_branch && !held.branch.is_empty())
+                .map(|held| held.branch.clone())
+        })
+    }
+
     /// Asks the machine the session at `session` is on for what `make` builds from the folder of the repository the git panel works on: the session's folder, or the submodule picked in it.
     fn ask_in_repository(
         &mut self,
-        model: &State<Screen>,
+        model: &Model,
         session: usize,
         make: impl FnOnce(String) -> Request,
         pending: Pending,
@@ -2734,25 +3666,53 @@ impl Work {
         );
     }
 
-    /// Asks the machine the session at `session` is on for what `make` builds from its folder.
+    /// Asks the machine the session at `session` is on for what `make` builds from its folder; nothing is asked for a chat whose scratch folder its server has yet to make.
     fn ask_in_folder(
         &mut self,
-        model: &State<Screen>,
+        model: &Model,
         session: usize,
         make: impl FnOnce(String) -> Request,
         pending: Pending,
     ) {
-        if let Some(placement) = Self::session_of(model, session) {
+        if let Some(placement) = Self::session_of(model, session)
+            .filter(|placement| !(placement.chat && placement.directory.is_empty()))
+        {
             self.ask(&placement.host, make(placement.directory), pending);
         }
     }
 
-    /// Looks at the folder of the session at `session` again, for its changes and commits.
-    fn refresh(&mut self, model: &State<Screen>, session: usize) {
+    /// Asks the server of the session at `session` to write what was read for its folder, and tells the reader what was left out.
+    fn import(&mut self, model: &Model, session: usize, gathered: import::Gathered) {
+        if !gathered.skipped.is_empty() {
+            let reason = format!(
+                "Not everything was brought in: {}",
+                gathered.skipped.join("; ")
+            );
+            model.change(|state| state.git_failed(&reason));
+        }
+        if Self::session_of(model, session).is_none() {
+            return;
+        }
+        *self.importing.entry(session).or_default() += gathered.changes.len();
+        for change in gathered.changes {
+            self.ask_in_folder(
+                model,
+                session,
+                |directory| entry_request(change, directory),
+                Pending::Imported(session),
+            );
+        }
+    }
+
+    /// Looks at the folder of the session at `session` again, for its changes and commits. Nothing is asked about a chat, which has no branch, worktree or diff.
+    fn refresh(&mut self, model: &Model, session: usize) {
         let Some(placement) = Self::session_of(model, session) else {
             return;
         };
-        model.update(|screen| *screen = std::mem::take(screen).bases_wanted(session));
+        if placement.chat {
+            return;
+        }
+        model.change(|state| state.bases_wanted(session));
         let inspecting = self.links.get(&placement.host).is_some_and(|link| {
             link.waiting
                 .values()
@@ -2785,6 +3745,21 @@ impl Work {
             },
             Pending::SubmoduleHeads(session),
         );
+        let asking_pull = self.links.get(&placement.host).is_some_and(|link| {
+            link.waiting
+                .values()
+                .any(|pending| matches!(pending, Pending::PullRequest(held) if *held == session))
+        });
+        if !asking_pull && let Some(branch) = Self::branch_of(model, session) {
+            self.ask(
+                &placement.host,
+                Request::PullRequest {
+                    directory: placement.directory.clone(),
+                    branch,
+                },
+                Pending::PullRequest(session),
+            );
+        }
         if let Some(all) = log {
             let submodule = model.read(|screen| screen.repository_of(session));
             self.ask(
@@ -2804,23 +3779,12 @@ impl Work {
 const PREVIEW_SIDE: u32 = 512;
 
 /// The picture in the file at `path`, shrunk to a preview, or nothing when the file is not a picture.
-fn decode_preview(path: &str) -> Option<Picture> {
-    use std::hash::{Hash, Hasher};
-    let modified = std::fs::metadata(path)
-        .and_then(|data| data.modified())
-        .ok();
+fn decode_preview(path: &str) -> Option<ImageData> {
     let decoded = image::open(path)
         .ok()?
         .thumbnail(PREVIEW_SIDE, PREVIEW_SIDE);
     let rgba = decoded.to_rgba8();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (path, modified).hash(&mut hasher);
-    Some(Picture {
-        key: hasher.finish(),
-        width: rgba.width(),
-        height: rgba.height(),
-        pixels: std::sync::Arc::new(rgba.into_raw()),
-    })
+    ImageData::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
 }
 
 /// Shows `directory` in the file manager of this machine.
@@ -2837,4 +3801,11 @@ fn show_in_file_manager(directory: &str) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+}
+
+/// Opens the sign-in page at `address` a tool server of an agent wants, in the reader's browser on this machine; a page that cannot be opened is reported on standard error, and the session still shows its address.
+fn open_sign_in(address: &str) {
+    if let Err(reason) = pm_harness::open_address(address) {
+        eprintln!("could not open a tool server's sign-in page: {reason}");
+    }
 }

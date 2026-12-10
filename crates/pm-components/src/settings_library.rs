@@ -1,57 +1,37 @@
 //! The pages of the settings window that list what agents are given in a project: an overview, the skills, instructions, agent definitions and hooks found in the folders the agent reads, and the tools it may call, each with a switch that leaves it out of new sessions.
 
+use crate::button;
+use crate::events;
+use crate::icons;
+use crate::target::Target;
+use crate::theme;
+use rustle::{Alignment, Arrangement, TextOverflow};
+
 use std::path::Path;
 
-use pm_icon::IconName;
-use pm_input::FocusId;
 use pm_protocol::library::{Item, Kind, Product, Scope, Source, ToolSet, locations};
-use pm_style::{
-    Role, flex, flex_1, flex_col, flex_none, gap, items_center, min_w_px, overflow_hidden, pl,
-};
-use pm_ui::{Node, node};
+use rustle::Modifier;
 
+use crate::theme::Role;
+
+use crate::Badge;
 use crate::button::Variant;
-use crate::parts::{clipped, glyph, line};
+use crate::parts::glyph;
 use crate::settings::Section;
-use crate::settings_row::{choices, switch};
+use crate::settings_drafts::{draft_node, draftable, new_button};
+use crate::settings_row::switch;
+use crate::settings_rows::{ITEM_OPENS, ITEM_SWITCHES, SET_FOLDS, SET_SWITCHES, TOOL_SWITCHES};
 use crate::settings_servers::{
-    boxed, card, flat_row, heading_only, note, paragraph, search_box, wrapped_note,
+    boxed, card, flat_row, heading_only, name_tone, note, paragraph, search_box, spread, titled,
+    wrapped_note,
 };
-use crate::size::Size;
 use crate::state::{Outgoing, Page, WorkspaceState};
-use crate::{Badge, Button};
-
-/// The first of the choices of the agent the pages read for; the rest follow it.
-const AGENT_PICK_BASE: u64 = 20_000_950;
-
-/// One past the last choice of the agent the pages read for.
-const AGENT_PICK_END: u64 = 20_001_000;
-
-/// The first of the switches turning a customization on or off; the rest follow it.
-const ITEM_SWITCH_BASE: u64 = 20_001_000;
-
-/// The first of the buttons opening the file of a customization; the rest follow it.
-const ITEM_OPEN_BASE: u64 = 20_006_500;
-
-/// The first of the switches turning one tool on or off, counted across every set; the rest follow it.
-const TOOL_SWITCH_BASE: u64 = 20_007_500;
-
-/// The first of the switches turning a whole set of tools on or off; the rest follow it.
-const SET_SWITCH_BASE: u64 = 20_009_500;
-
-/// The first of the headings that fold a set of tools away or show it; the rest follow it.
-const SET_FOLD_BASE: u64 = 20_009_750;
-
-/// One past the last name the pages answer to.
-const LIBRARY_END: u64 = 20_010_000;
 
 /// What the pages hold: what was read for which project and agent, and which sets of tools are unfolded.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
-    /// The project and the agent, by position, what is held was read for.
-    pub of: Option<(usize, usize)>,
-    /// The agent chosen on the pages, by position, in place of the one the prompt is for.
-    pub agent: Option<usize>,
+    /// The project, by position or nothing when none is open, and the agent, by position, what is held was read for.
+    pub of: Option<(Option<usize>, usize)>,
     /// The product the agent runs, as its server says.
     pub product: Option<Product>,
     /// The customizations found, or nothing while they are being read.
@@ -64,6 +44,15 @@ pub struct Library {
     pub error: Option<String>,
     /// The sets of tools unfolded, by id.
     pub open_sets: Vec<String>,
+    /// The form for a new customization, while it is open.
+    pub draft: Option<crate::settings_drafts::DraftForm>,
+}
+
+impl Library {
+    /// The set of tools at `place`, once the sets were listed.
+    fn set(&self, place: usize) -> Option<&ToolSet> {
+        self.sets.as_ref()?.get(place)
+    }
 }
 
 /// Whether `section` is one of the pages of what agents are given.
@@ -72,14 +61,10 @@ pub(crate) fn lists(section: Section) -> bool {
 }
 
 /// The kind of customization `section` lists, when it lists one.
-fn kind_of(section: Section) -> Option<Kind> {
-    match section {
-        Section::Skills => Some(Kind::Skill),
-        Section::Instructions => Some(Kind::Instruction),
-        Section::AgentDefinitions => Some(Kind::Agent),
-        Section::Hooks => Some(Kind::Hook),
-        _ => None,
-    }
+pub(crate) fn kind_of(section: Section) -> Option<Kind> {
+    Kind::ALL
+        .into_iter()
+        .find(|kind| section_of(*kind) == section)
 }
 
 /// The section that lists `kind`.
@@ -140,21 +125,27 @@ fn source_label(set: &ToolSet) -> String {
 }
 
 impl WorkspaceState {
-    /// The project and the agent the pages are about, by position: the project of the page showing, or the first project when the page has none, and the agent chosen on the pages, or the one the prompt is for until one is.
-    fn library_target(&self) -> Option<(usize, usize)> {
+    /// The project and the agent the pages are about, by position: the project of the page showing, or the first project when the page has none, and the agent the prompt is for.
+    fn library_target(&self) -> Option<(Option<usize>, usize)> {
         let project = match self.page {
-            Page::Project(project) | Page::New(project) => project,
-            Page::Session(index) => self.sessions.get(index)?.project,
-            Page::History | Page::Extensions => 0,
+            Page::Project(project) | Page::New(project) => Some(project),
+            Page::Session(index) => self
+                .sessions
+                .get(index)
+                .map(|session| session.project.unwrap_or(0)),
+            Page::Chat | Page::History | Page::Extensions => Some(0),
+        }
+        .filter(|project| self.projects.get(*project).is_some());
+        Some((project, self.agent_now()))
+    }
+
+    /// The machine, or nothing for this one, and the folder of the project at `project`; this machine and no folder when no project is open.
+    pub(crate) fn library_place(&self, project: Option<usize>) -> Option<(Option<String>, String)> {
+        let Some(project) = project else {
+            return Some((None, String::new()));
         };
-        self.projects.get(project)?;
-        let agent = self
-            .settings_page
-            .library
-            .agent
-            .filter(|agent| *agent < self.agent_slots())
-            .unwrap_or_else(|| self.agent_now());
-        Some((project, agent))
+        let held = self.projects.get(project)?;
+        Some((held.host(), held.directory().to_string_lossy().into_owned()))
     }
 
     /// Asks the server of the project the pages are about for what its agent is given there, and for the agent's tools.
@@ -163,7 +154,7 @@ impl WorkspaceState {
             self.settings_page.library = Library::default();
             return;
         };
-        let Some(held) = self.projects.get(project) else {
+        let Some((host, directory)) = self.library_place(project) else {
             return;
         };
         let library = &mut self.settings_page.library;
@@ -176,48 +167,57 @@ impl WorkspaceState {
         self.outbox.push(Outgoing::Library {
             agent,
             project,
-            host: held.host(),
-            directory: held.directory().to_string_lossy().into_owned(),
+            host: host.clone(),
+            directory,
         });
         self.outbox.push(Outgoing::ToolSets {
             agent,
             project,
-            host: held.host(),
+            host,
         });
     }
 
     /// The state with what the agent at `agent` is given in the project at `project`, when that is still what the pages are about.
     pub fn with_library(
-        mut self,
-        project: usize,
+        self,
+        project: Option<usize>,
         agent: usize,
         product: Option<Product>,
         items: Vec<Item>,
         withheld: Vec<String>,
     ) -> Self {
-        let library = &mut self.settings_page.library;
-        if library.of == Some((project, agent)) {
-            library.product = product;
+        self.library_answered((project, agent), product, withheld, |library| {
             library.items = Some(items);
-            library.withheld = withheld;
-        }
-        self
+        })
     }
 
     /// The state with the tools the agent at `agent` is given, when that is still the agent the pages are about.
     pub fn with_tool_sets(
-        mut self,
-        project: usize,
+        self,
+        project: Option<usize>,
         agent: usize,
         product: Option<Product>,
         sets: Vec<ToolSet>,
         withheld: Vec<String>,
     ) -> Self {
-        let library = &mut self.settings_page.library;
-        if library.of == Some((project, agent)) {
-            library.product = product;
+        self.library_answered((project, agent), product, withheld, |library| {
             library.sets = Some(sets);
+        })
+    }
+
+    /// The state with what the server answered about the project and the agent `of`, by position, when that is still what the pages are about: the `product` the agent runs, what is turned off, `withheld`, and what `fill` puts in.
+    fn library_answered(
+        mut self,
+        of: (Option<usize>, usize),
+        product: Option<Product>,
+        withheld: Vec<String>,
+        fill: impl FnOnce(&mut Library),
+    ) -> Self {
+        let library = &mut self.settings_page.library;
+        if library.of == Some(of) {
+            library.product = product;
             library.withheld = withheld;
+            fill(library);
         }
         self
     }
@@ -253,13 +253,12 @@ impl WorkspaceState {
 
     /// Has the server of the project the pages are about keep `withheld` as what is turned off.
     fn keep_withheld(&mut self, withheld: Vec<String>) {
-        let host = self
+        let Some((host, _)) = self
             .settings_page
             .library
             .of
-            .and_then(|(project, _)| self.projects.get(project))
-            .map(crate::project::Project::host);
-        let Some(host) = host else {
+            .and_then(|(project, _)| self.library_place(project))
+        else {
             return;
         };
         self.settings_page.library.withheld = withheld.clone();
@@ -282,98 +281,93 @@ impl WorkspaceState {
     }
 
     /// The state after `action`, which may name a switch, a button or a heading of the pages, was pressed; whether it named one.
-    pub(crate) fn library_pressed(&mut self, action: FocusId) -> bool {
-        let FocusId(number) = action;
-        if (AGENT_PICK_BASE..AGENT_PICK_END).contains(&number) {
-            let library = &mut self.settings_page.library;
-            library.agent = Some((number - AGENT_PICK_BASE) as usize);
-            library.items = None;
-            library.sets = None;
-            self.read_library();
-            return true;
-        }
-        if !(ITEM_SWITCH_BASE..ITEM_SWITCH_BASE + 1000).contains(&number)
-            && !(ITEM_OPEN_BASE..LIBRARY_END).contains(&number)
-        {
+    pub(crate) fn library_pressed(&mut self, action: Target) -> bool {
+        if let Some(index) = ITEM_SWITCHES.index_of(action) {
+            self.toggle_item(index);
+        } else if let Some(index) = ITEM_OPENS.index_of(action) {
+            self.open_library_item(index);
+        } else if let Some(number) = TOOL_SWITCHES.index_of(action) {
+            self.toggle_tool(number);
+        } else if let Some(place) = SET_SWITCHES.index_of(action) {
+            self.toggle_set(place);
+        } else if let Some(place) = SET_FOLDS.index_of(action) {
+            self.fold_set(place);
+        } else {
             return false;
         }
-        let library = &self.settings_page.library;
-        let withheld = library.withheld.clone();
-        let product = library.product;
-        match number {
-            _ if number < ITEM_SWITCH_BASE + 1000 => {
-                let Some(item) = library
-                    .items
-                    .as_ref()
-                    .and_then(|items| items.get((number - ITEM_SWITCH_BASE) as usize))
-                    .filter(|item| item.kind.switchable(product))
-                else {
-                    return true;
-                };
-                let key = item.key();
-                let mut kept: Vec<String> = withheld
-                    .iter()
-                    .filter(|held| **held != key)
-                    .cloned()
-                    .collect();
-                if item.enabled(&withheld) {
-                    kept.push(key);
-                }
-                self.keep_withheld(kept);
-            }
-            _ if number < TOOL_SWITCH_BASE => {
-                self.open_library_item((number - ITEM_OPEN_BASE) as usize)
-            }
-            _ if number < SET_SWITCH_BASE => {
-                let Some((place, tool)) = self.tool_at((number - TOOL_SWITCH_BASE) as usize) else {
-                    return true;
-                };
-                let Some(set) = self
-                    .settings_page
-                    .library
-                    .sets
-                    .as_ref()
-                    .and_then(|sets| sets.get(place))
-                else {
-                    return true;
-                };
-                if set.per_tool(product) {
-                    let kept =
-                        pm_protocol::library::toggled_tool(set, &set.tools[tool].name, &withheld);
-                    self.keep_withheld(kept);
-                }
-            }
-            _ if number < SET_FOLD_BASE => {
-                let Some(set) = library
-                    .sets
-                    .as_ref()
-                    .and_then(|sets| sets.get((number - SET_SWITCH_BASE) as usize))
-                    .filter(|set| set.switchable(product))
-                else {
-                    return true;
-                };
-                let kept = pm_protocol::library::toggled_set(set, &withheld);
-                self.keep_withheld(kept);
-            }
-            _ => {
-                let Some(id) = library
-                    .sets
-                    .as_ref()
-                    .and_then(|sets| sets.get((number - SET_FOLD_BASE) as usize))
-                    .map(|set| set.id.clone())
-                else {
-                    return true;
-                };
-                let open = &mut self.settings_page.library.open_sets;
-                match open.iter().position(|held| *held == id) {
-                    Some(place) => {
-                        open.remove(place);
-                    }
-                    None => open.push(id),
-                }
-            }
-        }
         true
+    }
+
+    /// Turns the `index`-th customization read off, or on again, when the agent can be started without it.
+    fn toggle_item(&mut self, index: usize) {
+        let library = &self.settings_page.library;
+        let product = library.product;
+        let Some(item) = library
+            .items
+            .as_ref()
+            .and_then(|items| items.get(index))
+            .filter(|item| item.kind.switchable(product))
+        else {
+            return;
+        };
+        let withheld = &library.withheld;
+        let key = item.key();
+        let mut kept: Vec<String> = withheld
+            .iter()
+            .filter(|held| **held != key)
+            .cloned()
+            .collect();
+        if item.enabled(withheld) {
+            kept.push(key);
+        }
+        self.keep_withheld(kept);
+    }
+
+    /// Turns the tool `number`, counted across every set, off or on again, when its set lets its tools be switched one by one.
+    fn toggle_tool(&mut self, number: usize) {
+        let Some((place, tool)) = self.tool_at(number) else {
+            return;
+        };
+        let library = &self.settings_page.library;
+        let Some(set) = library.set(place) else {
+            return;
+        };
+        if set.per_tool(library.product) {
+            let kept =
+                pm_protocol::library::toggled_tool(set, &set.tools[tool].name, &library.withheld);
+            self.keep_withheld(kept);
+        }
+    }
+
+    /// Turns the set of tools at `place` off or on again, when the agent can be started without it.
+    fn toggle_set(&mut self, place: usize) {
+        let library = &self.settings_page.library;
+        let Some(set) = library
+            .set(place)
+            .filter(|set| set.switchable(library.product))
+        else {
+            return;
+        };
+        let kept = pm_protocol::library::toggled_set(set, &library.withheld);
+        self.keep_withheld(kept);
+    }
+
+    /// Unfolds the set of tools at `place`, or folds it away again.
+    fn fold_set(&mut self, place: usize) {
+        let Some(id) = self
+            .settings_page
+            .library
+            .set(place)
+            .map(|set| set.id.clone())
+        else {
+            return;
+        };
+        let open = &mut self.settings_page.library.open_sets;
+        let before = open.len();
+        open.retain(|held| *held != id);
+        if open.len() == before {
+            open.push(id);
+        }
     }
 
     /// Opens the file of the `index`-th customization: one in the project's folder in the window, and one elsewhere in the program this machine opens it with, when the project is on this machine.
@@ -385,14 +379,28 @@ impl WorkspaceState {
         ) else {
             return;
         };
+        let (path, scope) = (item.path.clone(), item.scope);
+        self.open_customization(project, path, scope);
+    }
+
+    /// Opens the customization file `path` of `scope` for the project at `project`: one in the project's folder in the window, and one elsewhere in the program this machine opens it with, when the project is on this machine or no project is open.
+    pub(crate) fn open_customization(
+        &mut self,
+        project: Option<usize>,
+        path: String,
+        scope: Scope,
+    ) {
+        let Some(project) = project else {
+            self.outbox.push(Outgoing::OpenPath { path });
+            return;
+        };
         let Some(held) = self.projects.get(project) else {
             return;
         };
-        let path = item.path.clone();
         let inside = inside_project(&path, &held.directory());
         let local = held.host().is_none();
         match inside {
-            Some(inside) if item.scope == Scope::Workspace => {
+            Some(inside) if scope == Scope::Workspace => {
                 self.close_settings();
                 self.page = Page::Project(project);
                 self.sync_context();
@@ -421,98 +429,94 @@ fn openable(state: &WorkspaceState, item: &Item) -> bool {
     let Some((project, _)) = state.settings_page.library.of else {
         return false;
     };
-    state.projects.get(project).is_some_and(|held| {
-        held.host().is_none()
-            || (item.scope == Scope::Workspace
-                && inside_project(&item.path, &held.directory()).is_some())
-    })
+    let Some(project) = project else {
+        return !item.path.is_empty();
+    };
+    !item.path.is_empty()
+        && state.projects.get(project).is_some_and(|held| {
+            held.host().is_none()
+                || (item.scope == Scope::Workspace
+                    && inside_project(&item.path, &held.directory()).is_some())
+        })
 }
 
-/// The choice of the agent the pages read for, and what they say they were read for: the project by name, and whether the app knows the agent's files.
-fn context(state: &WorkspaceState, room: f32) -> Node {
+/// Emits what the pages say they were read for: the project by name, and whether the app knows the agent's files.
+#[track_caller]
+fn context(state: &WorkspaceState, room: f32) {
     let library = &state.settings_page.library;
-    let Some((project, agent)) = library.of else {
-        return wrapped_note("Add a project to see what agents are given in it.", room);
+    let Some((project, _)) = library.of else {
+        wrapped_note("Add an agent to see what it is given.", room);
+        return;
     };
-    let project = state
-        .projects
-        .get(project)
-        .map_or("", |held| held.name.as_str());
-    let names: Vec<String> = state
-        .offered_agents()
-        .into_iter()
-        .map(|offered| state.agent_look(offered).name)
-        .collect();
-    let named: Vec<&str> = names.iter().map(String::as_str).collect();
+    let read_for = match project.and_then(|project| state.projects.get(project)) {
+        Some(held) => held.name.clone(),
+        None => "this machine; open a project to see its own too".to_owned(),
+    };
     let said = match library.product {
-        Some(_) => format!("Read for {project}."),
+        Some(_) => format!("Read for {read_for}."),
         None => {
-            format!("Read for {project}; the app does not know how to read this agent's files.")
+            format!("Read for {read_for}; the app does not know how to read this agent's files.")
         }
     };
-    node()
-        .styles([flex(), flex_col(), gap(2), flex_none()])
-        .child(
-            choices(&named, agent, |place| {
-                FocusId(AGENT_PICK_BASE + place as u64)
-            })
-            .styles([pm_style::self_start()]),
-        )
-        .child(wrapped_note(&said, room))
+    rustle::column_arranged(
+        Modifier::new(),
+        Arrangement::SpacedBy(theme::sp(2)),
+        Alignment::Start,
+        || wrapped_note(&said, room),
+    );
 }
 
-/// What the page of `section`, one of the pages of what agents are given, holds under its title, `room` logical pixels across.
-pub(crate) fn body(state: &WorkspaceState, section: Section, page: Node, room: f32) -> Node {
-    let page = page
-        .child(paragraph(summary(section), room))
-        .child(context(state, room));
+/// Emits what the page of `section`, one of the pages of what agents are given, holds under its
+/// title, `room` logical pixels across: `page`, what the caller put first, then what the page is
+/// for, what it was read for and the rows of the page.
+#[track_caller]
+pub(crate) fn body(state: &WorkspaceState, section: Section, page: impl FnOnce(), room: f32) {
+    page();
+    paragraph(summary(section), room);
+    context(state, room);
     let library = &state.settings_page.library;
-    let page = page.children(
-        library
-            .error
-            .as_ref()
-            .map(|reason| wrapped_note(&format!("The server could not say: {reason}"), room)),
-    );
+    if let Some(reason) = library.error.as_ref() {
+        wrapped_note(&format!("The server could not say: {reason}"), room);
+    }
     match (section, kind_of(section)) {
-        (Section::Customizations, _) => page.children(
-            Kind::ALL
+        (Section::Customizations, _) => {
+            for part in Kind::ALL
                 .into_iter()
                 .map(section_of)
                 .chain(std::iter::once(Section::Tools))
-                .map(|part| {
-                    let count = state
-                        .library_count(part)
-                        .map_or_else(|| "Reading…".to_owned(), |count| format!("{count} found"));
-                    card(part, count)
-                }),
-        ),
-        (Section::Tools, _) => tools_page(state, page, room),
-        (_, Some(kind)) => items_page(state, kind, page, room),
-        _ => page,
+            {
+                let count = state
+                    .library_count(part)
+                    .map_or_else(|| "Reading…".to_owned(), |count| format!("{count} found"));
+                card(part, count);
+            }
+        }
+        (Section::Tools, _) => tools_page(state),
+        (_, Some(kind)) => items_page(state, kind, room),
+        _ => {}
     }
 }
 
-/// The page of one kind of customization: the search box, a note when the agent cannot leave this kind out, and the rows found, or where the files would go when none are.
-fn items_page(state: &WorkspaceState, kind: Kind, page: Node, room: f32) -> Node {
+/// Emits the page of one kind of customization: the search box, a note when the agent cannot leave this kind out, and the rows found, or where the files would go when none are.
+fn items_page(state: &WorkspaceState, kind: Kind, room: f32) {
     let library = &state.settings_page.library;
     let product = library.product;
-    let needle = state.settings_servers.search.text().trim().to_lowercase();
-    let mut page = page.child(search_box(state, section_of(kind)));
+    let needle = state.needle();
+    search_box(state, section_of(kind));
     if library.of.is_some() && !kind.switchable(product) {
         let name = product.map_or("This agent", Product::name);
-        page = page.child(wrapped_note(
-            &format!("{name} reads these itself and cannot be started without one, so they are shown but cannot be turned off here."),
+        wrapped_note(
+            &format!(
+                "{name} reads these itself and cannot be started without one, so they are shown but cannot be turned off here."
+            ),
             room,
-        ));
+        );
     }
     let Some(items) = library.items.as_ref() else {
-        return page.child(note(if library.of.is_some() {
-            "Reading…"
-        } else {
-            ""
-        }));
+        note(library.of.map_or("", |_| "Reading…"));
+        return;
     };
-    let rows: Vec<Node> = items
+    let rows: Vec<(usize, &Item)> = items
         .iter()
         .enumerate()
         .filter(|(_, item)| item.kind == kind)
@@ -522,17 +526,33 @@ fn items_page(state: &WorkspaceState, kind: Kind, page: Node, room: f32) -> Node
                 || item.description.to_lowercase().contains(&needle)
                 || item.command.to_lowercase().contains(&needle)
         })
-        .map(|(index, item)| item_row(state, index, item))
         .collect();
     let found = items.iter().filter(|item| item.kind == kind).count();
-    page = page.child(heading_only("Found", rows.len()));
+    if kind == Kind::Instruction {
+        crate::settings_drafts::prompt_node(state, room);
+    }
+    spread(|| {
+        heading_only("Found", rows.len());
+        if draftable(kind) {
+            new_button(state, kind);
+        }
+    });
+    if let Some(form) = library.draft.as_ref().filter(|form| form.kind == kind) {
+        draft_node(form, room);
+    }
     if !rows.is_empty() {
-        return page.child(boxed(rows));
+        boxed(|| {
+            for (index, item) in rows {
+                rustle::key(index, || item_row(state, index, item));
+            }
+        });
+        return;
     }
     if found > 0 {
-        return page.child(note("Nothing found matches."));
+        note("Nothing found matches.");
+        return;
     }
-    let places = locations(product, kind);
+    let places = locations(kind);
     let said = match places.is_empty() {
         true => format!(
             "Nothing found. {} keeps none the app reads.",
@@ -540,15 +560,23 @@ fn items_page(state: &WorkspaceState, kind: Kind, page: Node, room: f32) -> Node
         ),
         false => format!("Nothing found. They would go in {}.", places.join(", ")),
     };
-    page.child(wrapped_note(&said, room))
+    wrapped_note(&said, room);
 }
 
-/// One customization as its row shows it: its name with its scope, what it is for, what it says about itself in the code font, its switch and the button that opens its file.
-fn item_row(state: &WorkspaceState, index: usize, item: &Item) -> Node {
+/// Emits one customization as its row shows it: its name with its scope, what it is for, what it says about itself in the code font, its switch and the button that opens its file.
+fn item_row(state: &WorkspaceState, index: usize, item: &Item) {
     let library = &state.settings_page.library;
     let on = item.enabled(&library.withheld);
     let detail = match item.kind {
         Kind::Skill => item.path.clone(),
+        Kind::Instruction
+            if item.applies.iter().any(|said| {
+                said == pm_protocol::library::REPLACES_PROMPT
+                    || said == pm_protocol::library::APPENDS_PROMPT
+            }) =>
+        {
+            format!("{} · {}", item.applies.join(", "), item.path)
+        }
         Kind::Instruction => format!("applies to {} · {}", item.applies.join(", "), item.path),
         Kind::Agent => {
             let model = if item.model.is_empty() {
@@ -569,74 +597,66 @@ fn item_row(state: &WorkspaceState, index: usize, item: &Item) -> Node {
         Kind::Hook if !item.description.is_empty() => format!("Matches {}", item.description),
         _ => item.description.clone(),
     };
-    let mut badges = vec![Badge::new(item.scope.label()).tone(Role::Subtle).build()];
-    if !on {
-        badges.push(Badge::new("Off").tone(Role::Subtle).build());
-    }
-    let text = node()
-        .styles([
-            flex(),
-            flex_col(),
-            gap(1),
-            flex_1(),
-            min_w_px(0),
-            overflow_hidden(),
-        ])
-        .child(
-            node()
-                .styles([flex(), items_center(), gap(2)])
-                .child(
-                    line(
-                        item.name.clone(),
-                        13,
-                        1.4,
-                        if on { Role::Text } else { Role::Muted },
-                    )
-                    .styles([pm_style::font_medium()]),
-                )
-                .children(badges),
-        )
-        .children((!description.is_empty()).then(|| clipped(description, 12, Role::Muted)))
-        .child(clipped(detail, 11, Role::Subtle).styles([pm_style::font_mono()]));
-    let actions = node()
-        .styles([flex(), items_center(), gap(2), flex_none()])
-        .children(
-            item.kind
-                .switchable(library.product)
-                .then(|| switch(on, FocusId(ITEM_SWITCH_BASE + index as u64))),
-        )
-        .child(
-            Button::new("Open", FocusId(ITEM_OPEN_BASE + index as u64))
-                .variant(Variant::Outline)
-                .size(Size::Sm)
-                .disabled(!openable(state, item))
-                .build(),
+    flat_row(3, || {
+        titled(
+            &item.name,
+            name_tone(on),
+            || {
+                Badge::new(item.scope.label()).tone(Role::Subtle).build();
+                if !item.tool.is_empty() {
+                    Badge::new(&item.tool).tone(Role::Subtle).build();
+                }
+                if !on {
+                    Badge::new("Off").tone(Role::Subtle).build();
+                }
+            },
+            || {
+                if !description.is_empty() {
+                    note(&description);
+                }
+                rustle::basic_text(
+                    Modifier::new().fill_max_width(),
+                    detail,
+                    theme::line(11, Role::Subtle),
+                    TextOverflow::Ellipsis,
+                );
+            },
         );
-    flat_row().child(text).child(actions)
+        rustle::row_arranged(
+            Modifier::new(),
+            Arrangement::SpacedBy(theme::sp(2)),
+            Alignment::Center,
+            || {
+                if item.kind.switchable(library.product) {
+                    switch(on, ITEM_SWITCHES.id(index));
+                }
+                if let Some(open) = ITEM_OPENS.id(index) {
+                    button::small_button("Open", open, Variant::Outline)
+                        .disabled(!openable(state, item))
+                        .build();
+                }
+            },
+        );
+    });
 }
 
-/// The page of tools: the search box, and each set with how many of its tools are on and its switch, its tools under it when it is unfolded or searched.
-fn tools_page(state: &WorkspaceState, page: Node, room: f32) -> Node {
+/// Emits the page of tools: the search box, and each set with how many of its tools are on and its switch, its tools under it when it is unfolded or searched.
+#[track_caller]
+fn tools_page(state: &WorkspaceState) {
     let library = &state.settings_page.library;
     let product = library.product;
-    let needle = state.settings_servers.search.text().trim().to_lowercase();
-    let mut page = page.child(search_box(state, Section::Tools));
-    if library.of.is_some() && product != Some(Product::Claude) {
-        let name = product.map_or("This agent", Product::name);
-        page = page.child(wrapped_note(
-            &format!("{name} is given a tool server's tools whole, so only whole servers can be turned off here."),
-            room,
-        ));
-    }
+    let needle = state.needle();
+    search_box(state, Section::Tools);
     let Some(sets) = library.sets.as_ref() else {
-        return page.child(note(if library.of.is_some() {
-            "Listing the tools of each server…"
-        } else {
-            ""
-        }));
+        note(
+            library
+                .of
+                .map_or("", |_| "Listing the tools of each server…"),
+        );
+        return;
     };
     let mut first = 0;
-    let mut shown = Vec::new();
+    let mut any = false;
     for (place, set) in sets.iter().enumerate() {
         let start = first;
         first += set.tools.len();
@@ -650,52 +670,47 @@ fn tools_page(state: &WorkspaceState, page: Node, room: f32) -> Node {
                     || tool.name.to_lowercase().contains(&needle)
                     || tool.description.to_lowercase().contains(&needle)
             })
+            .map(|(index, tool)| (start + index, tool))
             .collect();
         if !named && matching.is_empty() {
             continue;
         }
+        any = true;
         let open = !needle.is_empty() || library.open_sets.contains(&set.id);
-        let mut rows = vec![set_row(set, place, open, product, &library.withheld)];
-        if open {
-            rows.extend(matching.into_iter().map(|(index, tool)| {
-                tool_row(
-                    set,
-                    tool,
-                    FocusId(TOOL_SWITCH_BASE + (start + index) as u64),
-                    product,
-                    &library.withheld,
-                )
-            }));
-        }
-        shown.push(boxed(rows));
+        rustle::key(place, || {
+            boxed(|| {
+                set_row(set, place, open, product, &library.withheld);
+                if open {
+                    for &(index, tool) in &matching {
+                        rustle::key(index, || {
+                            tool_row(
+                                set,
+                                tool,
+                                TOOL_SWITCHES.id(index),
+                                product,
+                                &library.withheld,
+                            );
+                        });
+                    }
+                }
+            });
+        });
     }
-    if shown.is_empty() {
-        return page.child(note(if sets.is_empty() {
+    if !any {
+        note(if sets.is_empty() {
             "The agent has no tools the app knows of, and no tool server is switched on."
         } else {
             "Nothing found matches."
-        }));
+        });
     }
-    page.children(shown)
 }
 
-/// The heading row of a set of tools: the chevron that folds it, its name and where it comes from, how many of its tools are on, and its switch.
-fn set_row(
-    set: &ToolSet,
-    place: usize,
-    open: bool,
-    product: Option<Product>,
-    withheld: &[String],
-) -> Node {
+/// Emits the heading row of a set of tools: the chevron that folds it, its name and where it comes from, how many of its tools are on, and its switch.
+fn set_row(set: &ToolSet, place: usize, open: bool, product: Option<Product>, withheld: &[String]) {
     let on = set.enabled(withheld);
     let count = match &set.error {
         Some(_) => "?".to_owned(),
         None => format!("{}/{}", set.enabled_count(withheld), set.tools.len()),
-    };
-    let chevron = if open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
     };
     let about = match &set.error {
         Some(reason) => format!(
@@ -704,89 +719,104 @@ fn set_row(
         ),
         None => source_label(set),
     };
-    flat_row()
-        .child(
-            node()
-                .styles([
-                    flex(),
-                    items_center(),
-                    gap(2),
-                    flex_1(),
-                    min_w_px(0),
-                    overflow_hidden(),
-                    pm_style::cursor_pointer(),
-                ])
-                .focusable(FocusId(SET_FOLD_BASE + place as u64))
-                .child(glyph(chevron, 4.0, Role::Muted))
-                .child(
-                    node()
-                        .styles([
-                            flex(),
-                            flex_col(),
-                            gap(1),
-                            flex_1(),
-                            min_w_px(0),
-                            overflow_hidden(),
-                        ])
-                        .child(
-                            node()
-                                .styles([flex(), items_center(), gap(2)])
-                                .child(
-                                    line(
-                                        set.name.clone(),
-                                        13,
-                                        1.4,
-                                        if on { Role::Text } else { Role::Muted },
-                                    )
-                                    .styles([pm_style::font_medium()]),
-                                )
-                                .child(Badge::new(count).build()),
-                        )
-                        .child(clipped(about, 12, Role::Muted)),
-                ),
-        )
-        .children(
-            set.switchable(product)
-                .then(|| switch(on, FocusId(SET_SWITCH_BASE + place as u64))),
-        )
+    flat_row(3, || {
+        rustle::row_arranged(
+            events::pressable(Modifier::new().weight(1.0).clip(), SET_FOLDS.id(place)),
+            Arrangement::SpacedBy(theme::sp(2)),
+            Alignment::Center,
+            || {
+                glyph(icons::chevron(open), 4.0, Role::Muted);
+                titled(
+                    &set.name,
+                    name_tone(on),
+                    || Badge::new(count).build(),
+                    || note(&about),
+                );
+            },
+        );
+        if set.switchable(product) {
+            switch(on, SET_SWITCHES.id(place));
+        }
+    });
 }
 
-/// One tool of a set, set in under the set's heading: its name, what it does and, where the agent can be started without it alone, its switch.
+/// Emits one tool of a set, set in under the set's heading: its name, what it does and, where the agent can be started without it alone, its switch answering to `id`.
 fn tool_row(
     set: &ToolSet,
     tool: &pm_protocol::library::ToolEntry,
-    id: FocusId,
+    id: Option<Target>,
     product: Option<Product>,
     withheld: &[String],
-) -> Node {
+) {
     let on = set.tool_enabled(&tool.name, withheld);
-    flat_row()
-        .styles([pl(10)])
-        .child(
-            node()
-                .styles([
-                    flex(),
-                    flex_col(),
-                    gap(1),
-                    flex_1(),
-                    min_w_px(0),
-                    overflow_hidden(),
-                ])
-                .child(
-                    line(
-                        tool.name.clone(),
-                        12,
-                        1.4,
-                        if on { Role::Text } else { Role::Muted },
-                    )
-                    .styles([pm_style::font_mono()]),
-                )
-                .children(
-                    tool.description
-                        .lines()
-                        .next()
-                        .map(|first| clipped(first.to_owned(), 12, Role::Muted)),
-                ),
-        )
-        .children(set.per_tool(product).then(|| switch(on, id)))
+    flat_row(10, || {
+        rustle::column_arranged(
+            Modifier::new().weight(1.0).clip(),
+            Arrangement::SpacedBy(theme::sp(1)),
+            Alignment::Start,
+            || {
+                rustle::basic_text(
+                    Modifier::new(),
+                    tool.name.clone(),
+                    theme::code(12, name_tone(on)),
+                    TextOverflow::Ellipsis,
+                );
+                if let Some(first) = tool.description.lines().next() {
+                    note(first);
+                }
+            },
+        );
+        if set.per_tool(product) {
+            switch(on, id);
+        }
+    });
+}
+
+#[cfg(test)]
+/// Tests for the pages of what agents are given.
+mod tests {
+    use super::*;
+    use pm_protocol::library::ToolEntry;
+
+    /// The state with a project open and one built-in set of two tools read for it.
+    fn with_tools() -> WorkspaceState {
+        let mut state = WorkspaceState::new(&[]).with_project("/work/app");
+        state.read_library();
+        state.take_outbox();
+        let (project, agent) = state
+            .settings_page
+            .library
+            .of
+            .expect("read for the project");
+        let tool = |name: &str| ToolEntry {
+            name: name.to_owned(),
+            description: String::new(),
+        };
+        let set = ToolSet {
+            id: "built-in".to_owned(),
+            name: "Built-in tools".to_owned(),
+            tools: vec![tool("bash"), tool("read")],
+            ..ToolSet::default()
+        };
+        state.with_tool_sets(project, agent, Some(Product::Claude), vec![set], Vec::new())
+    }
+
+    /// Pressing a set's heading through the settings window unfolds it, and pressing its switch or a tool's turns them off; no other control of the window claims their names first.
+    #[test]
+    fn sets_of_tools_fold_and_switch_from_the_window() {
+        let state = with_tools().settings_pressed(SET_FOLDS.at(0));
+        assert_eq!(state.settings_page.library.open_sets, ["built-in"]);
+        let mut state = state.settings_pressed(TOOL_SWITCHES.at(1));
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::SaveWithheld { keys, .. } if keys.iter().any(|key| key.contains("read"))
+        )));
+        let mut state = state.settings_pressed(SET_SWITCHES.at(0));
+        assert!(
+            state
+                .take_outbox()
+                .iter()
+                .any(|outgoing| matches!(outgoing, Outgoing::SaveWithheld { .. }))
+        );
+    }
 }

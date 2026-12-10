@@ -2,7 +2,6 @@
 //!
 //! The browser of the session being shown is `WorkspaceState::browser`, which the rest of the window reads and changes. The browsers of the other sessions wait in `WorkspaceState::browsers`, by the scope of the session that owns each, until their session is shown again.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::browser::Browser;
@@ -135,10 +134,12 @@ impl WorkspaceState {
         tab: u32,
         act: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        let shown = self.browser_scope;
-        let page_tab = self.tab;
+        let entered = Entered {
+            shown: self.browser_scope,
+            tab: self.tab,
+        };
         let owner = if self.browser.as_ref().is_some_and(|b| b.tab(tab).is_some()) {
-            shown
+            entered.shown
         } else {
             *self
                 .browsers
@@ -148,10 +149,7 @@ impl WorkspaceState {
         };
         self.browser_swap(owner);
         let out = act(self);
-        self.browser_swap(shown);
-        if owner != shown {
-            self.tab = page_tab;
-        }
+        self.browser_scope_leave(entered);
         Some(out)
     }
 
@@ -172,7 +170,7 @@ impl WorkspaceState {
         } else {
             self.browsers.get(&scope)
         }?;
-        Some(saved_parts(browser))
+        Some(saved_parts(browser)).filter(|parts| !parts.0.is_empty())
     }
 
     /// Gives the session at `position` the browser it was left with, unless it already has one.
@@ -202,24 +200,30 @@ impl WorkspaceState {
     }
 }
 
-/// The parts of `browser` that are saved.
+/// The parts of `browser` that are saved. A tab that shows a sealed document is left out, since its document is not kept, and so is a private tab, which keeps nothing; the tab shown is then the nearest one before it that is kept.
 pub(crate) fn saved_parts(browser: &Browser) -> SavedBrowserParts {
+    let kept = |tab: &&crate::browser_tabs::BrowserTab| {
+        tab.sealed.is_none() && !tab.private && tab.context.is_none()
+    };
+    let active = browser.tabs[..=browser.active.min(browser.tabs.len().saturating_sub(1))]
+        .iter()
+        .filter(kept)
+        .count()
+        .saturating_sub(1);
     let tabs = browser
         .tabs
         .iter()
+        .filter(kept)
         .map(|tab| SavedTab {
             address: tab.address.text().to_owned(),
             host: tab.host.clone(),
             agent: tab.agent,
             locked: tab.locked,
+            title: tab.title.clone(),
+            pinned: tab.pinned,
         })
         .collect();
-    (tabs, browser.active, browser.tools, browser.tools_width)
-}
-
-/// The browsers set aside, by the scope of their session, for state that has none.
-pub(crate) fn no_browsers() -> HashMap<u64, Browser> {
-    HashMap::new()
+    (tabs, active, browser.tools, browser.tools_width.get())
 }
 
 #[cfg(test)]

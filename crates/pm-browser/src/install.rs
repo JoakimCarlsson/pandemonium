@@ -62,7 +62,12 @@ pub(crate) fn profile() -> Option<PathBuf> {
     pm_store::data_directory().map(|data| data.join("browser-profile"))
 }
 
-/// The helper program: the one named by `PANDEMONIUM_BROWSER_HELPER`, the one downloaded, or one built beside the window's own program, whichever exists first.
+/// Whether this build was installed from a checkout, as the local and preview channels are, which install the helper built from the same checkout beside the window.
+fn from_checkout() -> bool {
+    pm_store::app_name() != "pandemonium"
+}
+
+/// The helper program: the one named by `PANDEMONIUM_BROWSER_HELPER`, then, whichever exists first, the one downloaded for this version and one built beside the window's own program. A build installed from a checkout looks beside itself before the download, since the helper installed with it matches its own code and a download of the same version number need not.
 pub fn helper() -> Option<PathBuf> {
     let name = program("pandemonium-browser");
     let named = std::env::var_os("PANDEMONIUM_BROWSER_HELPER").map(PathBuf::from);
@@ -70,16 +75,44 @@ pub fn helper() -> Option<PathBuf> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|parent| parent.join(&name)));
+    let (first, second) = if from_checkout() {
+        (beside, downloaded)
+    } else {
+        (downloaded, beside)
+    };
     named
         .into_iter()
-        .chain(downloaded)
-        .chain(beside)
+        .chain(first)
+        .chain(second)
         .find(|path| path.is_file())
 }
 
-/// Whether the browser can be started.
+/// Whether the helper the window starts is the one `PANDEMONIUM_BROWSER_HELPER` names, which a download does not replace.
+pub fn named() -> bool {
+    std::env::var_os("PANDEMONIUM_BROWSER_HELPER")
+        .map(PathBuf::from)
+        .is_some_and(|path| path.is_file())
+}
+
+/// How long an answer of [`installed`] is taken as still true, so the window, which asks on
+/// every turn of its loop, looks at the disk a few times a second at most.
+const INSTALLED_KEPT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether the browser can be started: whether [`helper`] finds the helper, as found in the
+/// last [`INSTALLED_KEPT`].
 pub fn installed() -> bool {
-    helper().is_some()
+    static KEPT: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match *kept {
+        Some((at, found)) if at.elapsed() < INSTALLED_KEPT => found,
+        _ => {
+            let found = helper().is_some();
+            *kept = Some((std::time::Instant::now(), found));
+            found
+        }
+    }
 }
 
 /// The text at `source`, a folder or address the files are published in, with `name` after it.
@@ -114,7 +147,7 @@ pub fn install(progress: &dyn Fn(Step)) -> Result<(), String> {
     }
     let target = folder().ok_or("this machine has no data folder")?;
     let base = std::env::var("PANDEMONIUM_BROWSER_URL")
-        .unwrap_or_else(|_| format!("{RELEASES}/v{}", env!("CARGO_PKG_VERSION")));
+        .unwrap_or_else(|_| format!("{RELEASES}/{}", env!("CARGO_PKG_VERSION")));
     let name = format!("pandemonium-browser-{}.tar.gz", platform());
     let staging = target.with_extension("partial");
     let _ = std::fs::remove_dir_all(&staging);

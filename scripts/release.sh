@@ -51,11 +51,70 @@ bump_version() {
     cargo update --workspace --quiet
 }
 
+CRAB_REPO="https://github.com/JoakimCarlsson/oh-my-crab"
+RUSTLE_REPO="https://github.com/JoakimCarlsson/rustle"
+
+# Prints the tag of a repository the crates depend on, and exits unless every
+# crate names the same one.
+#   $1  the repository's URL
+#   $2  the repository's name, for messages
+dependency_tag() {
+    tags="$(grep -h "$1\"" crates/*/Cargo.toml | sed -n 's/.*tag = "\([^"]*\)".*/\1/p' | sort -u)"
+    [ -n "$tags" ] || fail "no crate depends on a $2 tag"
+    [ "$(echo "$tags" | wc -l)" -eq 1 ] || fail "the crates depend on different $2 tags: $(echo $tags)"
+    echo "$tags"
+}
+
+# Prints the commit a tag of a repository points at on GitHub, and exits when
+# the tag is not published.
+#   $1  the repository's URL
+#   $2  the repository's name, for messages
+#   $3  the tag
+dependency_commit() {
+    refs="$(git ls-remote --tags "$1" "refs/tags/$3" "refs/tags/$3^{}")" \
+        || fail "could not reach $1"
+    [ -n "$refs" ] || fail "$2 $3 is not published; release $2 first"
+    echo "$refs" | awk '{ commit = $1 } $2 ~ /\^\{\}$/ { peeled = $1 } END { print (peeled != "" ? peeled : commit) }'
+}
+
+# Exits unless every package of a repository in Cargo.lock comes from its
+# published tag, so a release never builds against a local checkout or a
+# stale lock.
+#   $1  the repository's URL
+#   $2  the repository's name, for messages
+#   $3  the pattern the names of its packages match
+#   $4  the tag
+#   $5  the commit the tag points at
+check_dependency_lock() {
+    expected="git+$1?tag=$4#$5"
+    wrong="$(awk -v expected="$expected" -v named="$3" '
+        /^\[\[package\]\]/ { if (name ~ named && source != expected) print name; name = ""; source = "" }
+        /^name = / { name = $3; gsub(/"/, "", name) }
+        /^source = / { source = $3; gsub(/"/, "", source) }
+        END { if (name ~ named && source != expected) print name }
+    ' Cargo.lock)"
+    [ -z "$wrong" ] || fail "Cargo.lock does not take $(echo $wrong) from $2 $4; remove the local override in .cargo/config.toml and run cargo update"
+}
+
+# Exits unless the release builds against a published oh-my-crab tag.
+check_crab() {
+    crab_version="$(dependency_tag "$CRAB_REPO" oh-my-crab)"
+    crab_revision="$(dependency_commit "$CRAB_REPO" oh-my-crab "$crab_version")"
+    check_dependency_lock "$CRAB_REPO" oh-my-crab '^omc-' "$crab_version" "$crab_revision"
+}
+
+# Exits unless the release builds against a published rustle tag.
+check_rustle() {
+    rustle_version="$(dependency_tag "$RUSTLE_REPO" rustle)"
+    rustle_revision="$(dependency_commit "$RUSTLE_REPO" rustle "$rustle_version")"
+    check_dependency_lock "$RUSTLE_REPO" rustle '^rustle(-|$)' "$rustle_version" "$rustle_revision"
+}
+
 # Bumps, verifies, commits, tags and pushes the release.
 main() {
     [ $# -eq 1 ] || fail "usage: $0 <version>"
     version="${1#v}"
-    tag="v$version"
+    tag="$version"
     echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
         || fail "'$version' is not a semantic version"
 
@@ -64,7 +123,12 @@ main() {
     check_repository "$branch" "$version"
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null && fail "$tag already exists"
 
+    check_crab
+    check_rustle
     bump_version "$version"
+    check_crab
+    check_rustle
+    echo "building against oh-my-crab $crab_version and rustle $rustle_version"
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
     git commit --quiet -am "Release $tag"

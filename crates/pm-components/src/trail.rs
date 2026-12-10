@@ -143,7 +143,7 @@ impl WorkspaceState {
         let page = match place.page {
             Page::Session(index) => index < self.sessions.len(),
             Page::New(project) | Page::Project(project) => project < self.projects.len(),
-            Page::History | Page::Extensions => true,
+            Page::Chat | Page::History | Page::Extensions => true,
         };
         page && place.file.as_ref().is_none_or(|file| {
             let open = || {
@@ -184,7 +184,7 @@ impl WorkspaceState {
             viewer.hidden = false;
             match (&mut viewer.contents, caret) {
                 (Contents::Text(document), Some(position)) => {
-                    viewer.scroll = jump(document, position, row, columns);
+                    jump(document, position, &viewer.scroll, row, columns);
                 }
                 (Contents::Text(_), None) => {}
                 (_, position) => viewer.jump = position,

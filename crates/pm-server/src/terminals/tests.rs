@@ -9,7 +9,7 @@ use pm_protocol::ServerMessage;
 
 use super::*;
 
-/// A web server started in a shell is announced to the connection watching the shell, once it listens and answers with a page.
+/// A web server started in a shell is announced to the connection watching the shell once it listens.
 #[test]
 fn announces_a_page_a_shell_serves() {
     if std::process::Command::new("python3")
@@ -25,7 +25,7 @@ fn announces_a_page_a_shell_serves() {
     std::fs::create_dir_all(&directory).expect("folder");
     std::fs::write(directory.join("index.html"), "<!doctype html><html></html>").expect("page");
     let number = core
-        .open_shell(&directory, "here", 80, 24, &BTreeMap::new(), None)
+        .open_shell(&directory, "here", None, (80, 24), &BTreeMap::new(), None)
         .expect("shell");
     let (outbox, inbox) = channel();
     let connection = Arc::new(Connection {

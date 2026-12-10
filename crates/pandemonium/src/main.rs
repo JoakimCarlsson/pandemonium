@@ -1,9 +1,11 @@
-//! Application entry point: opens the window and runs the event loop.
+//! Application entry point: opens the window and runs rustle's event loop.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod fingerprint;
 mod keys;
+mod model;
 mod notify;
 mod scene;
 mod snapshot;
@@ -13,15 +15,23 @@ mod work;
 
 use std::path::Path;
 
-use winit::event_loop::{ControlFlow, EventLoop};
-
 use app::App;
 use snapshot::{Shot, Trigger};
 
-/// Opens the window and runs the event loop until it is closed, or, given `--version`, prints the version
+/// The allocator of the whole program: mimalloc, whose thread-local free lists make the
+/// small, short-lived allocations of composing, measuring and painting each frame several
+/// times cheaper than the system allocator's. The benchmarks count bytes through it too.
+#[cfg(not(test))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Opens the window and runs rustle's event loop until it is closed, or, given `--version`, prints the version
 /// and leaves, or, given `--server`, runs the server
 /// on this machine with the options that follow, or, given
-/// `--snapshot <path> [elapsed_ms [x y [focus [light [screen]]]]]`, writes one frame to a PNG and leaves.
+/// `--snapshot <path> [elapsed_ms [x y [focus [light [screen [scale]]]]]]`, writes one frame to a PNG,
+/// at `scale` physical pixels a logical one, and leaves.
+///
+/// Every panic of the window, and of a server it runs, is recorded in the app's crash log, which the next window tells the reader about.
 fn main() {
     startup::begin();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -65,11 +75,10 @@ fn main() {
             .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
         let focused = arguments
             .get(5)
-            .and_then(|value| value.parse().ok())
-            .map(pm_input::FocusId);
+            .and_then(|value| snapshot::focus_named(value));
         let appearance = match arguments.get(6).map(String::as_str) {
-            Some("light") => pm_theme::Appearance::Light,
-            _ => pm_theme::Appearance::Dark,
+            Some("light") => pm_components::theme::Appearance::Light,
+            _ => pm_components::theme::Appearance::Dark,
         };
         let shot = match arguments.get(7).map(String::as_str) {
             Some("code") => Shot::Code,
@@ -78,6 +87,7 @@ fn main() {
             Some("codeenv") => Shot::CodeEnv,
             Some("codejs") => Shot::CodeJs,
             Some("codeshell") => Shot::CodeShell,
+            Some("code-sideways") => Shot::CodeSideways,
             Some("runcompose") => Shot::RunCompose,
             Some("rundockerfile") => Shot::RunDockerfile,
             Some("rungomod") => Shot::RunGoMod,
@@ -138,6 +148,7 @@ fn main() {
             Some("run-buttons") => Shot::RunButtons,
             Some("toolchains") => Shot::Toolchains,
             Some("sessions") => Shot::Sessions,
+            Some("chat-search") => Shot::ChatSearch,
             Some("quickhelp") => Shot::QuickHelp,
             Some("themes") => Shot::Themes,
             Some("goline") => Shot::GoLine,
@@ -146,7 +157,14 @@ fn main() {
             Some("extension-install") => Shot::ExtensionInstall,
             Some("composer-long") => Shot::ComposerLong,
             Some("signed-out") => Shot::SignedOut,
+            Some("tool-sign-in") => Shot::ToolSignIn,
+            Some("sign-in-code") => Shot::SignInCode,
+            Some("crash-notice") => Shot::CrashNotice,
+            Some("bug-report-saved") => Shot::BugReportSaved,
             Some("out-of-reach") => Shot::OutOfReach,
+            Some("title-lines") => Shot::TitleLines,
+            Some("pull-request") => Shot::PullRequest,
+            Some("pull-request-unsupported") => Shot::PullRequestUnsupported,
             Some("workspace") => Shot::Workspace,
             Some("session-states") => Shot::SessionStates(false),
             Some("session-states-unread") => Shot::SessionStates(true),
@@ -176,6 +194,8 @@ fn main() {
             Some("changemenumany") => Shot::ChangeMenuMany,
             Some("treemenu") => Shot::TreeMenu,
             Some("treepicked") => Shot::TreePicked,
+            Some("treedragging") => Shot::TreeDragging,
+            Some("treehovered") => Shot::TreeHovered,
             Some("naming") => Shot::Naming,
             Some("discarding") => Shot::Discarding,
             Some("branching") => Shot::Branching,
@@ -196,12 +216,23 @@ fn main() {
             Some("browser-tabs") => Shot::BrowserTabs(false),
             Some("browser-tabs-many") => Shot::BrowserTabs(true),
             Some("browser-sessions") => Shot::BrowserSessions,
+            Some("browser-pinned") => Shot::BrowserPinned(false),
+            Some("browser-tab-menu") => Shot::BrowserPinned(true),
             Some("browser-input") => Shot::BrowserInput,
             Some("browser-clear") => Shot::BrowserClear,
             Some("browser-permission") => Shot::BrowserPermission,
             Some("browser-certificate") => Shot::BrowserCertificate,
             Some("browser-certificate-confirm") => Shot::BrowserCertificateConfirm,
             Some("browser-download") => Shot::BrowserDownload,
+            Some("browser-dialog") => Shot::BrowserDialog,
+            Some("browser-downloads") => Shot::BrowserDownloads,
+            Some("browser-privacy") => Shot::BrowserPrivacy,
+            Some("browser-primary-create") => Shot::BrowserPrimaryCreate,
+            Some("browser-primary-unlock") => Shot::BrowserPrimaryUnlock,
+            Some("browser-steps") => Shot::BrowserSteps,
+            Some("browser-recipes") => Shot::BrowserRecipes,
+            Some("browser-page-menu") => Shot::BrowserPageMenu,
+            Some("browser-reader") => Shot::BrowserReader,
             Some("elements") => Shot::Elements,
             Some("element-details") => Shot::ElementDetails,
             Some("element-scrolled") => Shot::ElementScrolled,
@@ -225,6 +256,12 @@ fn main() {
             Some("projectmenu") => Shot::ProjectMenu,
             Some("dragging") => Shot::Dragging,
             Some("welcome") => Shot::Welcome,
+            Some("welcome-hidden") => Shot::WelcomeHidden,
+            Some("chat-new") => Shot::ChatNew,
+            Some("chats") => Shot::Chats,
+            Some("chats-history") => Shot::ChatsHistory,
+            Some("chat-menu") => Shot::ChatMenu,
+            Some("chat-continue") => Shot::ChatContinue,
             Some("welcometerminal") => Shot::WelcomeTerminal,
             Some("panes") => Shot::Panes,
             Some("panes-dragging") => Shot::PanesDragging,
@@ -234,30 +271,56 @@ fn main() {
             Some("pane-split-file") => Shot::PaneSplitFile,
             Some("wrapped") => Shot::Wrapped,
             Some("slashed") => Shot::Slashed,
-            Some("dollar") => Shot::Dollar,
-            Some("dollar-session") => Shot::DollarSession,
-            Some("dollar-scrolled") => Shot::DollarScrolled,
+            Some("slash-session") => Shot::SlashSession,
+            Some("slash-scrolled") => Shot::SlashScrolled,
             Some("scrolling") => Shot::Scrolling,
             Some("placing") => Shot::Placing,
             Some("live") => Shot::Live,
             Some("asking") => Shot::Asking,
             Some("asking-command") => Shot::AskingCommand,
+            Some("trust") => Shot::Trust,
+            Some("trust-changed") => Shot::TrustChanged,
             Some("inquiring") => Shot::Inquiring,
+            Some("inquiring-mockups") => Shot::InquiringMockups(false),
+            Some("inquiring-mockups-narrow") => Shot::InquiringMockups(true),
+            Some("exhibit-diagram") => Shot::ExhibitDiagram,
+            Some("exhibit-prototype") => Shot::ExhibitPrototype,
+            Some("exhibit-prototype-missing") => Shot::ExhibitPrototypeMissing,
+            Some("exhibit-prototype-outdated") => Shot::ExhibitPrototypeOutdated,
+            Some("exhibit-prototype-failed") => Shot::ExhibitPrototypeFailed,
+            Some("inquiring-mockups-missing") => Shot::InquiringMockupsMissing,
             Some("answered") => Shot::Answered,
-            Some("hooks") => Shot::Hooks,
-            Some("hooks-review") => Shot::HooksReview,
             Some("background") => Shot::Background,
+            Some("floating") => Shot::Floating,
             Some("subagents") => Shot::Agents,
+            Some("shells") => Shot::Shells,
+            Some("subagents-stoppable") => Shot::AgentsStoppable,
             Some("subagents-expanded") => Shot::AgentsExpanded,
             Some("subagents-scrolled") => Shot::AgentsScrolled,
+            Some("subagents-worktrees") => Shot::AgentsWorktrees,
             Some("queued") => Shot::Queued,
             Some("queued-long") => Shot::QueuedLong,
+            Some("queued-huge") => Shot::QueuedHuge,
+            Some("queued-elements") => Shot::QueuedElements,
             Some("queued-editing") => Shot::QueuedEditing,
             Some("usage") => Shot::Usage,
+            Some("goal") => Shot::Goal,
+            Some("goal-menu") => Shot::GoalMenu,
+            Some("aside") => Shot::Aside,
+            Some("model-fallback") => Shot::ModelFallback,
+            Some("shared-checkout") => Shot::SharedCheckout,
+            Some("composer-orchestrating") => Shot::Orchestrating,
+            Some("allowances") => Shot::Allowances,
             Some("kept") => Shot::Kept,
             Some("long-line") => Shot::LongLine,
+            Some("restored") => Shot::Restored,
+            Some("restored-top") => Shot::RestoredTop,
             Some("restoring") => Shot::Restoring,
+            Some("turn-changes") => Shot::TurnChanges,
             Some("picking") => Shot::Picking,
+            Some("many-models") => Shot::ManyModels,
+            Some("server-models") => Shot::ServerModels,
+            Some("models-filtered") => Shot::ModelsFiltered,
             Some("expanded") => Shot::Expanded,
             Some("slashing") => Shot::Slashing,
             Some("missing") => Shot::Missing,
@@ -279,6 +342,11 @@ fn main() {
             }
             _ => Shot::Empty,
         };
+        let scale = arguments
+            .get(8)
+            .and_then(|value| value.parse().ok())
+            .filter(|scale: &f32| *scale > 0.0)
+            .unwrap_or(1.0);
         if let Err(error) = snapshot::write(
             Path::new(path),
             elapsed_ms,
@@ -286,6 +354,7 @@ fn main() {
             focused,
             appearance,
             shot,
+            scale,
         ) {
             eprintln!("pandemonium: {error}");
             std::process::exit(1);
@@ -294,22 +363,7 @@ fn main() {
     }
 
     startup::mark("arguments-read");
-    let opening = pm_renderer::Opening::start();
-    let event_loop = match EventLoop::new() {
-        Ok(event_loop) => event_loop,
-        Err(error) => {
-            eprintln!("pandemonium: could not start the event loop: {error}");
-            std::process::exit(1);
-        }
-    };
-    startup::mark("event-loop-created");
-    event_loop.set_control_flow(ControlFlow::Wait);
-    let proxy = event_loop.create_proxy();
-    let wake: pm_client::Wake = std::sync::Arc::new(move || {
-        let _ = proxy.send_event(());
-    });
-    if let Err(error) = event_loop.run_app(&mut App::new(wake, opening)) {
-        eprintln!("pandemonium: the event loop failed: {error}");
-        std::process::exit(1);
-    }
+    pm_server::diagnostics::record_crashes(pm_server::diagnostics::WINDOW);
+    let app = App::new(rustle::external_waker());
+    app::run(app);
 }

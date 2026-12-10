@@ -1,320 +1,47 @@
 //! What the workspace remembers: the page on screen, the panels that are open and what was typed.
 
-use pm_acp::{Event, Setting, Slash};
-use pm_input::FocusId;
-use pm_text::{Edit, Field};
+use crate::areas::SidebarEvent;
+use crate::areas::{
+    BrowserEvent, ChatEvent, ComposerEvent, DebugEvent, DialogEvent, DiffEvent, EditorEvent,
+    GitEvent, SearchEvent, SettingsEvent, TerminalEvent, TreeEvent, WindowEvent,
+};
 
-use crate::adder::{ADDER_FIELD, ADDER_ROW_BASE, ADDER_SUBMIT, Adder, is_adder};
-use crate::arrange::{
-    PROJECT_MENU_NEW, PROJECT_MENU_REMOVE, ProjectDrag, ProjectMenu, SessionMenu,
-    is_session_menu_item,
-};
+use crate::events::{Event, FieldEvent};
+use crate::target::Target;
+use pm_editor::Edit;
+use pm_harness::{Event as HarnessEvent, Setting, Slash};
+use rustle::TextFieldState;
+
+use crate::adder::{Adder, is_adder};
+use crate::arrange::{ProjectDrag, ProjectMenu, SessionMenu, is_session_menu_item};
 use crate::context_menu::ContextMenu;
-use crate::draft::{NEXT, OTHER};
-use crate::folder_picker::{FolderPicker, PICKER_FIELD, PICKER_SUBMIT, is_picker};
-use crate::git_controls::{BRANCH_FILTER, BRANCH_SUBMIT, GitControls, OPEN_ARROW_BASE};
-use crate::git_prompts::{PROMPT_CONFIRM, RENAME_FIELD, STASH_FIELD};
-use crate::message_menu::{
-    MESSAGE_MENU_COPY, MESSAGE_MENU_COPY_MARKDOWN, MESSAGE_MENU_COPY_REPLY,
-    MESSAGE_MENU_SELECT_ALL, MessageMenu,
-};
-use crate::open_files::EDITOR_FIELD;
+
+use crate::folder_picker::{FolderPicker, is_picker};
+use crate::git_controls::GitControls;
+
+use crate::message_menu::MessageMenu;
 use crate::project::Project;
 use crate::sample::{Change, Comment, Message, Range, Session, Status, projects, sessions};
-use crate::tree_actions::{ENTRY_FIELD, TreeTarget};
+use crate::tree_actions::TreeTarget;
 
 /// A prompt holding `text`, which may run to several lines.
-pub fn prompt_field(text: &str) -> Field {
-    Field::new(text).multiline(true)
+pub fn prompt_field(text: &str) -> TextFieldState {
+    TextFieldState::new(text)
 }
 
 /// A box for a commit message, which runs to several lines.
-pub fn commit_field() -> Field {
-    Field::new("").multiline(true)
+pub fn commit_field() -> TextFieldState {
+    TextFieldState::new("")
 }
-
-/// Lists every session.
-pub const HISTORY: FocusId = FocusId(301);
-
-/// Adds a project.
-pub const ADD_PROJECT: FocusId = FocusId(303);
-
-/// Opens the settings.
-pub const SETTINGS: FocusId = FocusId(304);
-
-/// Shows the conversation of the open session.
-pub const TAB_CHAT: FocusId = FocusId(310);
-
-/// Shows the diff of the open session.
-pub const TAB_DIFF: FocusId = FocusId(311);
-
-/// Shows or hides the terminal.
-pub const TERMINAL: FocusId = FocusId(312);
-
-/// Shows or hides the review panel.
-pub const REVIEW: FocusId = FocusId(313);
-
-/// Opens the plan the agent proposed in the panel beside the conversation.
-pub const OPEN_PLAN: FocusId = FocusId(328);
-
-/// Closes the panel showing the plan.
-pub const CLOSE_PLAN: FocusId = FocusId(329);
-
-/// Turns the proposed plan down and gives the prompt the keyboard, to say what to change.
-pub const REVISE: FocusId = FocusId(330);
-
-/// The scrolling body of the plan panel.
-pub const PLAN_SCROLL: FocusId = FocusId(352);
-
-/// The independently scrolling rows above the composer.
-pub const SUBAGENTS_SCROLL: FocusId = FocusId(353);
-
-/// Shows the changed files in the review panel.
-pub const REVIEW_CHANGES: FocusId = FocusId(7001);
-
-/// Shows every file of the project in the review panel.
-pub const REVIEW_FILES: FocusId = FocusId(7002);
-
-/// The box the comment on a file or on lines is written in.
-pub const COMMENT_FIELD: FocusId = FocusId(7003);
-
-/// Keeps the comment that was written.
-pub const COMMENT_ADD: FocusId = FocusId(7006);
-
-/// Drops the comment that was being written.
-pub const COMMENT_CANCEL: FocusId = FocusId(7007);
-
-/// Hands the comments to the agent as the next message.
-pub const SEND_COMMENTS: FocusId = FocusId(7008);
-
-/// The first of the buttons that start a comment on a whole file; the rest follow it.
-pub const COMMENT_FILE_BASE: u64 = 7900;
-
-/// The first of the buttons that take a comment back; the rest follow it.
-pub const COMMENT_REMOVE_BASE: u64 = 8100;
-
-/// The scrolling body of the diff.
-pub const DIFF_SCROLL: FocusId = FocusId(7004);
-
-/// The scrolling list of the review panel.
-pub const TREE_SCROLL: FocusId = FocusId(7005);
-
-/// The first of the rows folding a folder of the changed files; the rest follow it.
-pub const FOLDER_BASE: u64 = 150_000;
-
-/// The first of the check boxes staging a folder of the changed files; the rest follow it.
-pub const FOLDER_STAGE_BASE: u64 = 170_000;
-
-/// The first of the headers folding a file of the diff; the rest follow it.
-pub const DIFF_FOLD_BASE: u64 = 7500;
-
-/// The first of the rows folding a folder of the project's files; the rest follow it.
-pub const TREE_BASE: u64 = 2_000_000;
-
-/// Opens the diff from the summary of changes.
-pub const OPEN_DIFF: FocusId = FocusId(314);
-
-/// Hands the prompt to the agent.
-pub const SEND: FocusId = FocusId(315);
-
-/// Stages every change, or none when all are staged.
-pub const STAGE_ALL: FocusId = FocusId(316);
-
-/// Commits the staged changes.
-pub const COMMIT: FocusId = FocusId(317);
-
-/// Stops the turn the agent is on.
-pub const STOP: FocusId = FocusId(322);
-
-/// Stops the turn the agent is on and hands it the prompt in its place.
-pub const SEND_NOW: FocusId = FocusId(327);
-
-/// Signs in again as the open session's account.
-pub const SESSION_SIGN_IN: FocusId = FocusId(331);
-
-/// The first of the buttons handing a queued prompt to the agent at once; the rest follow it.
-pub const HURRY_BASE: u64 = 4900;
-
-/// The first of the buttons removing a waiting prompt; the rest follow it.
-pub const REMOVE_QUEUED_BASE: u64 = 4_900_000_000_000;
-
-/// The conversation's scrolling area.
-pub const CHAT_SCROLL: FocusId = FocusId(350);
-
-/// The text of the conversation's messages, which the pointer selects as
-/// one: each message is a selectable box of it, in the order of the messages.
-pub const CHAT_TEXT: FocusId = FocusId(353);
-
-/// The prompt field.
-pub const PROMPT: FocusId = FocusId(320);
-
-/// The commit message field.
-pub const COMMIT_MESSAGE: FocusId = FocusId(321);
-
-/// The field on the history page that narrows the sessions it lists.
-pub const HISTORY_SEARCH: FocusId = FocusId(326);
-
-/// The first of the chips choosing an agent; the rest follow it.
-pub const AGENT_BASE: u64 = 4000;
-
-/// The first of the rows folding a project; the rest follow it.
-pub const PROJECT_BASE: u64 = 1000;
-
-/// The first of the rows starting work in a project; the rest follow it.
-pub const NEW_IN_BASE: u64 = 1100;
-
-/// The first of the rows starting work in a submodule of a project, numbered across the projects as [`crate::sidebar::submodule_rows`] lists them; the rest follow it.
-pub const NEW_IN_SUBMODULE_BASE: u64 = 1300;
-
-/// The first of the rows opening a session; the rest follow it.
-pub const SESSION_BASE: u64 = 2000;
-
-/// The first of the rows picking a changed file; the rest follow it.
-pub const FILE_BASE: u64 = 3000;
-
-/// The first of the check boxes staging a file; the rest follow it.
-pub const STAGE_BASE: u64 = 3200;
-
-/// The first of the check boxes marking a file viewed; the rest follow it.
-pub const VIEWED_BASE: u64 = 3400;
-
-/// The first of the buttons opening a setting's menu; the rest follow it.
-pub const SETTING_BASE: u64 = 4200;
-
-/// The first of the rows of the open setting's menu; the rest follow it.
-pub const PICK_BASE: u64 = 4300;
-
-/// The first of the rows of the commands offered behind a slash; the rest follow it.
-pub const SLASH_BASE: u64 = 4400;
-
-/// The first of the buttons choosing the effort; the rest follow it.
-pub const EFFORT_BASE: u64 = 4500;
-
-/// Opens the menu of where new work is done.
-pub const LOCATION: FocusId = FocusId(4250);
-
-/// The first of the rows choosing where new work is done; the rest follow it.
-pub const PLACE_BASE: u64 = 4260;
-
-/// The first of the rows choosing the branch new work is made from; the rest follow it.
-pub const BRANCH_BASE: u64 = 4600;
-
-/// Opens the agent's plan above the prompt box.
-pub const PLAN_CHIP: FocusId = FocusId(4270);
-
-/// Opens the questions waiting for an answer above the prompt box.
-pub const APPROVALS_CHIP: FocusId = FocusId(4271);
-
-/// Opens the subagents the agent started above the prompt box.
-pub const SUBAGENTS_CHIP: FocusId = FocusId(4272);
-
-/// Opens the commands the agent left running above the prompt box.
-pub const SHELLS_CHIP: FocusId = FocusId(4273);
-
-/// The body of the terminal dock, which takes the keyboard while it has focus.
-pub const TERMINAL_BODY: FocusId = FocusId(323);
-
-/// Starts another shell in the terminal dock.
-pub const NEW_TERMINAL: FocusId = FocusId(324);
-
-/// Makes the terminal dock taller, or gives it its height back.
-pub const MAXIMIZE_TERMINAL: FocusId = FocusId(325);
-
-/// The dock's tab listing what is wrong with the files of the project.
-pub const BOTTOM_PROBLEMS: FocusId = FocusId(20_200_000);
-
-/// The count of errors and warnings above a file, which shows the dock's tab of problems.
-pub const BOTTOM_PROBLEMS_COUNT: FocusId = FocusId(20_200_003);
-
-/// The button in the title bar that shows and hides the sidebar of projects and sessions.
-pub const SIDEBAR_TOGGLE: FocusId = FocusId(20_200_004);
-
-/// The dock's tab showing the shells.
-pub const BOTTOM_TERMINAL: FocusId = FocusId(20_200_001);
 
 /// A folder of a machine, which the problems of the dock are about: the machine the folder is on, when it is not this one, and the folder.
 pub type ProblemsKey = (Option<String>, String);
 
-/// The list of problems in the dock, which scrolls.
-pub const PROBLEMS_SCROLL: FocusId = FocusId(20_200_002);
+/// How many values of the open menu can be chosen.
+pub const MENU_PICK_ROOM: usize = 100_000;
 
-/// The first of the rows of the dock's list of problems; the rest follow it.
-pub const PROBLEM_ROW_BASE: u64 = 20_201_000;
-
-/// The first of the tabs showing one of the dock's shells; the rest follow it.
-pub const TERMINAL_TAB_BASE: u64 = 5000;
-
-/// The first of the buttons ending one of the dock's shells; the rest follow it.
-pub const TERMINAL_CLOSE_BASE: u64 = 5100;
-
-/// The first of the buttons copying a reply; the rest follow it.
-pub const COPY_BASE: u64 = 300_000;
-
-/// The first of the buttons taking the conversation back to before one of the reader's messages to write it again; the rest follow it.
-pub const REWIND_BASE: u64 = 1_000_000_000_000;
-
-/// The first of the buttons offering to put the files back as they were before one of the reader's messages; the rest follow it.
-pub const RESTORE_BASE: u64 = 2_000_000_000_000;
-
-/// The first of the buttons starting a session that branches off the conversation after one of the agent's replies; the rest follow it.
-pub const FORK_BASE: u64 = 3_000_000_000_000;
-
-/// The first of the links in the agent's replies; each reply has [`LINKS_PER_REPLY`] after its own base and each piece of it [`LINKS_PER_PIECE`].
-pub const LINK_BASE: u64 = 4_000_000_000_000;
-
-/// How many links one reply has room for, its pieces following one another.
-pub const LINKS_PER_REPLY: u64 = 100_000;
-
-/// How many links one piece of a reply has room for.
-pub const LINKS_PER_PIECE: u64 = 1000;
-
-/// Puts the files back as they were before the message whose offer is open.
-pub const RESTORE_FILES: FocusId = FocusId(4273);
-
-/// Closes the offer to put the files back, leaving them as they are.
-pub const KEEP_FILES: FocusId = FocusId(4274);
-
-/// The scrolling list of values in the open menu.
-pub const MENU_SCROLL: FocusId = FocusId(351);
-
-/// Switches the agent persona on or off.
-pub const AGENT_TOGGLE: FocusId = FocusId(4290);
-
-/// Puts a dollar sign in the prompt, which lists the skills the agent offers.
-/// The button that attaches files to the prompt.
-pub const ATTACH: FocusId = FocusId(318);
-
-/// The first of the buttons that remove an attached file; the rest follow it.
-pub const ATTACHED_BASE: u64 = 4800;
-
-/// The button that starts mentioning a file in the prompt.
-pub const MENTION: FocusId = FocusId(4281);
-
-pub const SKILL_BUTTON: FocusId = FocusId(4282);
-
-/// Puts a slash in the prompt, which lists the commands the agent offers.
-/// The body of an open menu, which is not a button but keeps a click on it from counting as outside.
-pub const MENU_BODY: FocusId = FocusId(4299);
-
-/// The chip naming the account the agent is signed in as.
-pub const ACCOUNT: FocusId = FocusId(4291);
-
-/// The first of the rows choosing the account; the rest follow it.
-pub const ACCOUNT_BASE: u64 = 4700;
-
-pub const SLASH_BUTTON: FocusId = FocusId(4280);
-
-/// The first of the lines folding the steps of a reply; the rest follow it.
-pub const TURN_BASE: u64 = 100_000;
-
-/// The first of the lines opening a step's detail; the rest follow it, a thousand to a reply.
-pub const STEP_BASE: u64 = 200_000;
-
-/// The first of the summaries folding a part of a reply; the rest follow it, a thousand to a reply.
-pub const DETAILS_BASE: u64 = 400_000;
-
-/// The first of the buttons answering the agent's question; the rest follow it.
-pub const CHOICE_BASE: u64 = 3600;
+/// What the rows of the goal's menu send to the agent, in the order of [`ComposerEvent::GoalRow`].
+pub const GOAL_COMMANDS: [&str; 3] = ["/goal pause", "/goal resume", "/goal clear"];
 
 /// Something the window has to do or tell an agent, taken off the state by whoever runs the agents.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -469,6 +196,11 @@ pub enum Outgoing {
     SearchFiles {
         /// The session, by position.
         session: usize,
+        /// What is looked for.
+        query: String,
+    },
+    /// Asks the server of every machine for the sessions whose titles or conversations hold some text.
+    SearchChats {
         /// What is looked for.
         query: String,
     },
@@ -829,6 +561,11 @@ pub enum Outgoing {
     },
     /// Asks the server for the agents added by hand and the tool servers every agent is started with.
     LoadServers,
+    /// Asks every connected server what its sessions used over the last `days` days, today included.
+    UsageReport {
+        /// How many days the report covers.
+        days: u32,
+    },
     /// Opens `address` in the reader's browser.
     Open {
         /// The page to open.
@@ -839,27 +576,78 @@ pub enum Outgoing {
         /// What to look for; the well known servers when blank.
         query: String,
     },
-    /// Has the server keep these as the agents that can be started.
-    SaveAgentServers(Vec<pm_protocol::AgentServer>),
     /// Has the server keep these as the tool servers every agent is started with.
     SaveMcpServers(Vec<pm_protocol::McpServer>),
+    /// Asks the server for the model servers declared on its machine.
+    ModelServers,
+    /// Has the harness make `change` to the model slots, when there is one, then tell the slots and presets: through the agent of the session at `session` when there is one, which also sees its project's file.
+    ModelSlots {
+        /// The session, by position, whose agent is asked.
+        session: Option<usize>,
+        /// The change to make first.
+        change: Option<pm_harness::SlotChange>,
+    },
+    /// Has the server keep this model server, in place of the one with the same id.
+    SaveModelServer(Box<pm_harness::ModelServer>),
+    /// Has the server take the model server `id` out.
+    RemoveModelServer {
+        /// The id of the server.
+        id: String,
+    },
+    /// Asks the server which models this model server offers, the answer coming back under `ticket`.
+    FindModels {
+        /// The number the answer is matched to the question by.
+        ticket: u64,
+        /// The server to ask.
+        server: Box<pm_harness::ModelServer>,
+    },
     /// Lists what the agent at `agent` is given in the project at `project`: its skills, instructions, agent definitions and hooks.
     Library {
         /// The agent, by position.
         agent: usize,
-        /// The project, by position.
-        project: usize,
+        /// The project, by position, or nothing when none is open.
+        project: Option<usize>,
         /// The machine, or nothing for this one.
         host: Option<String>,
-        /// The project's folder.
+        /// The project's folder, or empty when none is open.
         directory: String,
+    },
+    /// Makes one of crab's prompt files, empty, when it is not there yet, for the project at `project`, and opens it.
+    CreatePromptFile {
+        /// The project, by position, or nothing when none is open.
+        project: Option<usize>,
+        /// The machine, or nothing for this one.
+        host: Option<String>,
+        /// The project's folder, or empty when none is open.
+        directory: String,
+        /// Which file.
+        file: pm_protocol::library::PromptFile,
+        /// Whether it goes in the project's folder or the reader's own.
+        scope: pm_protocol::library::Scope,
+    },
+    /// Writes a new skill, instruction file or agent definition from a template for the project at `project`.
+    CreateCustomization {
+        /// The project, by position, or nothing when none is open.
+        project: Option<usize>,
+        /// The machine, or nothing for this one.
+        host: Option<String>,
+        /// The project's folder, or empty when none is open.
+        directory: String,
+        /// What it is.
+        kind: pm_protocol::library::Kind,
+        /// Whether it goes in the project's folder or the reader's own.
+        scope: pm_protocol::library::Scope,
+        /// Its name.
+        name: String,
+        /// What it is for.
+        description: String,
     },
     /// Lists the tools the agent at `agent` is given, on the machine of the project at `project`.
     ToolSets {
         /// The agent, by position.
         agent: usize,
-        /// The project, by position.
-        project: usize,
+        /// The project, by position, or nothing when none is open.
+        project: Option<usize>,
         /// The machine, or nothing for this one.
         host: Option<String>,
     },
@@ -876,7 +664,14 @@ pub enum Outgoing {
         path: String,
     },
     /// Has every server the window reaches keep these as what the reader set up for the work it does on its machine.
-    SaveMachineSettings(pm_protocol::MachineSettings),
+    SaveMachineSettings(Box<pm_protocol::MachineSettings>),
+    /// Gathers a bug report from this window and every server it reaches, and saves it as a zip on this machine.
+    ReportBug,
+    /// Shows the bug report saved at `path` on this machine in the file manager.
+    RevealReport {
+        /// The zip's path.
+        path: String,
+    },
     /// Tells the reader something happened while they may be looking elsewhere, in the way they chose.
     Notify {
         /// What happened, in a few words.
@@ -1094,6 +889,8 @@ pub enum Outgoing {
         logins: Vec<(String, String, String)>,
         /// The login in use for each agent.
         in_use: Vec<(String, String)>,
+        /// The agents whose default account was removed, by id.
+        removed_defaults: Vec<String>,
     },
     /// Has a session run as a login, or as its agent's own when there is none.
     SessionAccount {
@@ -1122,6 +919,15 @@ pub enum Outgoing {
         /// The folder.
         directory: String,
     },
+    /// Asks the server of the chat at this position to continue it as a session in a project: its agent writes a handoff summary, and the server starts the session with it.
+    ContinueChat {
+        /// The chat, by position.
+        session: usize,
+        /// The project the session starts in, by position.
+        project: usize,
+        /// The branch the session's worktree is made from.
+        base: String,
+    },
     /// Lists the branches of the repository `directory` on `host`, for the project at `project`.
     Branches {
         /// The project, by position.
@@ -1131,16 +937,12 @@ pub enum Outgoing {
         /// The folder.
         directory: String,
     },
-    /// Lists the skills of the agent at `agent` in the project at `project`.
-    Skills {
+    /// Asks how much of its allowance the account of the agent at `agent`, signed in under the login `login`, has used.
+    Allowance {
         /// The agent, by position.
         agent: usize,
-        /// The project, by position.
-        project: usize,
-        /// The machine, or nothing for this one.
-        host: Option<String>,
-        /// The project's folder.
-        directory: String,
+        /// The added account, by id, or nothing for the agent's own login.
+        login: Option<String>,
     },
     /// Asks the agent at `agent` on `host` what it lets the reader change and offers behind a slash.
     Discover {
@@ -1162,6 +964,20 @@ pub enum Outgoing {
         agent: usize,
         /// The login's id.
         login: Option<String>,
+    },
+    /// Keeps `key` as the API key of the agent, by position, or forgets the saved one when `key` is nothing.
+    SaveKey {
+        /// The agent, by position.
+        agent: usize,
+        /// The key, or nothing to forget the saved one.
+        key: Option<String>,
+        /// The added account the key belongs to, by id, or nothing for the agent's own login.
+        login: Option<String>,
+    },
+    /// Signs the agent, by position, out of its default login.
+    SignOut {
+        /// The agent, by position.
+        agent: usize,
     },
     /// Signs in again as the account of the open session.
     SignInSession {
@@ -1225,14 +1041,16 @@ pub enum Outgoing {
         /// The form, by the number the agent put it under.
         ticket: u64,
         /// What was answered to each question, or nothing to abandon the form.
-        replies: Option<Vec<pm_acp::Reply>>,
+        replies: Option<Vec<pm_harness::Reply>>,
     },
-    /// Trusts hooks the Codex of a session holds back, as they were shown.
-    TrustHooks {
+    /// Answers the request of the agent of a session to trust its project.
+    Trust {
         /// The session, by position.
         session: usize,
-        /// The hooks to trust.
-        hooks: Vec<pm_acp::Hook>,
+        /// The request, by the number the agent put it under.
+        ticket: u64,
+        /// What the reader decided.
+        verdict: pm_harness::Verdict,
     },
     /// Takes the conversation of a session back to before one of the reader's turns, dropping it and all after it.
     Rewind {
@@ -1255,10 +1073,40 @@ pub enum Outgoing {
         /// The turn, by how many of the reader's turns came before it.
         turn: u64,
     },
+    /// Asks for the files the agent of a session changed during one of the reader's turns.
+    TurnChanges {
+        /// The session, by position.
+        session: usize,
+        /// The turn, by how many of the reader's turns came before it.
+        turn: u64,
+    },
+    /// Takes what one of the reader's turns changed back out of the files of a session.
+    UndoTurn {
+        /// The session, by position.
+        session: usize,
+        /// The turn, by how many of the reader's turns came before it.
+        turn: u64,
+        /// The files to take the changes out of, or every file the turn changed when there are none.
+        paths: Vec<String>,
+    },
     /// Stops the turn the agent of a session is on.
     Cancel {
         /// The session, by position.
         session: usize,
+    },
+    /// Stops one subagent of the agent of a session, while the turn goes on.
+    StopSubagent {
+        /// The session, by position.
+        session: usize,
+        /// The subagent, by the id it is stopped by.
+        subagent: String,
+    },
+    /// Stops one command the agent of a session left running in the background.
+    StopBackground {
+        /// The session, by position.
+        session: usize,
+        /// The command, by the id it is stopped by.
+        background: String,
     },
     /// Gives a setting of the agent of a session a value.
     Set {
@@ -1426,6 +1274,17 @@ pub enum Outgoing {
         /// The commit, by its abbreviated name.
         commit: String,
     },
+    /// Pushes the branch of a session or acts on its pull request.
+    PullRequestAction {
+        /// The session, by position.
+        session: usize,
+        /// What to do, as `pull_request_action` names it.
+        action: &'static str,
+        /// The title a new pull request is given.
+        title: String,
+        /// The steps of the session's latest plan.
+        plan: Vec<String>,
+    },
     /// Fetches, pulls or pushes the repository the folder of a session is in, or syncs it.
     Sync {
         /// The session, by position.
@@ -1482,6 +1341,13 @@ pub enum Outgoing {
         session: usize,
         /// What is done.
         change: crate::tree_actions::EntryChange,
+    },
+    /// Reads files and folders of this machine and writes them into the folder of a session.
+    Import {
+        /// The session, by position.
+        session: usize,
+        /// Each file or folder: where it is on this machine, and where it goes from the root of the session's folder.
+        files: Vec<(String, String)>,
     },
     /// Lists the GitHub accounts and organizations on this machine, for the panel for adding a project.
     Owners,
@@ -1543,7 +1409,7 @@ pub enum Outgoing {
 
 /// A prompt put aside while another session is worked in: what was typed, the files attached, the elements picked and the captures held.
 pub type StashedPrompt = (
-    Field,
+    TextFieldState,
     Vec<String>,
     Vec<crate::elements::Element>,
     Vec<crate::captures::Capture>,
@@ -1558,6 +1424,10 @@ pub enum Picker {
     Location,
     /// Which login of the agent is used.
     Account,
+    /// What is done with the goal the agent works toward.
+    Goal,
+    /// Which project, and from which branch, the open chat is continued in.
+    Continue,
     /// An element of a web page picked for the prompt, by position among those picked.
     Element(usize),
     /// A screenshot or the console of a web page held for the prompt, by position among those held.
@@ -1565,11 +1435,12 @@ pub enum Picker {
 }
 
 /// Where new work is done.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Location {
     /// In a worktree of its own, on a new branch.
     Worktree,
     /// In the project's own folder.
+    #[default]
     Local,
 }
 
@@ -1587,12 +1458,15 @@ pub enum Activity {
 }
 
 /// What the main area shows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Page {
     /// One session, by position.
     Session(usize),
     /// A prompt to start work in one project, by position.
     New(usize),
+    /// A prompt to start a chat, which belongs to no project.
+    #[default]
+    Chat,
     /// The overview of one project, by position: its sessions and its repository.
     Project(usize),
     /// Every session.
@@ -1602,9 +1476,10 @@ pub enum Page {
 }
 
 /// Which view of a session is showing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Tab {
     /// The conversation with the agent.
+    #[default]
     Chat,
     /// The files the agent changed.
     Diff,
@@ -1618,13 +1493,11 @@ pub enum Tab {
     Update,
 }
 
-/// How wide the diff is taken to be, in logical pixels, until it has been drawn and its width measured.
-pub(crate) const DIFF_WIDTH: f32 = 900.0;
-
 /// What the review panel lists.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ReviewTab {
     /// The files the agent changed, to stage and commit.
+    #[default]
     Changes,
     /// Every file of the project.
     Files,
@@ -1649,7 +1522,7 @@ pub struct CommentTarget {
 pub type Discovered = (Vec<Vec<Setting>>, Vec<Vec<Slash>>);
 
 /// Everything the workspace window shows and lets the reader change.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WorkspaceState {
     /// The projects, in the order the sidebar lists them.
     pub projects: Vec<Project>,
@@ -1686,31 +1559,34 @@ pub struct WorkspaceState {
     /// The lines or file the comment being written or the lines being dragged over are about.
     pub comment_target: Option<CommentTarget>,
     /// The comment being written.
-    pub comment_text: Field,
-    /// How far down the diff is scrolled, in logical pixels.
-    pub diff_scroll: f32,
-    /// How wide the diff was last drawn, in logical pixels, which decides how its lines wrap and so how tall each file is.
-    pub diff_width: f32,
-    /// The file, by session and path, whose header the diff is kept scrolled to while the heights of the files above it settle, until the diff is scrolled by hand.
+    pub comment_text: TextFieldState,
+    /// The diff's lazy list of the parts of each changed file, which holds how far down it is scrolled.
+    pub diff_list: rustle::LazyListState,
+    /// How far down the diff was scrolled when the state last moved it or looked at it,
+    /// so a scroll by the reader, which leaves the two apart, can be told from its own.
+    pub diff_seen: f32,
+    /// Where the diff's scrolling area is drawn, while it is shown.
+    pub diff_bounds: crate::bounds::Bounds,
+    /// The file, by session and path, whose header the diff's list is asked to bring to its top, until the list has done so or the diff is scrolled by hand.
     pub(crate) diff_anchor: Option<(usize, String)>,
     /// The files, by session and path, whose diffs were asked of the server and have not come.
     pub(crate) asking_diffs: std::collections::HashSet<(usize, String)>,
-    /// How far down the review panel's list is scrolled, in logical pixels.
-    pub tree_scroll: f32,
+    /// The lazy list of the review panel's changes: how far down it is scrolled and how tall its groups turned out.
+    pub tree_scroll: rustle::LazyListState,
+    /// The lazy list of the project's files in the review panel: how far down it is scrolled and how tall its rows turned out.
+    pub files_list: rustle::LazyListState,
     /// The project whose folder the review panel was last asked to read while no session was open.
     pub homed: Option<usize>,
     /// Whether the plan the agent proposed is open in a panel in place of the review.
     pub plan_open: bool,
     /// How far down the plan panel is scrolled, in logical pixels.
-    pub plan_scroll: f32,
+    pub plan_scroll: rustle::ScrollState,
     /// How far down the subagent panel rows are scrolled, in logical pixels.
-    pub subagents_scroll: f32,
+    pub subagents_scroll: rustle::ScrollState,
     /// How far down a project's overview is scrolled, in logical pixels.
-    pub overview_scroll: f32,
+    pub overview_scroll: rustle::ScrollState,
     /// Whether the terminal is open.
     pub terminal: bool,
-    /// Whether the terminal is taller than usual.
-    pub terminal_maximized: bool,
     /// Whether the sidebar of projects and sessions is showing.
     pub sidebar_open: bool,
     /// Which tab of the dock is showing.
@@ -1722,11 +1598,9 @@ pub struct WorkspaceState {
     /// The folder, and the machine it is on, the server was asked about and has not answered.
     pub problems_asked: Option<ProblemsKey>,
     /// How far down the list of problems is scrolled, in logical pixels.
-    pub problems_scroll: f32,
+    pub problems_scroll: rustle::ScrollState,
     /// The problem of the list the reader pressed, whose place is to be shown.
     pub problem_picked: Option<usize>,
-    /// How tall the terminal dock is while it is not maximized, in logical pixels.
-    pub terminal_height: f32,
     /// How many columns and lines the dock's window last held.
     pub terminal_size: (u16, u16),
     /// The name the next shell gets in this window.
@@ -1736,7 +1610,9 @@ pub struct WorkspaceState {
     /// The changed file the reader picked, by position, if one was.
     pub file: Option<usize>,
     /// The prompt being written.
-    pub prompt: Field,
+    pub prompt: TextFieldState,
+    /// How far the lines of the prompt box are scrolled down.
+    pub prompt_scroll: rustle::ScrollState,
     /// The files attached to the prompt, by path.
     pub attachments: Vec<String>,
     /// The elements of web pages picked for the prompt.
@@ -1748,27 +1624,25 @@ pub struct WorkspaceState {
     /// What other machines said about the agents, by destination, while the settings of one machine are showing.
     pub discovered_elsewhere: std::collections::HashMap<Option<String>, Discovered>,
     /// What the attached pictures look like, by path, once they are decoded.
-    pub previews: std::collections::HashMap<String, pm_ui::Picture>,
+    pub previews: std::collections::HashMap<String, rustle::ImageData>,
     /// The diagrams and images of markdown drawn or fetched so far.
     pub figures: crate::figures::Figures,
     /// The figures asked for, by their key, so none is asked for twice.
     pub figures_asked: std::collections::HashSet<u64>,
+    /// What the window still has to do for the exhibits agents show and the mockups of their questions.
+    pub exhibits: crate::exhibit::Exhibits,
     /// The commit message being written.
-    pub message: Field,
+    pub message: TextFieldState,
     /// What the history page is narrowed to.
-    pub history_search: Field,
-    /// How far the history session groups have scrolled, in logical pixels.
-    pub history_scroll: f32,
-    /// How far the sidebar's list is scrolled, in logical pixels.
-    pub sidebar_scroll: f32,
+    pub history_search: TextFieldState,
+    /// The lazy list of the history page's groups and rows: how far it has scrolled and how tall its items turned out.
+    pub history_scroll: rustle::LazyListState,
+    /// The lazy list of the sidebar's chats and projects: how far it is scrolled and how tall its items turned out.
+    pub sidebar_scroll: rustle::LazyListState,
     /// The submodule of the project the new session page starts work in, or nothing for the project itself.
     pub new_in: Option<String>,
-    /// How wide the sidebar is, in logical pixels.
-    pub sidebar_width: f32,
-    /// How wide the review panel is, in logical pixels.
-    pub review_width: f32,
-    /// How wide the plan panel was dragged to be, in logical pixels, or zero while it takes the width it would by itself.
-    pub plan_width: f32,
+    /// How big the panels around the main area are, as observable state.
+    pub sizes: crate::panel_sizes::PanelSizes,
     /// The panel for adding a project, if it is open.
     pub adder: Option<Adder>,
     /// The window for choosing a folder, if it is open.
@@ -1789,10 +1663,15 @@ pub struct WorkspaceState {
     pub terminal_menu: Option<crate::terminal_menu::TerminalMenu>,
     /// The menu open over the page of the browser, if any.
     pub browser_menu: Option<crate::browser_menu::BrowserMenu>,
+    /// The menu open over a tab of the browser's strip, if any.
+    pub browser_tab_menu: Option<crate::browser_tab_menu::BrowserTabMenu>,
     /// The project being dragged to another place, if one is.
     pub project_drag: Option<ProjectDrag>,
     /// What the agents have yet to be told.
     pub outbox: Vec<Outgoing>,
+    /// How many presses asked for a shell to take the keyboard, such as a shell's tab or
+    /// a new shell: the shell's view gives itself the keyboard each time this changes.
+    pub shell_asked: u64,
     /// The session, by position, whose files are the ones open now.
     pub files_owner: Option<usize>,
     /// The files open for each session other than the one whose tabs are showing, by its position, kept so that switching away does not lose them or what was typed in them.
@@ -1808,12 +1687,28 @@ pub struct WorkspaceState {
     pub prompt_stash: std::collections::HashMap<usize, StashedPrompt>,
     /// The search of the review panel of every session but the one being worked in, by session.
     pub search_stash: std::collections::HashMap<usize, crate::project_search::ProjectSearch>,
+    /// What the review panel last knew of the repository of every session but the one being worked in, by session, so that coming back to one shows it at once instead of the repository left.
+    pub git_stash: std::collections::HashMap<usize, crate::git_controls::RepositoryView>,
     /// The tab being dragged to another pane, if one is.
     pub pane_drag: Option<crate::panes::PaneDrag>,
-    /// Where the menu of panes opened, while it is open.
-    pub pane_menu: Option<(f32, f32)>,
-    /// How far the conversation is scrolled back from its end, in logical pixels.
-    pub chat_back: f32,
+    /// Whether the menu of panes is open, hanging from its button.
+    pub pane_menu: bool,
+    /// The list of the conversation's messages, laid out from its end, so the offset of its
+    /// scroll is how far the conversation is scrolled back from its end, in logical pixels.
+    pub chat_list: rustle::LazyListState,
+    /// Where the conversation's scrolling area is drawn, while it is shown.
+    pub chat_bounds: crate::bounds::Bounds,
+    /// Where the scrolling area of the file shown is drawn, while it is shown.
+    pub code_bounds: crate::bounds::Bounds,
+    /// Where the lines of code text were drawn in the latest frame.
+    pub code_lines: crate::text_lines::TextLines,
+    /// The selection of the conversation's text, held by its selection container.
+    pub chat_selection: rustle::SelectionState,
+    /// The selection of the text of the card about a place in the file shown, held by its
+    /// selection container.
+    pub hover_selection: rustle::SelectionState,
+    /// Where the areas the app asks about by name were drawn in the latest frame.
+    pub places: crate::bounds::Places,
     /// The menu open over the prompt box, if one is.
     pub picker: Option<Picker>,
     /// The reader's message of the open session, by position, whose offer to put the files back as they were before it is open, if one is.
@@ -1834,20 +1729,16 @@ pub struct WorkspaceState {
     pub branches: Vec<String>,
     /// The project `branches` was read for.
     pub branches_of: Option<usize>,
+    /// Where the open chat is to be continued, as chosen so far.
+    pub continuing: crate::continue_chat::Choice,
     /// The panel open over the conversation's chips, if one is.
     pub activity: Option<Activity>,
-    /// The commands each agent offers behind a slash, by the agent's position, once it has been asked.
+    /// The commands and skills each agent offers behind a slash, by the agent's position, once it has been asked.
     pub agent_commands: Vec<Vec<Slash>>,
-    /// The skills the chosen agent offers in the project being started in.
-    pub skills: Vec<Slash>,
-    /// The agent and project `skills` was read for.
-    pub skills_of: Option<(usize, usize)>,
-    /// The names of the skills installed for the chosen agent, which tell a skill from a command in the list behind a slash.
-    pub skill_names: std::collections::HashSet<String>,
     /// The files of the folder the prompt is for, which an `@` in the prompt offers.
-    pub files: Vec<String>,
+    pub files: crate::listed::Listed,
     /// The folders among `files` that hold no tracked file, by path.
-    pub tree_folders: Vec<String>,
+    pub tree_folders: crate::listed::Listed,
     /// The files and folders of the tree that git ignores, by path.
     pub tree_ignored: std::collections::HashSet<String>,
     /// The folder `files` was read for.
@@ -1857,14 +1748,22 @@ pub struct WorkspaceState {
         std::collections::VecDeque<std::sync::Arc<crate::choices::FileListing>>,
     /// Who each agent is signed in as, by the agent's position, once it has been looked up.
     pub identities: Vec<Option<Option<String>>>,
+    /// How much of its allowance each account has used, by the agent's position and the added login's id, or nothing for the agent's own login, once the provider has said.
+    pub allowances: std::collections::HashMap<(usize, Option<String>), pm_harness::Limits>,
+    /// When each account's allowance was last asked after, by the agent's position and the login, in Unix milliseconds.
+    pub allowance_asked: std::collections::HashMap<(usize, Option<String>), u64>,
     /// Who each agent is signed in as in its own default folder, by the agent's position, once it has been looked up.
     pub defaults: Vec<Option<Option<String>>>,
     /// The named logins the reader has added: the agent's id, the folder name and what it is called.
     pub logins: Vec<(String, String, String)>,
     /// The login in use for each agent, as the agent's id and the folder name; an agent not named uses its own.
     pub in_use: Vec<(String, String)>,
+    /// The agents whose default account the reader removed, by id: it is left off their page and their account menu.
+    pub removed_defaults: Vec<String>,
     /// How far the list of values in the open menu is scrolled, in logical pixels.
-    pub menu_scroll: f32,
+    pub menu_scroll: rustle::ScrollState,
+    /// What the values of the open menu are narrowed to, when it has many.
+    pub menu_filter: TextFieldState,
     /// The command highlighted in the list offered behind a slash, by position.
     pub slash: usize,
     /// The steps whose detail is open, by session, reply and position.
@@ -1895,7 +1794,9 @@ pub struct WorkspaceState {
     pub going_to: Option<crate::line_edits::GoingTo>,
     /// The waiting prompt whose text is being edited in place, when one is.
     pub editing_queued: Option<crate::queued::EditingQueued>,
-    /// Where the signature of the call the caret is in hangs, in logical pixels of the window.
+    /// Where the line of the caret is while the signature of the call the caret is in shows,
+    /// in logical pixels of the window: the caret's left edge and the line's top, which the
+    /// signature hangs over.
     pub signature_at: (f32, f32),
     /// The bar for finding and replacing in the file shown, when open.
     pub finding: Option<crate::find::Finding>,
@@ -1907,18 +1808,20 @@ pub struct WorkspaceState {
     pub recorded: Vec<String>,
     /// Whether the editor's settings kept between runs were put in, so that what is shown is not mistaken for them before.
     pub editor_loaded: bool,
-    /// How wide the view of the file shown was last drawn and how wide a character of code is in it, in logical pixels, which soft wrap breaks lines by; nothing until it was drawn.
-    pub code_view: Option<(f32, f32)>,
-    /// How tall the view of the file shown was last drawn, in logical pixels, which tells the lines in view; nothing until it was drawn.
-    pub code_height: Option<f32>,
+    /// The size the view of the file shown was last laid out at, told by the view, which soft wrap breaks lines by and which tells the lines in view.
+    pub code_size: crate::code_view::CodeViewSize,
     /// Whether the reader asked to close the window and nothing is left to ask first.
     pub quitting: bool,
     /// How far down the notes in the window of an update are scrolled, in logical pixels.
-    pub update_scroll: f32,
+    pub update_scroll: rustle::ScrollState,
     /// Whether the release notes of the newer release are open as a tab.
     pub update_open: bool,
     /// How far the update the reader asked for has got.
     pub update_run: crate::update_dialog::UpdateRun,
+    /// The code a sign-in waits for the reader to enter, while one does and the reader has not hidden it.
+    pub sign_in_code: Option<crate::sign_in_code::SignInCode>,
+    /// What the bug report dialog shows: that the app crashed, the report being gathered or where it was saved; nothing while it is closed.
+    pub bug_report: Option<crate::bug_report::BugReport>,
     /// The breakpoints and the program being debugged.
     pub debug: crate::debug::DebugState,
     /// What the project can be built, tested and run with.
@@ -1931,6 +1834,8 @@ pub struct WorkspaceState {
     pub machine: pm_protocol::MachineSettings,
     /// Whether the server on this machine sent what it keeps, so that what is shown is not sent to the servers before.
     pub machine_loaded: bool,
+    /// The machine the chat being started goes to, by destination, or nothing for this one.
+    pub chat_on: Option<String>,
     /// What the settings window keeps beside the settings.
     pub settings_page: crate::settings_state::SettingsPage,
     /// The menu on the tab of an open file, when open.
@@ -1955,153 +1860,30 @@ impl WorkspaceState {
 
     /// A workspace of `projects` and `sessions`, open on the page for starting work.
     fn with(projects: Vec<Project>, sessions: Vec<Session>) -> Self {
-        let builtin = pm_protocol::builtin_agents();
+        let builtin = crate::agent_list::AgentEntry::shipped();
+        let page = if projects.is_empty() {
+            Page::Chat
+        } else {
+            Page::New(0)
+        };
         let mut state = Self {
             projects,
             sessions,
-            page: Page::New(0),
-            tab: Tab::Chat,
+            page,
             review: true,
-            git: GitControls::default(),
-            review_tab: ReviewTab::Changes,
-            project_search: crate::project_search::ProjectSearch::default(),
-            excerpts: None,
-            browser: None,
-            browser_scope: crate::browser_scope::NO_SCOPE,
-            browsers: crate::browser_scope::no_browsers(),
-            open_tree: std::collections::HashSet::new(),
-            closed_folders: std::collections::HashSet::new(),
-            closed_diffs: std::collections::HashSet::new(),
-            comment_target: None,
-            comment_text: Field::default(),
-            diff_scroll: 0.0,
-            diff_width: DIFF_WIDTH,
-            diff_anchor: None,
-            asking_diffs: std::collections::HashSet::new(),
-            tree_scroll: 0.0,
-            homed: None,
-            plan_open: false,
-            plan_scroll: 0.0,
-            subagents_scroll: 0.0,
-            overview_scroll: 0.0,
-            terminal: false,
-            terminal_maximized: false,
-            sidebar_open: true,
-            bottom: crate::dock::BottomTab::default(),
-            problems: Vec::new(),
-            problems_of: None,
-            problems_asked: None,
-            problems_scroll: 0.0,
-            problem_picked: None,
-            terminal_height: crate::terminal::HEIGHT,
             terminal_size: crate::dock::FIRST_SIZE,
             next_terminal: 1,
-            agent: 0,
-            file: None,
-            prompt: prompt_field(""),
-            message: commit_field(),
-            history_search: Field::default(),
-            history_scroll: 0.0,
-            sidebar_scroll: 0.0,
-            new_in: None,
-            sidebar_width: crate::sidebar::WIDTH,
-            review_width: crate::review::WIDTH,
-            plan_width: 0.0,
-            adder: None,
-            folder_picker: None,
-            settings: None,
+            sidebar_open: true,
+            sizes: crate::panel_sizes::PanelSizes::opening(),
             settings_servers: crate::settings_servers::ServerSettings {
                 agents: builtin.clone(),
                 ..Default::default()
             },
-            menu: None,
-            restoring: None,
-            project_menu: None,
-            session_menu: None,
-            message_menu: None,
-            terminal_menu: None,
-            browser_menu: None,
-            project_drag: None,
-            outbox: Vec::new(),
-            files_owner: None,
-            file_stash: std::collections::HashMap::new(),
-            tab_stash: std::collections::HashMap::new(),
-            panes: crate::panes::Panes::default(),
-            pane_stash: std::collections::HashMap::new(),
-            search_stash: std::collections::HashMap::new(),
-            prompt_stash: std::collections::HashMap::new(),
-            pane_drag: None,
-            pane_menu: None,
-            chat_back: 0.0,
-            picker: None,
             agent_settings: vec![Vec::new(); builtin.len()],
-            touched: Vec::new(),
-            choices: Vec::new(),
-            location: Location::Local,
-            container: false,
-            base: None,
-            branches: Vec::new(),
-            branches_of: None,
-            activity: None,
             agent_commands: vec![Vec::new(); builtin.len()],
-            skills: Vec::new(),
-            skills_of: None,
-            skill_names: std::collections::HashSet::new(),
-            attachments: Vec::new(),
-            elements: Vec::new(),
-            captures: Vec::new(),
-            previews: std::collections::HashMap::new(),
-            figures: crate::figures::Figures::new(),
-            figures_asked: std::collections::HashSet::new(),
-            discovery_host: None,
-            discovered_elsewhere: std::collections::HashMap::new(),
-            files: Vec::new(),
-            tree_folders: Vec::new(),
-            tree_ignored: std::collections::HashSet::new(),
-            files_of: None,
-            file_listings: Default::default(),
             identities: vec![None; builtin.len()],
             defaults: vec![None; builtin.len()],
-            logins: Vec::new(),
-            in_use: Vec::new(),
-            menu_scroll: 0.0,
-            slash: 0,
-            opened: Vec::new(),
-            unfolded: Vec::new(),
-            extensions: Vec::new(),
-            extensions_page: crate::extensions::ExtensionsPage::default(),
-            extension_assets: std::collections::BTreeMap::new(),
-            listing: None,
-            recent_commands: Vec::new(),
-            recent_files: Vec::new(),
-            closed_tabs: Vec::new(),
-            renaming: None,
-            color_picking: None,
-            vim: pm_vim::Vim::default(),
-            going_to: None,
-            editing_queued: None,
-            signature_at: (0.0, 0.0),
-            finding: None,
-            blame: None,
-            tab_menu: None,
-            editor: pm_editor::EditorSettings::default(),
-            editor_loaded: false,
-            code_view: None,
-            code_height: None,
-            quitting: false,
-            update_scroll: 0.0,
-            update_open: false,
-            update_run: crate::update_dialog::UpdateRun::Idle,
-            debug: crate::debug::DebugState::default(),
-            tasks: crate::tasks::TaskState::default(),
-            window: pm_config::WindowSettings::default(),
-            window_loaded: false,
-            machine: pm_protocol::MachineSettings::default(),
-            machine_loaded: false,
-            settings_page: crate::settings_state::SettingsPage::default(),
-            recording: None,
-            recorded: Vec::new(),
-            trail: crate::trail::Trail::default(),
+            ..Self::default()
         };
         state.sync_context();
         state
@@ -2140,30 +1922,19 @@ impl WorkspaceState {
         self
     }
 
-    /// The state after the sidebar's list is scrolled by `delta` logical
-    /// pixels, in a window `height` logical pixels tall, kept within the list.
-    pub fn scrolled(mut self, delta: f32, height: f32) -> Self {
-        let room = (self.list_height() - crate::sidebar::list_viewport(height)).max(0.0);
-        self.sidebar_scroll = (self.sidebar_scroll + delta).clamp(0.0, room);
-        self
-    }
-
-    /// How tall the sidebar's list of projects is, in logical pixels.
-    fn list_height(&self) -> f32 {
-        (0..self.projects.len())
-            .map(|index| crate::sidebar::project_height(self, index))
-            .sum()
-    }
-
-    /// Whether the page for starting work is showing, with a project to start it in.
+    /// Whether a page for starting work is showing: the one of a project, or the one that starts a chat.
     pub fn starting(&self) -> bool {
-        matches!(self.page, Page::New(_)) && !self.projects.is_empty()
+        match self.page {
+            Page::New(project) => project < self.projects.len(),
+            Page::Chat => true,
+            _ => false,
+        }
     }
 
     /// How much room the sidebar takes from the left of the window, in logical pixels: its width while it shows and nothing while it is hidden.
     pub fn sidebar_room(&self) -> f32 {
         if self.sidebar_open {
-            self.sidebar_width
+            self.sizes.sidebar_width.get()
         } else {
             0.0
         }
@@ -2177,85 +1948,113 @@ impl WorkspaceState {
         }
     }
 
-    /// The project the next new work goes to: the open session's, or the one being started in.
+    /// The project the next new work goes to: the open session's, or the one being started in; the first one while a chat or no project is shown.
     pub fn current_project(&self) -> usize {
         match self.page {
             Page::New(project) | Page::Project(project) => project,
-            _ => self.open().map_or(0, |session| session.project),
+            _ => self.open().and_then(|session| session.project).unwrap_or(0),
         }
     }
 
-    /// The state after `action` was pressed.
-    pub fn after(mut self, action: FocusId) -> Self {
-        if !Self::keeps_picker(action) {
-            self.picker = None;
+    /// The state after `event`, the reducer of what the reader did: a press of a control,
+    /// or typing in, editing or leaving a field.
+    pub fn handle(self, event: Event) -> Self {
+        match event {
+            Event::Sidebar(event) => self.pressed(Target::Sidebar(event)),
+            Event::Chat(event) => self.pressed(Target::Chat(event)),
+            Event::Composer(event) => self.pressed(Target::Composer(event)),
+            Event::Diff(event) => self.pressed(Target::Diff(event)),
+            Event::Tree(event) => self.pressed(Target::Tree(event)),
+            Event::Editor(event) => self.pressed(Target::Editor(event)),
+            Event::Search(event) => self.pressed(Target::Search(event)),
+            Event::Git(event) => self.pressed(Target::Git(event)),
+            Event::Terminal(event) => self.pressed(Target::Terminal(event)),
+            Event::Debug(event) => self.pressed(Target::Debug(event)),
+            Event::Browser(event) => self.pressed(Target::Browser(event)),
+            Event::Settings(event) => self.pressed(Target::Settings(event)),
+            Event::Menu(event) => self.pressed(Target::Menu(event)),
+            Event::Dialog(event) => self.pressed(Target::Dialog(event)),
+            Event::Window(event) => self.pressed(Target::Window(event)),
+            Event::Field(FieldEvent::Changed(field)) => self.field_typed(field),
+            Event::Field(FieldEvent::Typed { field, text }) => self.typed(field, &text),
+            Event::Field(FieldEvent::Left(field)) => self.field_left(field),
+            Event::Field(FieldEvent::Edited { field, edit }) => self.edited(field, edit),
         }
-        if !Self::keeps_activity(action) {
-            self.activity = None;
+    }
+
+    /// The state after `action` was pressed: a press that shows a shell asks it to take the
+    /// keyboard (see [`shell_asked`](Self::shell_asked)), and a press on the find bar or a
+    /// row of the list over the file scrolls the file shown to its caret.
+    pub(crate) fn pressed(self, action: Target) -> Self {
+        let mut state = self.after_press(action);
+        if Self::takes_keyboard(action) {
+            state.shell_asked += 1;
         }
-        if !Self::keeps_branches(action) {
-            self.git.branch_menu = false;
-        }
-        if !self.is_menu_row(action) {
-            self.git.menu = None;
-        }
-        if !self.settings_menu_row(action) {
-            self.settings_servers.menu = None;
-        }
-        if let Some(place) = action
-            .0
-            .checked_sub(crate::assist::COMPLETION_ROW_BASE)
-            .filter(|_| action.0 < crate::assist::COMPLETION_ROW_END)
+        if crate::find::is_find_part(action)
+            || matches!(action, Target::Editor(EditorEvent::ListingRow(_)))
         {
-            return self.completion_taken(Some(place as usize));
+            state = state.with_caret_in_view();
         }
-        if action == crate::assist::COMPLETION_BODY || action == crate::assist::HOVER_CARD {
-            return self;
+        state
+    }
+
+    /// The state with the file shown scrolled to bring its caret into view, in the room
+    /// its lines were last drawn in, when they were drawn.
+    fn with_caret_in_view(self) -> Self {
+        match self.code_bounds.get() {
+            Some(area) => self.with_caret_shown(area.size.height + crate::open_files::STRIP),
+            None => self,
         }
-        if let Some((file, line)) = crate::debug::breakpoint_of(action) {
-            self.toggle_breakpoint(file, line);
-            return self;
+    }
+
+    /// Opens the browser, or shows it when it is open, asking its address to take the keyboard.
+    pub fn browser_summoned(&mut self) {
+        self.open_browser(crate::browser::HOME);
+        if let Some(browser) = self.browser.as_mut() {
+            browser.asked += 1;
         }
-        if let Some(index) = crate::tasks::run_lens_of(action) {
-            self.run_lens_pressed(index);
-            return self;
-        }
-        if let Some((file, line)) = crate::tasks::run_of(action) {
-            self.runnable_run(file, line);
-            return self;
-        }
-        if action == crate::lightbulb::LIGHTBULB {
-            return self;
-        }
-        if let Some(line) = crate::viewer::fold_of(action) {
-            if let Some(document) = self.shown_text() {
-                document.unfold_line(line);
+    }
+
+    /// The state after `action` was pressed, before the shell and the caret follow the press.
+    fn after_press(mut self, action: Target) -> Self {
+        if let Target::Editor(event) = action {
+            match event {
+                EditorEvent::CompletionRow(place) => return self.completion_taken(Some(place)),
+                EditorEvent::CompletionBody
+                | EditorEvent::HoverCard
+                | EditorEvent::Lightbulb
+                | EditorEvent::ListingFilter
+                | EditorEvent::ListingBody
+                | EditorEvent::RenameBox
+                | EditorEvent::RenameSymbol
+                | EditorEvent::ColorBox
+                | EditorEvent::ColorHex => return self,
+                EditorEvent::Breakpoint { file, line } => {
+                    self.toggle_breakpoint(file, line);
+                    return self;
+                }
+                EditorEvent::RunLens(index) => {
+                    self.run_lens_pressed(index);
+                    return self;
+                }
+                EditorEvent::Run { file, line } => {
+                    self.runnable_run(file, line);
+                    return self;
+                }
+                EditorEvent::CodeFold(line) => {
+                    if let Some(document) = self.shown_text() {
+                        document.unfold_line(line);
+                    }
+                    return self;
+                }
+                EditorEvent::ListingRow(row) => return self.listing_taken(Some(row)),
+                EditorEvent::ListingPrompt => return self.listing_prompted(),
+                EditorEvent::ListingTake => return self.listing_taken(None),
+                EditorEvent::ColorHexSubmit => return self.color_format_taken(None),
+                EditorEvent::ColorFormat(row) => return self.color_format_taken(Some(row)),
+                EditorEvent::RenameSymbolSubmit => return self.rename_submitted(),
+                _ => {}
             }
-            return self;
-        }
-        if let Some(row) = crate::listing::listing_row_of(action) {
-            return self.listing_taken(Some(row));
-        }
-        if action == crate::listing::LISTING_TAKE {
-            return self.listing_taken(None);
-        }
-        if action == crate::listing::LISTING_FILTER
-            || action == crate::listing::LISTING_BODY
-            || action == crate::navigate::RENAME_BOX
-            || action == crate::navigate::RENAME_SYMBOL
-            || action == crate::color_picker::COLOR_BOX
-            || action == crate::color_picker::COLOR_HEX
-        {
-            return self;
-        }
-        if action == crate::color_picker::COLOR_HEX_SUBMIT {
-            return self.color_format_taken(None);
-        }
-        if let Some(row) = crate::color_picker::color_format_of(action) {
-            return self.color_format_taken(Some(row));
-        }
-        if action == crate::navigate::RENAME_SYMBOL_SUBMIT {
-            return self.rename_submitted();
         }
         if let Some(command) =
             crate::tab_menu::TabCommand::of(action).filter(|_| self.tab_menu.is_some())
@@ -2272,13 +2071,21 @@ impl WorkspaceState {
         if crate::browser::is_browser_part(action) {
             return self.browser_pressed(action);
         }
+        if self.press_bug_report(action) {
+            return self;
+        }
+        if self.press_sign_in_code(action) {
+            return self;
+        }
         if crate::project_search::is_search_part(action) {
             return self.project_search_pressed(action);
         }
-        if action == crate::line_edits::GO_TO_LINE_SUBMIT {
+        if action == Target::Editor(EditorEvent::GoToLineSubmit) {
             return self.go_to_line_submitted();
         }
-        if action == crate::line_edits::GO_TO_LINE || action == crate::line_edits::GO_TO_LINE_BOX {
+        if action == Target::Editor(EditorEvent::GoToLine)
+            || action == Target::Editor(EditorEvent::GoToLineBox)
+        {
             return self;
         }
         if let Some(address) = self
@@ -2287,7 +2094,7 @@ impl WorkspaceState {
             .and_then(|card| card.text.as_deref())
             .and_then(|said| crate::assist::hover_link(said, action))
         {
-            if pm_acp::is_web_address(&address) {
+            if pm_harness::is_web_address(&address) {
                 self.outbox.push(Outgoing::Open { address });
             }
             return self;
@@ -2296,7 +2103,7 @@ impl WorkspaceState {
             self.panes.parked = None;
         }
         self.settle_panes();
-        self.pane_menu = None;
+        self.pane_menu = false;
         if self.press_empty_pane(action) {
             return self;
         }
@@ -2304,66 +2111,74 @@ impl WorkspaceState {
             self.split_focused(side);
             return self;
         }
-        if let Some(pane) = crate::panes::pane_of(action) {
+        if let Target::Window(WindowEvent::Pane(pane)) = action {
             self.focus_pane(pane);
             return self;
         }
         let restoring = self.restoring.take();
         match action {
-            RESTORE_FILES => self.restore(restoring),
+            Target::Chat(ChatEvent::RestoreFiles) => self.restore(restoring),
             row if is_session_menu_item(row) => return self.session_menu_pressed(row),
-            MESSAGE_MENU_COPY
-            | MESSAGE_MENU_COPY_REPLY
-            | MESSAGE_MENU_COPY_MARKDOWN
-            | MESSAGE_MENU_SELECT_ALL => return self.message_menu_pressed(action),
-            PROJECT_MENU_NEW | PROJECT_MENU_REMOVE => return self.project_menu_pressed(action),
-            ADD_PROJECT => return self.with_adder(),
-            SETTINGS => return self.with_settings(),
-            crate::title_bar::UPDATE => self.open_release(),
-            crate::title_bar::LANGUAGE_UPDATE => return self.with_extensions_page(),
+            row if crate::message_menu::is_message_menu_item(row) => {
+                return self.message_menu_pressed(row);
+            }
+            row if crate::arrange::is_project_menu_item(row) => {
+                return self.project_menu_pressed(row);
+            }
+            Target::Sidebar(SidebarEvent::AddProject) => return self.with_adder(),
+            Target::Sidebar(SidebarEvent::Settings) => return self.with_settings(),
+            Target::Window(WindowEvent::Update) => self.open_release(),
+            Target::Window(WindowEvent::LanguageUpdate) => return self.with_extensions_page(),
             update if self.press_update(update) => {}
+            trust if self.trust_pressed(trust) => {}
             action if crate::settings::is_settings(action) => {
                 return self.settings_pressed(action);
             }
-            action if is_adder(action) && action.0 < ADDER_ROW_BASE => {
+            action
+                if is_adder(action)
+                    && !matches!(action, Target::Dialog(DialogEvent::AdderRow(_))) =>
+            {
                 return self.adder_pressed(action);
             }
             action if is_picker(action) => return self.folder_picker_pressed(action),
-            HISTORY => self.page = Page::History,
-            crate::extensions::EXTENSIONS => return self.with_extensions_page(),
+            Target::Sidebar(SidebarEvent::History) => self.page = Page::History,
+            Target::Sidebar(SidebarEvent::NewChat) => self.start_chat(),
+            Target::Settings(SettingsEvent::Extensions) => return self.with_extensions_page(),
             action if crate::extensions::is_extensions(action) => {
                 return self.extensions_pressed(action);
             }
-            TAB_CHAT => self.tab = Tab::Chat,
-            TAB_DIFF => self.tab = Tab::Diff,
-            TERMINAL | NEW_TERMINAL | MAXIMIZE_TERMINAL => {
+            Target::Chat(ChatEvent::TabChat) => self.tab = Tab::Chat,
+            Target::Diff(DiffEvent::TabDiff) => self.tab = Tab::Diff,
+            Target::Terminal(TerminalEvent::Terminal)
+            | Target::Terminal(TerminalEvent::NewTerminal)
+            | Target::Terminal(TerminalEvent::MaximizeTerminal) => {
                 self.press_terminal(action);
             }
-            REVIEW => self.review = !self.review,
-            SIDEBAR_TOGGLE => self.sidebar_open = !self.sidebar_open,
-            REVIEW_CHANGES => self.show_review_tab(ReviewTab::Changes),
-            REVIEW_FILES => self.show_review_tab(ReviewTab::Files),
-            COMMENT_ADD => self.add_comment(),
-            COMMENT_CANCEL => self.comment_target = None,
-            SEND_COMMENTS => self.send_comments(),
-            OPEN_PLAN => self.plan_open = true,
-            CLOSE_PLAN => self.plan_open = false,
-            REVISE => self.reject(),
-            OPEN_DIFF => self.tab = Tab::Diff,
-            SESSION_SIGN_IN => {
+            Target::Diff(DiffEvent::Review) => self.review = !self.review,
+            Target::Sidebar(SidebarEvent::SidebarToggle) => self.sidebar_open = !self.sidebar_open,
+            Target::Diff(DiffEvent::ReviewChanges) => self.show_review_tab(ReviewTab::Changes),
+            Target::Diff(DiffEvent::ReviewFiles) => self.show_review_tab(ReviewTab::Files),
+            Target::Diff(DiffEvent::CommentAdd) => self.add_comment(),
+            Target::Diff(DiffEvent::CommentCancel) => self.comment_target = None,
+            Target::Diff(DiffEvent::SendComments) => self.send_comments(),
+            Target::Chat(ChatEvent::OpenPlan) => self.plan_open = true,
+            Target::Chat(ChatEvent::ClosePlan) => self.plan_open = false,
+            Target::Chat(ChatEvent::Revise) => self.reject(),
+            Target::Diff(DiffEvent::OpenDiff) => self.tab = Tab::Diff,
+            Target::Chat(ChatEvent::SessionSignIn) => {
                 if let Page::Session(session) = self.page {
                     self.outbox.push(Outgoing::SignInSession { session });
                 }
             }
-            crate::queued::QUEUED_CANCEL => self.cancel_queued_edit(),
-            SEND => self.send(false),
-            SEND_NOW => self.send(true),
-            STOP => self.stop(),
-            STAGE_ALL => self.stage_all(),
-            COMMIT => self.primary_pressed(),
-            FocusId(id) => {
+            Target::Chat(ChatEvent::QueuedCancel) => self.cancel_queued_edit(),
+            Target::Composer(ComposerEvent::Send) => self.send(false),
+            Target::Composer(ComposerEvent::SendNow) => self.send(true),
+            Target::Composer(ComposerEvent::Stop) => self.stop(),
+            Target::Git(GitEvent::StageAll) => self.stage_all(),
+            Target::Git(GitEvent::Commit) => self.primary_pressed(),
+            _ => {
                 if !self.press_git(action) {
-                    self.after_numbered(id);
+                    self.after_listed(action);
                 }
             }
         }
@@ -2373,88 +2188,54 @@ impl WorkspaceState {
         self.debug_revealed().problem_revealed()
     }
 
-    /// The state after `edit` is made to the field named `id`.
-    pub fn edited(mut self, id: FocusId, edit: Edit) -> Self {
+    /// Whether the field `id` saves what was written in it when the reader leaves it: the boxes of a category on the models page.
+    pub fn saves_on_leaving(id: Target) -> bool {
+        crate::settings_slots::saves_on_leaving(id)
+    }
+
+    /// The state after the reader left the field named `id`, with what was written in it saved when it is one that saves on leaving.
+    pub(crate) fn field_left(mut self, id: Target) -> Self {
+        self.slot_field_left(id);
+        self
+    }
+
+    /// The state after `edit` is made to the code editor's field, which `id` names.
+    pub(crate) fn edited(mut self, id: Target, edit: Edit) -> Self {
+        if id == Target::Editor(EditorEvent::EditorField) {
+            self.file_edited(edit);
+            self.refresh_files();
+        }
+        self
+    }
+
+    /// The state after the reader changed the text of the field named `id`
+    /// through its text field: what follows from what it now holds.
+    pub(crate) fn field_typed(mut self, id: Target) -> Self {
         match id {
-            PROMPT => {
-                let before = self.prompt.revision();
-                self.prompt.apply(edit);
-                if self.prompt.revision() != before {
-                    self.reset_slash();
-                    if matches!(self.prompt.text(), "/" | "$") {
-                        self.refresh_skills();
-                    }
-                }
-            }
-            COMMIT_MESSAGE => self.message.apply(edit),
-            COMMENT_FIELD => self.comment_text.apply(edit),
-            BRANCH_FILTER => self.git.filter.apply(edit),
-            STASH_FIELD => self.git.stash_message.apply(edit),
-            crate::branch_tasks::BRANCH_TASK_FIELD => {
-                if let Some(open) = self.git.branching.as_mut() {
-                    open.field.apply(edit);
-                }
-            }
-            RENAME_FIELD => self.git.rename.apply(edit),
-            EDITOR_FIELD => self.file_edited(edit),
-            crate::navigate::RENAME_SYMBOL => {
+            Target::Composer(ComposerEvent::Prompt) => self.reset_slash(),
+            Target::Editor(EditorEvent::RenameSymbol) => {
                 if let Some(renaming) = self.renaming.as_mut() {
-                    renaming.field.apply(edit);
                     renaming.problem = None;
                 }
             }
-            crate::color_picker::COLOR_HEX => self.color_hex_edited(edit),
-            crate::line_edits::GO_TO_LINE => {
-                if let Some(going) = self.going_to.as_mut() {
-                    going.field.apply(edit);
-                }
+            Target::Editor(EditorEvent::ColorHex) => self.color_hex_typed(),
+            Target::Editor(EditorEvent::FindField) => return self.find_typed(),
+            Target::Search(SearchEvent::ProjectSearchField) => return self.project_search_typed(),
+            Target::Editor(EditorEvent::ListingFilter) => return self.listing_filtered(),
+            Target::Browser(BrowserEvent::BrowserFindField) => self.browser_find_typed(),
+            Target::Dialog(DialogEvent::AdderField) => self.adder_typed(),
+            Target::Dialog(DialogEvent::PickerField) => self.folder_picker_typed(),
+            Target::Sidebar(SidebarEvent::HistorySearch) => {
+                self.history_scroll.scroll().jump_to(0.0)
             }
-            crate::find::FIND_FIELD => return self.find_typed(edit),
-            crate::project_search::PROJECT_SEARCH_FIELD => {
-                return self.project_search_typed(edit);
-            }
-            crate::listing::LISTING_FILTER => return self.listing_filtered(edit),
-            crate::debug::DEBUG_CONSOLE_FIELD | crate::debug::DEBUG_WATCH_FIELD => {
-                self.debug_field_edited(id, edit)
-            }
-            crate::browser::BROWSER_ADDRESS => {
-                if let Some(browser) = self.browser.as_mut() {
-                    browser.address.apply(edit);
-                }
-            }
-            crate::browser::BROWSER_FIND_FIELD => self.browser_find_edited(edit),
-            crate::find::REPLACE_FIELD => return self.replacement_typed(edit),
-            ENTRY_FIELD => {
-                if let Some((_, field)) = self.git.naming.as_mut() {
-                    field.apply(edit);
-                }
-            }
-            ADDER_FIELD => self.adder_edited(edit),
-            PICKER_FIELD => self.folder_picker_edited(edit),
-            HISTORY_SEARCH => {
-                let before = self.history_search.text().to_owned();
-                self.history_search.apply(edit);
-                if self.history_search.text() != before {
-                    self.history_scroll = 0.0;
-                }
-            }
-            crate::extensions::EXTENSIONS_SEARCH => self.extensions_searched(edit),
-            id if crate::settings_servers::is_form_field(id) => self.server_form_edited(id, edit),
-            id if crate::settings_pages::is_setting_field(id) => self.setting_edited(id, edit),
-            id if crate::settings_machines::is_machine_field(id) => self.machine_edited(id, edit),
-            crate::settings::SETTINGS_FIND => {
-                self.settings_page.find.apply(edit);
-                self.settings_servers.scroll = 0.0;
+            Target::Settings(SettingsEvent::ExtensionsSearch) => self.extensions_typed(),
+            Target::Composer(ComposerEvent::MenuFilter) => self.menu_scroll.jump_to(0.0),
+            id if crate::settings_drafts::is_draft_field(id) => self.draft_typed(),
+            id if crate::settings_pages::is_setting_field(id) => self.setting_typed(id),
+            id if crate::settings_slots::is_slot_field(id) => self.slot_typed(id),
+            Target::Settings(SettingsEvent::SettingsFind) => {
+                self.settings_servers.scroll.jump_to(0.0);
                 self.settings_page.picker = None;
-            }
-            crate::settings::SETTINGS_KEYMAP_FIND => self.settings_page.keymap_find.apply(edit),
-            OTHER => {
-                if let Page::Session(open) = self.page
-                    && let Some(draft) =
-                        self.sessions.get_mut(open).and_then(|s| s.inquiry.as_mut())
-                {
-                    draft.others[draft.step].apply(edit);
-                }
             }
             _ => {}
         }
@@ -2462,140 +2243,92 @@ impl WorkspaceState {
         self
     }
 
-    /// The text field `id` names, if it names one.
-    pub fn field(&self, id: FocusId) -> Option<&Field> {
+    /// The state after the reader typed `text` into the text field `id` over its
+    /// selection, as its text field takes typing, and what follows from that.
+    pub(crate) fn typed(self, id: Target, text: &str) -> Self {
+        let Some(field) = self.text_field(id) else {
+            return self;
+        };
+        field.edit(|buffer| {
+            let selection = buffer.selection();
+            buffer.replace(selection.min(), selection.max(), text);
+            buffer.place_cursor_before_char_at(selection.min() + text.chars().count());
+        });
+        self.field_typed(id)
+    }
+
+    /// The code editor's field, which `id` names, while a text file is shown.
+    pub fn field(&self, id: Target) -> Option<&pm_editor::Field> {
+        (id == Target::Editor(EditorEvent::EditorField))
+            .then(|| self.shown_document().map(|document| &document.field))
+            .flatten()
+    }
+
+    /// The state of the text field `id` names, if it names one other than the code editor's.
+    pub fn text_field(&self, id: Target) -> Option<&TextFieldState> {
         match id {
-            PROMPT => Some(&self.prompt),
-            COMMIT_MESSAGE => Some(&self.message),
-            COMMENT_FIELD => Some(&self.comment_text),
-            BRANCH_FILTER => Some(&self.git.filter),
-            STASH_FIELD => Some(&self.git.stash_message),
-            crate::branch_tasks::BRANCH_TASK_FIELD => {
+            Target::Composer(ComposerEvent::Prompt) => Some(&self.prompt),
+            Target::Git(GitEvent::CommitMessage) => Some(&self.message),
+            Target::Diff(DiffEvent::CommentField) => Some(&self.comment_text),
+            Target::Git(GitEvent::BranchFilter) => Some(&self.git.filter),
+            Target::Git(GitEvent::StashField) => Some(&self.git.stash_message),
+            Target::Git(GitEvent::BranchTaskField) => {
                 self.git.branching.as_ref().map(|open| &open.field)
             }
-            RENAME_FIELD => Some(&self.git.rename),
-            ENTRY_FIELD => self.git.naming.as_ref().map(|(_, field)| field),
-            EDITOR_FIELD => self.shown_document().map(|document| &document.field),
-            crate::navigate::RENAME_SYMBOL => {
+            Target::Git(GitEvent::RenameField) => Some(&self.git.rename),
+            Target::Tree(TreeEvent::EntryField) => self.git.naming.as_ref().map(|(_, field)| field),
+            Target::Editor(EditorEvent::RenameSymbol) => {
                 self.renaming.as_ref().map(|renaming| &renaming.field)
             }
-            crate::color_picker::COLOR_HEX => {
+            Target::Editor(EditorEvent::ColorHex) => {
                 self.color_picking.as_ref().map(|picking| &picking.hex)
             }
-            crate::line_edits::GO_TO_LINE => self.going_to.as_ref().map(|going| &going.field),
-            crate::browser::BROWSER_ADDRESS => {
+            Target::Editor(EditorEvent::GoToLine) => {
+                self.going_to.as_ref().map(|going| &going.field)
+            }
+            Target::Browser(BrowserEvent::BrowserAddress) => {
                 self.browser.as_ref().map(|browser| &browser.address)
             }
-            crate::browser::BROWSER_FIND_FIELD => self
+            Target::Browser(BrowserEvent::BrowserFindField) => self
                 .browser
                 .as_ref()
                 .and_then(|browser| browser.search.as_ref())
                 .map(|search| &search.query),
-            crate::find::FIND_FIELD => self.finding.as_ref().map(|finding| &finding.query),
-            crate::project_search::PROJECT_SEARCH_FIELD => Some(&self.project_search.query),
-            crate::listing::LISTING_FILTER => self.listing_filter(),
-            crate::debug::DEBUG_CONSOLE_FIELD => Some(&self.debug.console),
-            crate::debug::DEBUG_WATCH_FIELD => Some(&self.debug.watch),
-            crate::find::REPLACE_FIELD => self.finding.as_ref().map(|finding| &finding.replacement),
-            HISTORY_SEARCH => Some(&self.history_search),
-            crate::extensions::EXTENSIONS_SEARCH => Some(&self.extensions_page.search),
-            ADDER_FIELD => self.adder.as_ref().map(|open| &open.field),
-            PICKER_FIELD => self.folder_picker.as_ref().map(|open| &open.field),
+            Target::Editor(EditorEvent::FindField) => {
+                self.finding.as_ref().map(|finding| &finding.query)
+            }
+            Target::Search(SearchEvent::ProjectSearchField) => Some(&self.project_search.query),
+            Target::Editor(EditorEvent::ListingFilter) => self.listing_filter(),
+            Target::Debug(DebugEvent::DebugConsoleField) => Some(&self.debug.console),
+            Target::Debug(DebugEvent::DebugWatchField) => Some(&self.debug.watch),
+            Target::Editor(EditorEvent::ReplaceField) => {
+                self.finding.as_ref().map(|finding| &finding.replacement)
+            }
+            Target::Sidebar(SidebarEvent::HistorySearch) => Some(&self.history_search),
+            Target::Settings(SettingsEvent::ExtensionsSearch) => Some(&self.extensions_page.search),
+            Target::Composer(ComposerEvent::MenuFilter) => Some(&self.menu_filter),
+            Target::Dialog(DialogEvent::AdderField) => self.adder.as_ref().map(|open| &open.field),
+            Target::Dialog(DialogEvent::PickerField) => {
+                self.folder_picker.as_ref().map(|open| &open.field)
+            }
             id if crate::settings_servers::is_form_field(id) => self.server_form_field(id),
+            id if crate::settings_drafts::is_draft_field(id) => self.draft_field(id),
+            id if crate::settings_agents::is_key_field(id) => self.key_field(id),
             id if crate::settings_pages::is_setting_field(id) => self.setting_field(id),
             id if crate::settings_machines::is_machine_field(id) => self.machine_field(id),
-            crate::settings::SETTINGS_FIND => Some(&self.settings_page.find),
-            crate::settings::SETTINGS_KEYMAP_FIND => Some(&self.settings_page.keymap_find),
-            OTHER => self.other_field(),
-            _ => None,
-        }
-    }
-
-    /// Whether `id` names a text field.
-    pub fn is_field(id: FocusId) -> bool {
-        id == PROMPT
-            || id == COMMIT_MESSAGE
-            || id == COMMENT_FIELD
-            || id == BRANCH_FILTER
-            || id == STASH_FIELD
-            || id == crate::branch_tasks::BRANCH_TASK_FIELD
-            || id == RENAME_FIELD
-            || id == ENTRY_FIELD
-            || id == EDITOR_FIELD
-            || id == crate::navigate::RENAME_SYMBOL
-            || id == crate::color_picker::COLOR_HEX
-            || id == crate::line_edits::GO_TO_LINE
-            || id == crate::browser::BROWSER_ADDRESS
-            || id == crate::browser::BROWSER_FIND_FIELD
-            || id == crate::find::FIND_FIELD
-            || id == crate::project_search::PROJECT_SEARCH_FIELD
-            || id == crate::listing::LISTING_FILTER
-            || id == crate::debug::DEBUG_CONSOLE_FIELD
-            || id == crate::debug::DEBUG_WATCH_FIELD
-            || id == crate::find::REPLACE_FIELD
-            || id == HISTORY_SEARCH
-            || id == crate::extensions::EXTENSIONS_SEARCH
-            || id == OTHER
-            || id == ADDER_FIELD
-            || id == PICKER_FIELD
-            || crate::settings_servers::is_form_field(id)
-            || crate::settings_pages::is_setting_field(id)
-            || crate::settings_machines::is_machine_field(id)
-            || id == crate::settings::SETTINGS_FIND
-            || id == crate::settings::SETTINGS_KEYMAP_FIND
-    }
-
-    /// What pressing the field `id` hands in when Enter is pressed in it.
-    pub fn submit_of(id: FocusId) -> FocusId {
-        match id {
-            COMMIT_MESSAGE => COMMIT,
-            COMMENT_FIELD => COMMENT_ADD,
-            BRANCH_FILTER => BRANCH_SUBMIT,
-            STASH_FIELD | RENAME_FIELD | crate::branch_tasks::BRANCH_TASK_FIELD => PROMPT_CONFIRM,
-            ENTRY_FIELD => crate::tree_actions::TREE_NAME_SUBMIT,
-            EDITOR_FIELD => crate::open_files::EDITOR_SAVE,
-            crate::navigate::RENAME_SYMBOL => crate::navigate::RENAME_SYMBOL_SUBMIT,
-            crate::color_picker::COLOR_HEX => crate::color_picker::COLOR_HEX_SUBMIT,
-            crate::line_edits::GO_TO_LINE => crate::line_edits::GO_TO_LINE_SUBMIT,
-            crate::browser::BROWSER_ADDRESS => crate::browser::BROWSER_GO,
-            crate::browser::BROWSER_FIND_FIELD => crate::browser::BROWSER_FIND_NEXT,
-            crate::find::FIND_FIELD => crate::find::FIND_NEXT,
-            crate::project_search::PROJECT_SEARCH_FIELD => crate::project_search::PROJECT_SEARCH_GO,
-            crate::listing::LISTING_FILTER => crate::listing::LISTING_TAKE,
-            crate::debug::DEBUG_CONSOLE_FIELD => crate::debug::DEBUG_CONSOLE_SUBMIT,
-            crate::debug::DEBUG_WATCH_FIELD => crate::debug::DEBUG_WATCH_ADD,
-            crate::find::REPLACE_FIELD => crate::find::REPLACE_ONE,
-            HISTORY_SEARCH => HISTORY,
-            ADDER_FIELD => ADDER_SUBMIT,
-            PICKER_FIELD => PICKER_SUBMIT,
-            crate::settings::SETTINGS_SEARCH => crate::settings::SETTINGS_SEARCH_GO,
-            id if crate::settings_servers::is_form_field(id) => crate::settings::SETTINGS_SAVE,
-            id if crate::settings_machines::is_machine_field(id) => {
-                crate::settings_machines::MACHINE_SAVE
+            id if crate::settings_models::is_model_field(id) => self.model_field(id),
+            id if crate::settings_slots::is_slot_field(id) => self.slot_field(id),
+            Target::Settings(SettingsEvent::SettingsFind) => Some(&self.settings_page.find),
+            Target::Settings(SettingsEvent::SettingsKeymapFind) => {
+                Some(&self.settings_page.keymap_find)
             }
-            crate::settings_catalog::LIST_FIELD => crate::settings_catalog::LIST_ADD,
-            id if crate::settings_pages::is_setting_field(id)
-                || id == crate::settings::SETTINGS_FIND
-                || id == crate::settings::SETTINGS_KEYMAP_FIND =>
-            {
-                id
-            }
-            OTHER => NEXT,
-            _ => SEND,
-        }
-    }
-
-    /// What pressing Control or Command with Enter in the field `id` hands in, when it hands in something of its own.
-    pub fn hurried_submit_of(id: FocusId) -> Option<FocusId> {
-        match id {
-            PROMPT => Some(SEND_NOW),
-            COMMIT_MESSAGE => Some(COMMIT),
+            Target::Chat(ChatEvent::Other) => self.other_field(),
             _ => None,
         }
     }
 
     /// The state with a menu open over the field `field` at `at`.
-    pub fn with_menu(mut self, field: FocusId, at: (f32, f32)) -> Self {
+    pub fn with_menu(mut self, field: Target, at: (f32, f32)) -> Self {
         self.menu = Some(ContextMenu { field, at });
         self
     }
@@ -2608,27 +2341,30 @@ impl WorkspaceState {
         self.message_menu = None;
         self.terminal_menu = None;
         self.browser_menu = None;
+        self.browser_tab_menu = None;
         self.git.menu = None;
         self.settings_servers.menu = None;
         self.tab_menu = None;
-        self.pane_menu = None;
+        self.pane_menu = false;
         self
     }
 
-    /// The state after the list of values in the open menu is scrolled by
-    /// `delta` logical pixels, downwards when positive, with `room` pixels to scroll.
-    pub fn scrolled_menu(mut self, delta: f32, room: f32) -> Self {
-        self.menu_scroll = (self.menu_scroll + delta).clamp(0.0, room);
+    /// The state with no popover of a chip above the prompt open: what pressing outside the
+    /// popover, or Escape, leaves.
+    pub fn without_open_picker(mut self) -> Self {
+        self.picker = None;
         self
     }
 
-    /// The state after the conversation is scrolled by `delta` logical
-    /// pixels, downwards when positive, with `room` pixels to scroll back.
-    pub fn scrolled_chat(mut self, delta: f32, room: f32) -> Self {
-        self.chat_back = (self.chat_back - delta).clamp(0.0, room);
-        if let Some(index) = self.open_index() {
-            self.sessions[index].chat_back = self.chat_back;
-        }
+    /// The state with the panel over the conversation's chips closed.
+    pub fn without_activity(mut self) -> Self {
+        self.activity = None;
+        self
+    }
+
+    /// The state with the list of branches of the changes panel closed.
+    pub fn without_branch_menu(mut self) -> Self {
+        self.git.branch_menu = false;
         self
     }
 
@@ -2640,18 +2376,19 @@ impl WorkspaceState {
     }
 
     /// The state after the agent of the session at `session` did `event`.
-    pub fn heard(mut self, session: usize, event: Event) -> Self {
+    pub fn heard(mut self, session: usize, event: HarnessEvent) -> Self {
         self.hear_in_place(session, event);
         self
     }
 
     /// Takes in what the agent of the session at `session` did, as `event`, without building the state anew.
-    pub fn hear_in_place(&mut self, session: usize, event: Event) {
-        if matches!(&event, Event::Ask(ask) if ask.plan.is_some()) {
+    pub fn hear_in_place(&mut self, session: usize, event: HarnessEvent) {
+        if matches!(&event, HarnessEvent::Ask(ask) if ask.plan.is_some()) {
             self.plan_open = true;
-            self.plan_scroll = 0.0;
+            self.plan_scroll.jump_to(0.0);
         }
-        let finishing = matches!(&event, Event::Finished(_) | Event::Failed(_));
+        let finishing = matches!(&event, HarnessEvent::Finished(_) | HarnessEvent::Failed(_));
+        let pictured = matches!(&event, HarnessEvent::Show(_) | HarnessEvent::Inquire(_));
         if let Some(held) = self.sessions.get_mut(session) {
             held.hear(event);
             let gone = self.editing_queued.as_ref().is_some_and(|editing| {
@@ -2665,6 +2402,9 @@ impl WorkspaceState {
         if finishing {
             self.ask_reply_figures(session);
         }
+        if pictured {
+            self.ask_exhibit_figures(session);
+        }
     }
 
     /// The state after the agent of the session at `position` finished a turn while the window watched: the reader is told, or the session opens on what it changed, as the settings say.
@@ -2677,7 +2417,7 @@ impl WorkspaceState {
         match self.window.agents.on_finish {
             pm_config::Finish::Nothing => {}
             pm_config::Finish::OpenReview if changed > 0 => {
-                self = self.after(FocusId(SESSION_BASE + position as u64));
+                self = self.handle(Event::Sidebar(SidebarEvent::Session(position)));
                 self.tab = Tab::Diff;
             }
             pm_config::Finish::Notify | pm_config::Finish::OpenReview => {
@@ -2703,18 +2443,6 @@ impl WorkspaceState {
             .filter(|_| self.plan_open)
     }
 
-    /// The state after the plan panel is scrolled by `delta` logical pixels, downwards when positive, with `room` pixels to scroll.
-    pub fn scrolled_plan(mut self, delta: f32, room: f32) -> Self {
-        self.plan_scroll = (self.plan_scroll + delta).clamp(0.0, room);
-        self
-    }
-
-    /// Scrolls the subagent rows by `delta` logical pixels within `room`.
-    pub fn scrolled_subagents(mut self, delta: f32, room: f32) -> Self {
-        self.subagents_scroll = (self.subagents_scroll + delta).clamp(0.0, room);
-        self
-    }
-
     /// Answers the question with its first refusal, if it offers one.
     fn reject(&mut self) {
         let refusal = self
@@ -2723,7 +2451,7 @@ impl WorkspaceState {
             .and_then(|ask| {
                 ask.choices
                     .iter()
-                    .position(|choice| choice.verdict == pm_acp::Verdict::Reject)
+                    .position(|choice| choice.verdict == pm_harness::Verdict::Reject)
             });
         if let Some(index) = refusal {
             self.choose(index);
@@ -2743,128 +2471,175 @@ impl WorkspaceState {
         self.new_in = submodule;
     }
 
-    /// The state after one of the rows or chips numbered from a base was pressed.
-    fn after_numbered(&mut self, id: u64) {
-        if crate::diff::gutter_of(FocusId(id)).is_some() {
-            return;
-        }
-        if self.press_inquiry(FocusId(id)) {
-            return;
-        }
-        if self.press_hooks(FocusId(id)) {
-            return;
-        }
-        if self.press_terminal(FocusId(id)) {
-            return;
-        }
-        if self.press_debug(FocusId(id)) {
-            return;
-        }
-        if self.press_choice(id) {
-            return;
-        }
-        let position = |base: u64, count: usize| {
-            id.checked_sub(base)
-                .map(|offset| offset as usize)
-                .filter(|offset| *offset < count)
-        };
-        let rows = self.adder.as_ref().map_or(0, |open| open.count());
-        if let Some(index) = position(ADDER_ROW_BASE, rows) {
-            self.adder_chosen(index);
-        } else if let Some(index) = position(PROJECT_BASE, self.projects.len()) {
-            self.page = Page::Project(index);
-            self.overview_scroll = 0.0;
-            self.rescope_browser();
-        } else if let Some(index) = position(NEW_IN_BASE, self.projects.len()) {
-            self.start_in(index, None);
-        } else if let Some((project, submodule)) = (NEW_IN_SUBMODULE_BASE..SESSION_BASE)
-            .contains(&id)
-            .then(|| crate::sidebar::submodule_rows(self))
-            .and_then(|rows| rows.into_iter().nth((id - NEW_IN_SUBMODULE_BASE) as usize))
+    /// The state after one of the rows or chips of a list, or a button of the parts that handle their own, was pressed.
+    fn after_listed(&mut self, id: Target) {
+        if matches!(id, Target::Diff(DiffEvent::Gutter { .. }))
+            || self.press_exhibit(id)
+            || self.press_inquiry(id)
+            || self.press_terminal(id)
+            || self.press_debug(id)
+            || self.press_continue(id)
+            || self.press_subagent_stop(id)
+            || self.press_shell_stop(id)
+            || self.press_choice(id)
         {
-            self.start_in(project, Some(submodule));
-        } else if let Some(index) = position(SESSION_BASE, self.sessions.len()) {
-            self.sessions[index].closed = false;
-            if let Page::Session(before) = self.page
-                && before != index
+            return;
+        }
+        match id {
+            Target::Dialog(DialogEvent::AdderRow(index))
+                if index < self.adder.as_ref().map_or(0, |open| open.count()) =>
             {
-                self.tab_stash.insert(before, self.tab);
+                self.adder_chosen(index);
             }
-            self.page = Page::Session(index);
-            self.tab = Tab::Chat;
-            self.file = None;
-            self.comment_target = None;
-            self.fresh_git();
-            self.chat_back = self.sessions[index].chat_back;
-            self.rescope_browser();
-        } else if let Some(index) = position(AGENT_BASE, self.agent_slots()) {
-            self.agent = index;
-        } else if let Some(index) = position(CHOICE_BASE, self.choices()) {
-            self.choose(index);
-        } else if let Some(index) = position(HURRY_BASE, self.queued_open()) {
-            self.act_on_queued(index, false);
-        } else if let Some(index) = position(REMOVE_QUEUED_BASE, self.queued_open()) {
-            self.act_on_queued(index, true);
-        } else if let Some(index) = position(crate::queued::EDIT_QUEUED_BASE, self.queued_open()) {
-            self.open_queued_edit(index);
-        } else if let Some(index) = id
-            .checked_sub(COPY_BASE)
-            .map(|offset| offset as usize)
-            .filter(|offset| *offset < self.messages_open())
-        {
-            self.copy(index);
-        } else if let Some(index) = position(REWIND_BASE, self.messages_open()) {
-            self.rewind(index);
-        } else if let Some(index) = position(FORK_BASE, self.messages_open()) {
-            self.fork(index);
-        } else if let Some(index) = position(RESTORE_BASE, self.messages_open()) {
-            self.restoring = Some(index);
-        } else if let Some(index) = position(TURN_BASE, self.messages_open()) {
-            self.toggle_turn(index);
-        } else if let Some(index) = position(TREE_BASE, self.files.len() + self.tree_folders.len())
-        {
-            self.fold_tree_folder(index);
-        } else if id >= LINK_BASE {
-            self.open_link(id - LINK_BASE);
-        } else if id >= DETAILS_BASE {
-            let offset = (id - DETAILS_BASE) as usize;
-            self.toggle_details(offset / 1000, offset % 1000);
-        } else if id >= STEP_BASE {
-            let offset = (id - STEP_BASE) as usize;
-            self.toggle_step(offset / 1000, offset % 1000);
-        } else if let Some(index) = position(
-            FILE_BASE,
-            self.review_session()
-                .map_or(0, |session| session.changes.len()),
-        )
-        .filter(|index| {
-            self.review_session()
-                .is_some_and(|held| held.changes[*index].conflicted)
-        }) {
-            if self.open().is_some() {
+            Target::Sidebar(SidebarEvent::Project(index)) if index < self.projects.len() => {
+                self.page = Page::Project(index);
+                self.overview_scroll.jump_to(0.0);
+                self.rescope_browser();
+            }
+            Target::Sidebar(SidebarEvent::NewIn(index)) if index < self.projects.len() => {
+                self.start_in(index, None);
+            }
+            Target::Sidebar(SidebarEvent::NewInSubmodule(row)) => {
+                if let Some((project, submodule)) =
+                    crate::sidebar::submodule_rows(self).into_iter().nth(row)
+                {
+                    self.start_in(project, Some(submodule));
+                }
+            }
+            Target::Sidebar(SidebarEvent::Session(index)) if index < self.sessions.len() => {
+                self.sessions[index].closed = false;
+                if let Some(open) = self.open_index() {
+                    self.sessions[open].chat_back = self.chat_list.scroll().offset();
+                }
+                if let Page::Session(before) = self.page
+                    && before != index
+                {
+                    self.tab_stash.insert(before, self.tab);
+                }
+                self.page = Page::Session(index);
+                self.tab = Tab::Chat;
+                self.file = None;
+                self.comment_target = None;
+                self.fresh_git();
+                self.outbox.push(Outgoing::Refresh { session: index });
+                self.chat_list
+                    .scroll()
+                    .jump_to(self.sessions[index].chat_back);
+                self.rescope_browser();
+            }
+            Target::Sidebar(SidebarEvent::Agent(index)) if index < self.agent_slots() => {
+                self.agent = index;
+                self.ask_allowance(index, true);
+            }
+            Target::Chat(ChatEvent::Choice(index)) if index < self.choices() => self.choose(index),
+            Target::Chat(ChatEvent::Hurry(index)) if index < self.queued_open() => {
+                self.act_on_queued(index, false);
+            }
+            Target::Chat(ChatEvent::RemoveQueued(index)) if index < self.queued_open() => {
+                self.act_on_queued(index, true);
+            }
+            Target::Chat(ChatEvent::EditQueued(index)) if index < self.queued_open() => {
+                self.open_queued_edit(index);
+            }
+            Target::Chat(ChatEvent::Copy(index)) if index < self.messages_open() => {
+                self.copy(index)
+            }
+            Target::Chat(ChatEvent::Rewind(index)) if index < self.messages_open() => {
+                self.rewind(index);
+            }
+            Target::Chat(ChatEvent::Fork(index)) if index < self.messages_open() => {
+                self.fork(index)
+            }
+            Target::Chat(ChatEvent::Restore(index)) if index < self.messages_open() => {
+                self.restoring = Some(index);
+            }
+            Target::Chat(ChatEvent::TurnChanges(index)) if index < self.messages_open() => {
+                self.turn_changes(index);
+            }
+            Target::Chat(ChatEvent::Turn(index)) if index < self.messages_open() => {
+                self.toggle_turn(index);
+            }
+            Target::Tree(TreeEvent::Tree(index))
+                if index < self.files.len() + self.tree_folders.len() =>
+            {
+                self.fold_tree_folder(index);
+            }
+            Target::Chat(ChatEvent::Link {
+                message,
+                piece,
+                link,
+            }) => self.open_link(message, piece, link),
+            Target::Chat(ChatEvent::Details { message, place }) => {
+                if let Some(open) = self.open_index() {
+                    toggle_key(&mut self.unfolded, (open, message, place));
+                }
+            }
+            Target::Chat(ChatEvent::Step { message, position }) => {
+                if let Some(open) = self.open_index() {
+                    toggle_key(&mut self.opened, (open, message, position));
+                }
+            }
+            Target::Diff(DiffEvent::ChangedFile(index))
+                if self
+                    .review_session()
+                    .and_then(|session| session.changes.get(index))
+                    .is_some_and(|change| change.conflicted) =>
+            {
+                if self.open().is_some() {
+                    self.open_change(index);
+                } else {
+                    self.request_resolver(index);
+                }
+            }
+            Target::Diff(DiffEvent::ChangedFile(index)) if index < self.change_count() => {
                 self.open_change(index);
-            } else {
-                self.request_resolver(index);
             }
-        } else if let Some(index) = position(FILE_BASE, self.change_count()) {
-            self.open_change(index);
-        } else if let Some(index) = position(STAGE_BASE, self.change_count()) {
-            self.stage_changes(&[index]);
-        } else if let Some(index) = position(FOLDER_BASE, self.change_count()) {
-            self.fold_change_folder(index);
-        } else if let Some(index) = position(FOLDER_STAGE_BASE, self.change_count()) {
-            self.stage_change_folder(index);
-        } else if let Some(index) = position(OPEN_ARROW_BASE, self.change_count()) {
-            self.open_changed_file(index);
-        } else if let Some(index) = position(DIFF_FOLD_BASE, self.change_count()) {
-            self.fold_diff(index);
-        } else if let Some(index) = position(COMMENT_FILE_BASE, self.change_count()) {
-            self.start_comment(index, None, false);
-        } else if let Some(index) = position(COMMENT_REMOVE_BASE, self.comment_count()) {
-            self.remove_comment(index);
-        } else if let Some(index) = position(VIEWED_BASE, self.change_count()) {
-            self.change_at(index, |change| change.viewed = !change.viewed);
+            Target::Diff(DiffEvent::Stage(index)) if index < self.change_count() => {
+                self.stage_changes(&[index]);
+            }
+            Target::Diff(DiffEvent::ChangeFolder(index)) if index < self.change_folder_count() => {
+                self.fold_change_folder(index);
+            }
+            Target::Diff(DiffEvent::ChangeFolderStage(index))
+                if index < self.change_folder_count() =>
+            {
+                self.stage_change_folder(index);
+            }
+            Target::Diff(DiffEvent::OpenArrow(index)) if index < self.change_count() => {
+                self.open_changed_file(index);
+            }
+            Target::Diff(DiffEvent::DiffFold(index)) if index < self.change_count() => {
+                self.fold_diff(index);
+            }
+            Target::Diff(DiffEvent::CommentFile(index)) if index < self.change_count() => {
+                self.start_comment(index, None, false);
+            }
+            Target::Diff(DiffEvent::CommentRemove(index)) if index < self.comment_count() => {
+                self.remove_comment(index);
+            }
+            Target::Diff(DiffEvent::Viewed(index)) if index < self.change_count() => {
+                self.change_at(index, |change| change.viewed = !change.viewed);
+            }
+            _ => {}
         }
+    }
+
+    /// The files sent with the open session's messages that no preview is known for, each once.
+    pub fn unpreviewed_sent_files(&self) -> Vec<String> {
+        let Some(session) = self.open_index().and_then(|index| self.sessions.get(index)) else {
+            return Vec::new();
+        };
+        let mut files: Vec<String> = Vec::new();
+        for path in session
+            .messages
+            .iter()
+            .flat_map(|message| message.attachments.iter())
+        {
+            if !self.previews.contains_key(path) && !files.contains(path) {
+                files.push(path.clone());
+            }
+        }
+        files
     }
 
     /// The position of the open session, if the page is one.
@@ -2889,18 +2664,16 @@ impl WorkspaceState {
         self.outbox.push(Outgoing::Copy { text });
     }
 
-    /// Opens in the browser the web address of the link that sits `offset` past [`LINK_BASE`] in the open session's replies.
-    fn open_link(&mut self, offset: u64) {
-        let (message, rest) = (offset / LINKS_PER_REPLY, offset % LINKS_PER_REPLY);
-        let (piece, link) = (rest / LINKS_PER_PIECE, rest % LINKS_PER_PIECE);
+    /// Opens in the browser the web address of the link at `link` of the piece `piece` of the reply at `message` of the open session.
+    fn open_link(&mut self, message: usize, piece: usize, link: usize) {
         let address = self
             .open()
-            .and_then(|session| session.messages.get(message as usize))
+            .and_then(|session| session.messages.get(message))
             .and_then(|message| {
-                let (_, piece) = *message.chunks().get(piece as usize)?;
-                pm_markdown::links(piece).into_iter().nth(link as usize)
+                let (_, piece) = *message.chunks().get(piece)?;
+                pm_markdown::links(piece).into_iter().nth(link)
             })
-            .filter(|address| pm_acp::is_web_address(address));
+            .filter(|address| pm_harness::is_web_address(address));
         if let Some(address) = address {
             self.outbox.push(Outgoing::Open { address });
         }
@@ -2961,6 +2734,22 @@ impl WorkspaceState {
         self.outbox.push(Outgoing::Restore { session, turn });
     }
 
+    /// Asks for what the agent changed during the turn the reader's message at `index` of the open session started, when the files were kept before it.
+    fn turn_changes(&mut self, index: usize) {
+        let Page::Session(session) = self.page else {
+            return;
+        };
+        let held = &self.sessions[session];
+        if held
+            .messages
+            .get(index)
+            .is_some_and(|message| message.from_user && message.checkpoint)
+        {
+            let turn = held.turn_of(index);
+            self.outbox.push(Outgoing::TurnChanges { session, turn });
+        }
+    }
+
     /// Shows or hides the steps of the reply at `index` of the open session.
     fn toggle_turn(&mut self, index: usize) {
         let Page::Session(open) = self.page else {
@@ -2975,32 +2764,56 @@ impl WorkspaceState {
         }
     }
 
-    /// Opens or closes the detail of step `step` of the reply at `message` of the open session.
-    fn toggle_step(&mut self, message: usize, step: usize) {
-        let Page::Session(open) = self.page else {
-            return;
+    /// Stops the subagent whose stop button `id` is, one of the open session's that is still at work: asks its server to, and takes the button away until the server says how the subagent stands. Returns whether `id` is such a button.
+    fn press_subagent_stop(&mut self, id: Target) -> bool {
+        let Target::Chat(ChatEvent::SubagentStop {
+            message,
+            position: step,
+        }) = id
+        else {
+            return false;
         };
-        let key = (open, message, step);
-        match self.opened.iter().position(|held| *held == key) {
-            Some(at) => {
-                self.opened.remove(at);
+        let Page::Session(open) = self.page else {
+            return true;
+        };
+        let tool = self
+            .sessions
+            .get_mut(open)
+            .and_then(|session| session.messages.get_mut(message))
+            .and_then(|reply| reply.steps.get_mut(step));
+        if let Some(crate::sample::Step::Tool(tool)) = tool
+            && let Some(subagent) = tool.stoppable().map(str::to_owned)
+        {
+            if let Some(stop) = &mut tool.stop {
+                stop.asked = true;
             }
-            None => self.opened.push(key),
+            self.outbox.push(Outgoing::StopSubagent {
+                session: open,
+                subagent,
+            });
         }
+        true
     }
 
-    /// Opens or closes fold-out `place` of the reply at `message` of the open session.
-    fn toggle_details(&mut self, message: usize, place: usize) {
-        let Page::Session(open) = self.page else {
-            return;
+    /// Stops the command whose stop button `id` is, one the agent of the open session left running: asks its server to. The command leaves the list once the server says it has ended. Returns whether `id` is such a button.
+    fn press_shell_stop(&mut self, id: Target) -> bool {
+        let Target::Chat(ChatEvent::ShellStop(place)) = id else {
+            return false;
         };
-        let key = (open, message, place);
-        match self.unfolded.iter().position(|held| *held == key) {
-            Some(at) => {
-                self.unfolded.remove(at);
-            }
-            None => self.unfolded.push(key),
+        let Page::Session(open) = self.page else {
+            return true;
+        };
+        if let Some(shell) = self
+            .sessions
+            .get(open)
+            .and_then(|session| session.shells.get(place))
+        {
+            self.outbox.push(Outgoing::StopBackground {
+                session: open,
+                background: shell.id.clone(),
+            });
         }
+        true
     }
 
     /// The fold-outs open in the reply at `message` of the open session, by place.
@@ -3046,13 +2859,16 @@ impl WorkspaceState {
         self.open().map_or(0, |session| session.queued.len())
     }
 
-    /// Removes the queued prompt at `index` when `remove` is set, otherwise hands it to the agent next.
+    /// Removes the queued prompt at `index` when `remove` is set, otherwise hands it to the agent next, first giving up an edit of a waiting prompt left open so that the edit neither holds the queue nor outlives the prompts it was about.
     fn act_on_queued(&mut self, index: usize, remove: bool) {
         let Page::Session(session) = self.page else {
             return;
         };
         if let Some(queued) = self.sessions[session].queued.get(index) {
             let queued = queued.id;
+            if !remove {
+                self.give_up_edit_for_hurry(session);
+            }
             self.outbox.push(if remove {
                 Outgoing::RemoveQueued { session, queued }
             } else {
@@ -3074,6 +2890,13 @@ impl WorkspaceState {
             .map_or(0, |session| session.changes.len())
     }
 
+    /// How many folders the trees of the changed files the review panel lists have, folded or not: a file can sit under several, as under its repository and then its own folder.
+    pub(crate) fn change_folder_count(&self) -> usize {
+        self.review_session().map_or(0, |session| {
+            crate::change_list::folder_table(&session.changes, self.git.repository.as_deref()).len()
+        })
+    }
+
     /// Applies `edit` to the change at `index` of the session the review panel is about.
     fn change_at(&mut self, index: usize, edit: impl FnOnce(&mut Change)) {
         if let Some(open) = self.review_index()
@@ -3089,10 +2912,21 @@ impl WorkspaceState {
     /// Hands the prompt to the agent: as the next message of the open
     /// session, or as the first of a new one. While the agent is on a turn
     /// the server queues it, or, `now`, stops the turn and hands it over in
-    /// its place. While a waiting prompt is being edited, it saves the edit instead.
+    /// its place. A question asked on the side with `/btw` is handed over
+    /// as a queued prompt is, shown as nothing until its answer comes. While
+    /// a waiting prompt is being edited, it saves the edit instead, and the
+    /// command that switches orchestrator mode is answered here and not sent. Whatever it does,
+    /// a reply being paced shows at once all that has arrived of it.
     fn send(&mut self, now: bool) {
+        crate::pacing::catch_up();
         if self.editing_queued.is_some() {
             self.save_queued_edit();
+            return;
+        }
+        if self.orchestrate_typed() {
+            self.prompt = prompt_field("");
+            self.reset_slash();
+            self.toggle_orchestrator();
             return;
         }
         let mut text = self.prompt.text().trim().to_owned();
@@ -3114,7 +2948,7 @@ impl WorkspaceState {
         if text.is_empty() && sent_files.is_empty() {
             return;
         }
-        let starting = matches!(self.page, Page::New(_));
+        let starting = matches!(self.page, Page::New(_) | Page::Chat);
         let session = match self.page {
             Page::Session(index) => {
                 let Some(session) = self.sessions.get_mut(index) else {
@@ -3123,7 +2957,8 @@ impl WorkspaceState {
                 if session.signed_out.is_some() {
                     return;
                 }
-                if session.status == Status::Working {
+                if session.status == Status::Working || pm_harness::aside_question(&text).is_some()
+                {
                     self.queue(index, text, now);
                     return;
                 }
@@ -3134,33 +2969,46 @@ impl WorkspaceState {
                 session.messages.push(message);
                 index
             }
-            Page::New(project) => {
+            Page::New(project) if project >= self.projects.len() => return,
+            Page::New(_) | Page::Chat => {
                 let title: String = text.chars().take(40).collect();
-                let mut session = Session::started(&title, project, &text);
+                let project = match self.page {
+                    Page::New(project) => Some(project),
+                    _ => None,
+                };
+                let mut session = match project {
+                    Some(project) => {
+                        let mut session = Session::started(&title, project, &text);
+                        session.directory = self.projects[project]
+                            .directory()
+                            .to_string_lossy()
+                            .into_owned();
+                        session.base = self.base_for_new_work();
+                        session.in_container = self.container_for_new_work();
+                        session.submodule = self.new_in.take();
+                        session.directory = session.folder_in(&session.directory);
+                        session.branch = if session.base.is_some() {
+                            String::new()
+                        } else {
+                            self.branches.first().cloned().unwrap_or_default()
+                        };
+                        session
+                    }
+                    None => Session::started_chat(&title, self.chat_on.clone(), &text),
+                };
                 session.agent = self.agent;
                 session.login = self.login_for_new_work(self.agent).map(str::to_owned);
-                session.directory = self.projects[project]
-                    .directory()
-                    .to_string_lossy()
-                    .into_owned();
-                session.base = self.base_for_new_work();
-                session.in_container = self.container_for_new_work();
-                session.submodule = self.new_in.take();
-                session.directory = session.folder_in(&session.directory);
-                session.branch = if session.base.is_some() {
-                    String::new()
-                } else {
-                    self.branches.first().cloned().unwrap_or_default()
-                };
-                session.skills = self.skills.clone();
                 session.messages[0].attachments = sent_files;
                 self.sessions.push(session);
-                self.pane_stash
-                    .insert(self.sessions.len() - 1, self.panes.clone());
-                self.hand_over_new_page(project, self.sessions.len() - 1);
-                self.page = Page::Session(self.sessions.len() - 1);
+                let index = self.sessions.len() - 1;
+                self.pane_stash.insert(index, self.panes.clone());
+                match project {
+                    Some(project) => self.hand_over_new_page(project, index),
+                    None => self.hand_over_new_chat(index),
+                }
+                self.page = Page::Session(index);
                 self.tab = Tab::Chat;
-                self.sessions.len() - 1
+                index
             }
             Page::Project(_) | Page::History | Page::Extensions => return,
         };
@@ -3206,7 +3054,7 @@ impl WorkspaceState {
     fn take_prompt(&mut self) -> Vec<String> {
         let files = self.prompt_files();
         self.prompt = prompt_field("");
-        self.chat_back = 0.0;
+        self.chat_list.scroll().jump_to(0.0);
         if let Some(index) = self.open_index() {
             self.sessions[index].chat_back = 0.0;
         }
@@ -3299,7 +3147,7 @@ impl WorkspaceState {
 
     /// Opens the box for a comment on the change at `change`, on `range` or on the whole file.
     fn start_comment(&mut self, change: usize, range: Option<Range>, dragging: bool) {
-        self.comment_text = Field::default();
+        self.comment_text = TextFieldState::default();
         self.comment_target = Some(CommentTarget {
             change,
             range,
@@ -3309,8 +3157,8 @@ impl WorkspaceState {
     }
 
     /// The state after the pointer went down on the line number `id` of the diff, which starts a selection of lines.
-    pub fn comment_drag_begun(mut self, id: FocusId) -> Self {
-        if let Some((change, new, line)) = crate::diff::gutter_of(id) {
+    pub fn comment_drag_begun(mut self, id: Target) -> Self {
+        if let Target::Diff(DiffEvent::Gutter { change, new, line }) = id {
             let range = Range {
                 new,
                 start: line,
@@ -3322,8 +3170,8 @@ impl WorkspaceState {
     }
 
     /// The state after the pointer, held down, moved over the line number `id`, which stretches the selection to it when it is on the same side of the same file.
-    pub fn comment_drag_extended(mut self, id: FocusId) -> Self {
-        let Some((change, new, line)) = crate::diff::gutter_of(id) else {
+    pub fn comment_drag_extended(mut self, id: Target) -> Self {
+        let Target::Diff(DiffEvent::Gutter { change, new, line }) = id else {
             return self;
         };
         if let Some(target) = self.comment_target.as_mut()
@@ -3380,7 +3228,7 @@ impl WorkspaceState {
             text,
         });
         self.comment_target = None;
-        self.comment_text = Field::default();
+        self.comment_text = TextFieldState::default();
     }
 
     /// Takes back the comment at `index` of the open session.
@@ -3433,7 +3281,8 @@ impl WorkspaceState {
     /// Shows `tab` in the review panel from its top.
     pub(crate) fn show_review_tab(&mut self, tab: ReviewTab) {
         self.review_tab = tab;
-        self.tree_scroll = 0.0;
+        self.tree_scroll.scroll().jump_to(0.0);
+        self.files_list.scroll().jump_to(0.0);
     }
 
     /// Opens the diff scrolled to the change at `index`, unfolded, and keeps it scrolled there while the files above it settle.
@@ -3442,56 +3291,50 @@ impl WorkspaceState {
         self.select_change(index);
         self.request_resolver(index);
         self.tab = Tab::Diff;
-        if let Some(path) = self
-            .review_session()
-            .and_then(|session| session.changes.get(index))
-            .map(|change| change.path.clone())
-        {
+        if let Some(path) = self.change_path(index) {
             self.closed_diffs.remove(&path);
         }
-        self.diff_anchor = self
-            .review_index()
-            .zip(
-                self.review_session()
-                    .and_then(|session| session.changes.get(index)),
-            )
-            .map(|(session, change)| (session, change.path.clone()));
-        self.diff_scroll = 0.0;
+        self.diff_anchor = self.review_index().zip(self.change_path(index));
+        self.scroll_diff_to(0.0);
         self.pin_diff();
     }
 
     /// Folds the folder at `position` of the open session's changes, or unfolds it.
     fn fold_change_folder(&mut self, position: usize) {
-        let key = self.review_session().and_then(|session| {
-            crate::change_list::folder_table(&session.changes, self.git.repository.as_deref())
-                .get(position)
-                .map(|folder| crate::change_list::fold_key(folder.group, &folder.path))
-        });
-        if let Some(key) = key {
-            toggle(&mut self.closed_folders, key);
+        if let Some(folder) = self.change_folder(position) {
+            toggle(
+                &mut self.closed_folders,
+                crate::change_list::fold_key(folder.group, &folder.path),
+            );
         }
     }
 
     /// Stages everything under the folder at `position` of the open session's changes, or unstages it when all of it is staged.
     fn stage_change_folder(&mut self, position: usize) {
-        let files = self.review_session().and_then(|session| {
+        if let Some(folder) = self.change_folder(position) {
+            self.stage_changes(&folder.files);
+        }
+    }
+
+    /// The folder at `position` of the trees of the changed files the review panel lists.
+    fn change_folder(&self, position: usize) -> Option<crate::change_list::GroupFolder> {
+        self.review_session().and_then(|session| {
             crate::change_list::folder_table(&session.changes, self.git.repository.as_deref())
                 .into_iter()
                 .nth(position)
-                .map(|folder| folder.files)
-        });
-        if let Some(files) = files {
-            self.stage_changes(&files);
-        }
+        })
+    }
+
+    /// The path of the change at `index` of the session the review panel is about.
+    fn change_path(&self, index: usize) -> Option<String> {
+        self.review_session()
+            .and_then(|session| session.changes.get(index))
+            .map(|change| change.path.clone())
     }
 
     /// Folds the file at `index` of the diff, or unfolds it.
     fn fold_diff(&mut self, index: usize) {
-        if let Some(path) = self
-            .review_session()
-            .and_then(|session| session.changes.get(index))
-            .map(|change| change.path.clone())
-        {
+        if let Some(path) = self.change_path(index) {
             toggle(&mut self.closed_diffs, path);
         }
         self.pin_diff();
@@ -3505,28 +3348,76 @@ impl WorkspaceState {
                 path: path.clone(),
                 folder: true,
             });
-            toggle(&mut self.open_tree, path);
+            let ignored = self.tree_ignored.contains(&path);
+            toggle(&mut self.open_tree, path.clone());
+            if ignored && self.open_tree.contains(&path) {
+                self.reread_files();
+            }
         }
     }
 
-    /// The state after the diff is scrolled by `delta` logical pixels, downwards when positive, with `room` pixels to scroll.
-    pub fn scrolled_diff(mut self, delta: f32, room: f32) -> Self {
+    /// Scrolls the diff `offset` logical pixels down from its top, as the state's
+    /// own move rather than the reader's.
+    pub fn scroll_diff_to(&mut self, offset: f32) {
+        self.diff_list.scroll().jump_to(offset);
+        self.diff_seen = self.diff_list.scroll().offset();
+    }
+
+    /// Whether the reader scrolled the diff or the conversation since the state
+    /// last looked, so [`follow_scrolls`](Self::follow_scrolls) has something to catch up with.
+    pub fn scrolls_moved(&self) -> bool {
+        self.diff_list.scroll().offset() != self.diff_seen
+            || self.open_index().is_some_and(|index| {
+                self.sessions[index].chat_back != self.chat_list.scroll().offset()
+            })
+    }
+
+    /// Whether a scroll since the state last looked must be followed at once rather
+    /// than once scrolling rests: the diff moved while it is anchored to a file, which
+    /// a scroll by hand lets go, or while some of its files' diffs are still to be asked
+    /// for. Following writes the screen, which composes every region reading it again,
+    /// so a plain scroll leaves it until the reader stops.
+    pub fn scroll_is_urgent(&self) -> bool {
+        if self.diff_list.scroll().offset() == self.diff_seen {
+            return false;
+        }
+        self.diff_anchor.is_some()
+            || self
+                .review_index()
+                .and_then(|index| self.sessions.get(index).map(|session| (index, session)))
+                .is_some_and(|(index, session)| {
+                    session.changes.iter().any(|change| {
+                        (!change.loaded || change.stale)
+                            && !self.asking_diffs.contains(&(index, change.path.clone()))
+                    })
+                })
+    }
+
+    /// Whether the conversation is shown at its end, give or take a pixel.
+    pub fn conversation_at_end(&self) -> bool {
+        self.chat_list
+            .scroll()
+            .offset()
+            .min(self.chat_list.scroll().max_offset())
+            <= 1.0
+    }
+
+    /// Catches up with what the reader scrolled since the state last looked:
+    /// a diff scrolled by hand is no longer kept at the file it was opened at,
+    /// and the open session keeps how far its conversation is scrolled back
+    /// for when it is shown again. Says whether the diff moved, so the diffs
+    /// that came into view can be asked for.
+    pub fn follow_scrolls(&mut self) -> bool {
+        if let Some(index) = self.open_index() {
+            self.sessions[index].chat_back = self.chat_list.scroll().offset();
+        }
+        let offset = self.diff_list.scroll().offset();
+        if offset == self.diff_seen {
+            return false;
+        }
+        self.diff_seen = offset;
         self.diff_anchor = None;
-        self.diff_scroll = (self.diff_scroll + delta).clamp(0.0, room);
-        self
-    }
-
-    /// The state after the diff was drawn `width` logical pixels wide, kept scrolled to the file it is anchored to now that its lines wrap at that width.
-    pub fn measured_diff(mut self, width: f32) -> Self {
-        self.diff_width = width;
-        self.pin_diff();
-        self
-    }
-
-    /// The state after the review panel's list is scrolled by `delta` logical pixels, downwards when positive, with `room` pixels to scroll.
-    pub fn scrolled_tree(mut self, delta: f32, room: f32) -> Self {
-        self.tree_scroll = (self.tree_scroll + delta).clamp(0.0, room);
-        self
+        true
     }
 
     /// Commits the staged changes of the review folder under the message typed, or, with none staged, the changes of its tracked files, and pushes afterwards when `push` is set.
@@ -3597,6 +3488,7 @@ impl WorkspaceState {
                 held.branch = Session::checkout_label(branch, head, held.base.as_deref());
             }
         }
+        self.refresh_files();
         self
     }
 
@@ -3760,22 +3652,64 @@ fn toggle(set: &mut std::collections::HashSet<String>, path: String) {
     }
 }
 
+/// Takes `key` out of `list` when it is in it and puts it at the end when it is not.
+fn toggle_key(list: &mut Vec<(usize, usize, usize)>, key: (usize, usize, usize)) {
+    match list.iter().position(|held| *held == key) {
+        Some(at) => {
+            list.remove(at);
+        }
+        None => list.push(key),
+    }
+}
+
 /// Regression coverage for source control in project folders and session worktrees.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The files sent with the open session's messages are wanted until their preview is known.
+    #[test]
+    fn sent_files_want_a_preview_until_one_is_known() {
+        let mut state = WorkspaceState::sample();
+        state.page = Page::Session(0);
+        let mut message = Message::user("look");
+        message.attachments = vec!["/a.png".to_owned(), "/b.png".to_owned()];
+        state.sessions[0].messages.push(message.clone());
+        state.sessions[0].messages.push(message);
+        assert_eq!(state.unpreviewed_sent_files(), ["/a.png", "/b.png"]);
+        let picture = rustle::ImageData::from_rgba(1, 1, vec![0, 0, 0, 255]).unwrap();
+        let state = state.with_preview("/a.png", picture);
+        assert_eq!(state.unpreviewed_sent_files(), ["/b.png"]);
+    }
+    use crate::areas::ChatEvent;
+    use crate::areas::DiffEvent;
+    use crate::areas::EditorEvent;
+    use crate::areas::GitEvent;
+    use crate::areas::SearchEvent;
+    use crate::areas::TerminalEvent;
     use crate::git_controls::Pick;
     use crate::panes::{Item, Side};
+
+    /// A press that shows a shell asks it to take the keyboard, and other presses do not.
+    #[test]
+    fn a_press_notes_what_it_asks_of_the_app() {
+        let state = WorkspaceState::sample().handle(Event::Terminal(TerminalEvent::Terminal));
+        assert_eq!(state.shell_asked, 1);
+        let state = state.handle(Event::Editor(EditorEvent::FindBar));
+        assert_eq!(state.shell_asked, 1);
+        let state = state.handle(Event::Diff(DiffEvent::TabDiff));
+        assert_eq!(state.shell_asked, 1);
+    }
 
     /// Taking in an agent's events in place leaves the workspace as taking them in by value does.
     #[test]
     fn hearing_in_place_matches_hearing_by_value() {
         let events = || {
             vec![
-                Event::Said("Hello, ".into()),
-                Event::Thought("hm".into()),
-                Event::Said("world.".into()),
-                Event::Failed("it broke".into()),
+                HarnessEvent::Said("Hello, ".into()),
+                HarnessEvent::Thought("hm".into()),
+                HarnessEvent::Said("world.".into()),
+                HarnessEvent::Failed("it broke".into()),
             ]
         };
         let mut by_value = WorkspaceState::sample();
@@ -3843,18 +3777,18 @@ mod tests {
             state = state
                 .pane_dragged(Item::Diff, Some((0, Side::Right)), (0.0, 0.0))
                 .pane_dropped()
-                .after(TAB_CHAT);
+                .handle(Event::Chat(ChatEvent::TabChat));
             for row in [0, 1] {
                 let path = state.sessions[index].changes[row].path.clone();
                 state.closed_diffs.insert(path.clone());
-                state = state.after(FocusId(FILE_BASE + row as u64));
+                state = state.handle(Event::Diff(DiffEvent::ChangedFile(row)));
                 assert_eq!(state.file, Some(row));
                 assert_eq!(state.current_item(), Item::Diff);
                 let panes = state.panes();
                 let group = panes.layout.groups()[panes.focused];
                 assert_eq!(group.items[group.active], Item::Diff);
                 assert!(!state.closed_diffs.contains(&path));
-                state = state.after(FocusId(DIFF_FOLD_BASE + row as u64));
+                state = state.handle(Event::Diff(DiffEvent::DiffFold(row)));
                 assert!(state.closed_diffs.contains(&path));
             }
             state.tab = Tab::Chat;
@@ -3865,8 +3799,8 @@ mod tests {
             assert!(state.git.marked.contains(&1));
             state.set_staged(&[0, 1], true);
             state.take_outbox();
-            state.message = Field::new("Review folder changes");
-            state = state.after(COMMIT);
+            state.message = TextFieldState::new("Review folder changes");
+            state = state.handle(Event::Git(GitEvent::Commit));
             assert!(state.take_outbox().iter().any(|outgoing| matches!(
                 outgoing,
                 Outgoing::Commit { session, message, .. }
@@ -3888,11 +3822,182 @@ mod tests {
             .collect();
         let key =
             crate::change_list::fold_key(crate::change_list::Group::Tracked, "crates/pyre_ik/src");
-        state = state.after(FocusId(FOLDER_BASE));
+        state = state.handle(Event::Diff(DiffEvent::ChangeFolder(0)));
         assert!(state.closed_folders.contains(&key));
         state = state.with_folder_change_menu(0, (0.0, 0.0));
         assert_eq!(state.marked_changes().len(), 4);
-        state = state.after(FocusId(FOLDER_BASE));
+        state = state.handle(Event::Diff(DiffEvent::ChangeFolder(0)));
         assert!(!state.closed_folders.contains(&key));
+    }
+
+    /// A lone file under a repository of a project that holds several has more folders above it than there are changes, and each of them still folds.
+    #[test]
+    fn every_folder_above_a_lone_change_folds() {
+        let mut state = WorkspaceState::sample();
+        state.page = Page::Session(0);
+        state.sync_context();
+        let index = state.review_index().unwrap();
+        let mut change = Change::new("pandemonium/crates/pm-harness/src/steer.rs", "");
+        change.untracked = true;
+        change.repository = Some("pandemonium".to_owned());
+        state.sessions[index].changes = vec![change];
+        assert_eq!(state.change_folder_count(), 2);
+        let key = crate::change_list::fold_key(
+            crate::change_list::Group::Untracked,
+            "pandemonium/crates/pm-harness/src",
+        );
+        state = state.handle(Event::Diff(DiffEvent::ChangeFolder(1)));
+        assert!(state.closed_folders.contains(&key));
+        assert_eq!(
+            state.change_folder_row_of(Target::Diff(DiffEvent::ChangeFolder(1))),
+            Some(1)
+        );
+        state = state.handle(Event::Diff(DiffEvent::ChangeFolder(1)));
+        assert!(!state.closed_folders.contains(&key));
+    }
+
+    /// Pressing the stop button of a subagent at work asks its server to stop that one, takes the button away, and leaves the panel of subagents open.
+    #[test]
+    fn stopping_a_subagent_asks_the_server_and_keeps_the_panel() {
+        let mut state = WorkspaceState::new(&[]).with_project("/work/app");
+        state.sessions.push(Session::started("Test", 0, "Hello"));
+        let open = state.sessions.len() - 1;
+        state.page = Page::Session(open);
+        let session = &mut state.sessions[open];
+        session.hear(pm_harness::Event::Tool(pm_harness::Tool {
+            id: "t1".to_owned(),
+            title: Some("Look".to_owned()),
+            kind: None,
+            state: Some(pm_harness::ToolState::Running),
+            target: None,
+            diff: None,
+            output: None,
+            parent: None,
+            agent: Some("scout".to_owned()),
+            worktree: None,
+        }));
+        session.hear(pm_harness::Event::Subagent(pm_harness::Subagent {
+            id: "t1".to_owned(),
+            call: "t1".to_owned(),
+            agent: "scout".to_owned(),
+            label: "Look".to_owned(),
+            model: None,
+            category: None,
+            background: false,
+            state: pm_harness::SubagentState::Running,
+            spent: None,
+        }));
+        let (reply, position, _) = state.sessions[open].subagents()[0];
+        state.activity = Some(Activity::Subagents);
+        state.take_outbox();
+
+        let button = Target::Chat(ChatEvent::SubagentStop {
+            message: reply,
+            position,
+        });
+        let mut state = state.handle(Event::pressing(button));
+
+        assert_eq!(state.activity, Some(Activity::Subagents));
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::StopSubagent { session, subagent } if *session == open && subagent == "t1"
+        )));
+        let (_, _, tool) = state.sessions[open].subagents()[0];
+        assert_eq!(tool.stoppable(), None);
+        let mut state = state.handle(Event::pressing(button));
+        assert!(
+            !state
+                .take_outbox()
+                .iter()
+                .any(|outgoing| matches!(outgoing, Outgoing::StopSubagent { .. })),
+            "a second press asks nothing"
+        );
+    }
+
+    /// A command the agent left running leaves its session idle in the list, and its stop button asks the server to stop it.
+    #[test]
+    fn a_command_left_running_is_not_work_and_can_be_stopped() {
+        let mut state = WorkspaceState::new(&[]).with_project("/work/app");
+        state.sessions.push(Session::started("Test", 0, "Hello"));
+        let open = state.sessions.len() - 1;
+        state.page = Page::Session(open);
+        let session = &mut state.sessions[open];
+        session.hear(pm_harness::Event::Background(pm_harness::Background {
+            id: "bg-1".to_owned(),
+            label: "bun run dev".to_owned(),
+            running: true,
+            call: None,
+        }));
+        session.hear(pm_harness::Event::Finished(None));
+        assert_ne!(state.sessions[open].shown(), Status::Working);
+        state.take_outbox();
+
+        let mut state = state.handle(Event::pressing(Target::Chat(ChatEvent::ShellStop(0))));
+
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::StopBackground { session, background } if *session == open && background == "bg-1"
+        )));
+    }
+
+    /// The button under a message whose files were kept asks for what its turn changed, and the view that shows it asks for one file's change, or all of them, to be taken back out, closing itself.
+    #[test]
+    fn a_turn_shows_what_it_changed_and_undoes_it() {
+        let mut state = WorkspaceState::new(&[]).with_project("/work/app");
+        state.sessions.push(Session::started("Test", 0, "Hello"));
+        let open = state.sessions.len() - 1;
+        state.page = Page::Session(open);
+        state.take_outbox();
+        let mut state = state.handle(Event::Chat(ChatEvent::TurnChanges(0)));
+        assert!(
+            !state
+                .take_outbox()
+                .iter()
+                .any(|outgoing| matches!(outgoing, Outgoing::TurnChanges { .. })),
+            "no files were kept"
+        );
+        state.sessions[open].messages[0].checkpoint = true;
+        let mut state = state.handle(Event::Chat(ChatEvent::TurnChanges(0)));
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::TurnChanges { session, turn: 0 } if *session == open
+        )));
+
+        let change = |path: &str| pm_git::Change {
+            path: path.to_owned(),
+            diff: "@@ -1 +1 @@\n-a\n+b".to_owned(),
+            words: Vec::new(),
+            staged: false,
+            untracked: false,
+            index: Some('M'),
+            worktree: None,
+            conflicted: false,
+            from: None,
+            submodule: None,
+            repository: None,
+            moved: None,
+            added: 1,
+            removed: 1,
+            lazy: false,
+        };
+        let shown = |state: WorkspaceState| {
+            state.revision_opened(
+                open,
+                "Turn 1 changes".to_owned(),
+                Some(0),
+                vec![change("a.rs"), change("b.rs")],
+            )
+        };
+        let mut state = shown(state).handle(Event::Search(SearchEvent::ExcerptUndo(1)));
+        assert!(state.excerpts.is_none());
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::UndoTurn { session, turn: 0, paths } if *session == open && paths == &["b.rs".to_owned()]
+        )));
+        let mut state = shown(state).handle(Event::Search(SearchEvent::ExcerptsUndoAll));
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::UndoTurn { turn: 0, paths, .. } if paths.is_empty()
+        )));
     }
 }

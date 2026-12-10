@@ -1,39 +1,62 @@
 //! Drawing one frame to a PNG without opening a window.
 
+use pm_components::areas::WindowEvent;
+use pm_components::areas::{EditorEvent, SearchEvent};
+
+use pm_components::areas::TreeEvent;
+
+use pm_components::areas::TerminalEvent;
+
+use pm_components::areas::SidebarEvent;
+
+use pm_components::areas::SettingsEvent;
+
+use pm_components::areas::GitEvent;
+
+use pm_components::areas::DiffEvent;
+
+use pm_components::areas::DialogEvent;
+
+use pm_components::areas::ComposerEvent;
+
+use pm_components::areas::ChatEvent;
+
+use pm_components::areas::BrowserEvent;
+
+use pm_components::events::Event;
+use pm_components::events::FieldEvent;
+use pm_components::target::Target;
 use std::path::Path;
 
-use pm_acp::{
-    Alternative, Background, Choice, Diff, Discovery, Event, Hook, Inquiry, Kind, Permission, Pick,
-    PlanStep, Progress, Question, Setting, Slash, Tool, ToolState, Verdict,
-};
 use pm_components::Project;
-use pm_components::adder::{ADDER_BROWSE, ADDER_CLONE, ADDER_ROW_BASE, Found, Kind as Row};
-use pm_components::branch_tasks::{BRANCH_TASK_ROW_BASE, BranchTask};
+use pm_components::adder::{Found, Kind as Row};
+use pm_components::branch_tasks::BranchTask;
 use pm_components::browser_safety::{Certificate, Download, Question as Asked, Saving};
-use pm_components::diff::gutter_id;
-use pm_components::git_controls::{BRANCH_BUTTON, BRANCH_FILTER, Pick as Choosing};
+
+use pm_components::git_controls::Pick as Choosing;
 use pm_components::git_menus::MenuKind;
 use pm_components::git_prompts::Prompt;
-use pm_components::hooks_prompt::HOOKS_REVIEW;
-use pm_components::open_files::EDITOR_FIELD;
-use pm_components::panes::{Item, SPLIT_RIGHT, Side};
-use pm_components::settings::{SETTINGS_ADD, SETTINGS_FIND, Section};
+use pm_components::panes::{Item, Side};
+use pm_components::settings::Section;
 use pm_components::settings_catalog::{OPEN_LIST, Setting as SettingsCatalogue};
-use pm_components::settings_machines::{MACHINE_ADD, MACHINE_ADDRESS, MACHINE_NAME};
-use pm_components::state::{
-    AGENT_BASE, CHAT_TEXT, COMMENT_ADD, COMMENT_FIELD, COMMIT_MESSAGE, DETAILS_BASE, FILE_BASE,
-    RESTORE_BASE, REVIEW_FILES, STAGE_BASE, SUBAGENTS_CHIP, TAB_CHAT,
+
+use pm_components::tagged::lay_out;
+use pm_components::theme::{Appearance, default_family};
+use pm_components::tree_actions::TreeTarget;
+use pm_editor::Edit;
+use pm_harness::{
+    Alternative, Background, Choice, Diff, Discovery, Event as HarnessEvent, Input as Skip,
+    Inquiry, Kind, Merge, Permission, Pick, PlanStep, Progress, Question, Setting, Skipped, Slash,
+    Standing, Tool, ToolState, TrustRequest, Verdict, Worktree,
 };
-use pm_components::state::{LOCATION, SETTINGS};
-use pm_components::tree_actions::{TREE_NEW_FOLDER, TreeTarget};
-use pm_input::{FocusId, PointerState};
-use pm_pages::{ADD_PROJECT, HISTORY, PROMPT, SEND, Screen, TAB_DIFF, TERMINAL, WorkspaceState};
-use pm_renderer::{DrawList, Renderer};
-use pm_text::Edit;
-use pm_theme::{Appearance, default_family};
-use pm_ui::{Input, TextPoint, TextSelection};
+use pm_pages::{Screen, WorkspaceState};
+use rustle::SelectionPoint;
 
 use crate::scene;
+
+use self::offscreen::{Shot as Frame, write_png};
+
+mod offscreen;
 
 /// Logical width of the snapshot.
 const WIDTH: u32 = 1280;
@@ -59,8 +82,14 @@ const NARROW_WIDTH: u32 = 640;
 /// Logical height of a snapshot of the settings window at its smallest.
 const NARROW_HEIGHT: u32 = 420;
 
+/// Logical width of the snapshot of a question whose answers have mockups in a narrow window, where the tiles sit one to a row.
+const MOCKUPS_NARROW_WIDTH: u32 = 760;
+
+/// Logical height of that snapshot, tall enough for three tiles above one another.
+const MOCKUPS_NARROW_HEIGHT: u32 = 1500;
+
 /// The name of the shot of each section of the settings window, after `settings-`.
-pub const SETTINGS_SHOTS: [(&str, Section); 25] = [
+pub const SETTINGS_SHOTS: [(&str, Section); 29] = [
     ("general", Section::General),
     ("appearance", Section::Appearance),
     ("editor", Section::Editor),
@@ -79,6 +108,10 @@ pub const SETTINGS_SHOTS: [(&str, Section); 25] = [
     ("agents", Section::Agents),
     ("agent-servers", Section::AgentServers),
     ("mcp-servers", Section::McpServers),
+    ("model-servers", Section::ModelServers),
+    ("models", Section::ModelSlots),
+    ("orchestration", Section::Orchestration),
+    ("usage", Section::Usage),
     ("customizations", Section::Customizations),
     ("skills", Section::Skills),
     ("instructions", Section::Instructions),
@@ -87,6 +120,10 @@ pub const SETTINGS_SHOTS: [(&str, Section); 25] = [
     ("tools", Section::Tools),
     ("servers", Section::Servers),
 ];
+
+/// The two ends of a selection a snapshot shows, each as words of a text and how many
+/// characters into them it falls.
+type SelectedWords = ((&'static str, usize), (&'static str, usize));
 
 /// Which screen a snapshot shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,8 +136,22 @@ pub enum Shot {
     ComposerLong,
     /// A session whose account needs signing in again.
     SignedOut,
+    /// A session whose agent is writing its reply when a tool server it uses asks the reader to sign in, with the address of the sign-in page in the reply.
+    ToolSignIn,
+    /// The workspace showing the code a GitHub Copilot sign-in waits for the reader to enter.
+    SignInCode,
+    /// The workspace telling the reader the app crashed the last time, offering a bug report.
+    CrashNotice,
+    /// The workspace showing where the bug report the reader asked for was saved.
+    BugReportSaved,
     /// A session whose agent was at work when the window lost its connection to the agent's server.
     OutOfReach,
+    /// The open session titled with two lines of text, of which the sidebar, the title bar and the header each show the first.
+    TitleLines,
+    /// A session whose branch has an open pull request, with checks passed, failed and running and changes asked for, under its header.
+    PullRequest,
+    /// A session whose repository's remote is on a code host that is not supported, which offers only pushing under its header.
+    PullRequestUnsupported,
     /// The workspace asking whether to close the window while agents are working.
     Quitting,
     /// The workspace telling of a newer release in its title bar.
@@ -148,6 +199,10 @@ pub enum Shot {
     TreeMenu,
     /// The project's files with three rows picked, two as a range, and the menu on them open.
     TreePicked,
+    /// The project's files with two rows picked and dragged over a folder, which is marked as where they would land.
+    TreeDragging,
+    /// The project's files with a row cut and files from outside the window held over the space under the rows.
+    TreeHovered,
     Naming,
     /// The workspace on the diff with the question of whether to discard two changed files open.
     Discarding,
@@ -181,6 +236,8 @@ pub enum Shot {
     BrowserTabs(bool),
     /// The workspace on a second session, whose browser holds one tab of its own while the first session keeps the tabs of the browser-tabs picture.
     BrowserSessions,
+    /// The workspace with the browser on the tabs of the browser-tabs picture, two of them pinned compact at the start of the strip and a private tab at its end; with the menu over the first pinned tab open when the flag is set.
+    BrowserPinned(bool),
     /// The workspace with the browser on a form whose text field has the keyboard, showing its focus ring, the selected text and the caret.
     BrowserInput,
     /// The workspace with the browser open and the question about clearing cookies and site data asked.
@@ -193,6 +250,24 @@ pub enum Shot {
     BrowserCertificateConfirm,
     /// The workspace with the browser open and the note that a download was saved.
     BrowserDownload,
+    /// The workspace with the browser open, a page's prompt asked over it, a link's address under the pointer and the page playing sound.
+    BrowserDialog,
+    /// The workspace with the browser open and its list of downloads shown: one running, one done and one that failed.
+    BrowserDownloads,
+    /// The workspace with the browser open on a sign-in page: the shield counting the ads and trackers blocked, the bar offering to save a login and the saved logins under the field that holds the keyboard.
+    BrowserPrivacy,
+    /// The workspace with the browser open on a sign-in page and the sheet asking the reader to choose a primary password for saved logins, on a system without a keyring.
+    BrowserPrimaryCreate,
+    /// The workspace with the browser open on a sign-in page and the sheet asking for the primary password to unlock saved logins, after a wrong one.
+    BrowserPrimaryUnlock,
+    /// The workspace with the browser open beside the panel of the steps an agent's browser recording kept, an earlier step chosen to replay.
+    BrowserSteps,
+    /// The workspace with the browser open beside the panel of recipes, after a run whose checks passed and failed.
+    BrowserRecipes,
+    /// The workspace with the browser open and the menu of a right click on a link in a page open.
+    BrowserPageMenu,
+    /// The workspace with the browser open on an article shown in reader view, its button pressed in the bar.
+    BrowserReader,
     /// The overview of a project.
     Overview,
     /// The sidebar with the submodules of a project under it, a session working in one, and work being started in another.
@@ -217,6 +292,22 @@ pub enum Shot {
     Dragging,
     /// The page for starting work in this repository, with the agent's settings known.
     Welcome,
+    /// The page for starting work with Ollama and OpenRouter hidden from new sessions.
+    WelcomeHidden,
+    /// The window before any project is added: the page that starts a chat, with its composer.
+    ChatNew,
+    /// The workspace with chats listed above the projects, open on one: its conversation, and the files of its scratch folder with no source control.
+    Chats,
+    /// The history with chats among the sessions, their project column empty.
+    ChatsHistory,
+    /// The menu of a chat, which can be archived or removed.
+    ChatMenu,
+    /// A chat with the choice of the project and the base branch to continue it in open.
+    ChatContinue,
+    /// The agents and their accounts in the settings window, scrolled down, with Ollama and OpenRouter hidden from new sessions.
+    SettingsAccountsHidden,
+    /// The agents and their accounts in the settings window, scrolled down, with the box for OpenRouter's API key open.
+    SettingsAccountsKey,
     /// The page for starting work in this repository with the terminal open under it.
     WelcomeTerminal,
     /// A session cut into three panes: the conversation above the diff, beside a file.
@@ -233,12 +324,10 @@ pub enum Shot {
     Wrapped,
     /// The page for starting work after a command was picked from the list behind a slash.
     Slashed,
-    /// The page for starting work with Codex and a dollar sign being typed.
-    Dollar,
-    /// A Codex conversation with messages and its skills menu open.
-    DollarSession,
-    /// The page for starting work with Codex and more skills than rows, the last one highlighted.
-    DollarScrolled,
+    /// A conversation with messages and the list of commands and skills behind a slash open.
+    SlashSession,
+    /// The page for starting work with more commands and skills than rows, the last one highlighted.
+    SlashScrolled,
     /// The page for starting work with the list of models scrolled to its end.
     Scrolling,
     /// The page for starting work with the menu of where it is done open.
@@ -249,38 +338,82 @@ pub enum Shot {
     Asking,
     /// A conversation whose agent waits for permission to run a long command.
     AskingCommand,
+    /// A conversation whose agent left out the hooks, instruction files, skills and agents of a project nobody has trusted yet, and waits for the reader to trust it.
+    Trust,
+    /// A conversation whose agent left out the hooks of a trusted project, as one changed since it was trusted.
+    TrustChanged,
     /// A conversation whose agent waits for the answers to a form of three questions.
     Inquiring,
+    /// A conversation whose agent showed the reader a diagram, drawn in its card.
+    ExhibitDiagram,
+    /// A conversation whose agent showed the reader a prototype, with a sample picture standing in for the one the browser helper renders.
+    ExhibitPrototype,
+    /// The same prototype while the browser helper is not installed, its card offering to install it where the picture would be.
+    ExhibitPrototypeMissing,
+    /// The same prototype while the browser helper that runs is too old to render sealed documents, its card offering to update it and its Open button disabled.
+    ExhibitPrototypeOutdated,
+    /// The same prototype after the helper failed to render it, its card saying why with a button that renders it again.
+    ExhibitPrototypeFailed,
+    /// The same three answers with mockups while the browser helper is not installed, each tile offering to install it where the picture would be.
+    InquiringMockupsMissing,
+    /// A conversation whose agent waits for an answer among three that have mockups, the first recommended and the second picked, with sample pictures standing in for the ones the browser helper renders; in a narrow window with the review panel closed, where the tiles sit one to a row, when the flag is set.
+    InquiringMockups(bool),
     /// A conversation whose reader answered a form of questions.
     Answered,
-    /// A conversation whose Codex holds back hooks until the reader trusts them, asking what to do.
-    Hooks,
-    /// The same conversation with the hooks held back listed for review.
-    HooksReview,
     /// A conversation whose turn ended while two subagents and a command were still running.
     Background,
+    /// The same conversation in a floating window, with its shadow cast into the transparent band around it.
+    Floating,
     /// The same conversation with the subagents above the prompt box open.
     Agents,
+    /// The same conversation with the commands left running above the prompt box open, each with the button that stops it.
+    Shells,
+    /// The open panel of subagents with those at work announced by their agent, each with the button that stops it.
+    AgentsStoppable,
     /// The open panel with dozens of expanded tool runs.
     AgentsExpanded,
     /// The expanded panel scrolled to its last rows.
     AgentsScrolled,
+    /// The open panel of subagents working in git worktrees of their own: one whose changes were applied, one still at work and one whose changes conflicted.
+    AgentsWorktrees,
     /// A conversation whose agent is on a turn with prompts queued behind it and another being written.
     Queued,
-    /// The same conversation with a long, multi-line prompt waiting, shown in full.
+    /// The same conversation with a long, multi-line prompt waiting, its first lines shown.
     QueuedLong,
+    /// The same conversation with a prompt of dozens of lines waiting among many others, which the prompts waiting must not push the prompt box past.
+    QueuedHuge,
+    /// The same conversation with a prompt waiting that carries elements picked from a web page, shown as chips.
+    QueuedElements,
     /// The same conversation with the first waiting prompt open for editing.
     QueuedEditing,
     /// A conversation with the context ring in the prompt box.
     Usage,
+    /// A conversation working toward a goal with a budget, its chip in the prompt box.
+    Goal,
+    /// The same conversation with the goal's menu open.
+    GoalMenu,
+    /// A finished conversation with an answer to a question asked on the side, then handed over to a new conversation, whose first reply follows the mark.
+    Aside,
+    /// The page for starting work, with how much of its allowance each agent's account has used.
+    Allowances,
     /// A conversation with the model menu open.
     Picking,
+    /// The page for starting work with the menu of a long list of models open, narrowed with a box.
+    ManyModels,
+    /// The page for starting work with the menu of a long list of models narrowed to those holding `gpt`.
+    ModelsFiltered,
     /// A finished conversation scrolled back to its first message, whose files were kept before it.
     Kept,
     /// A finished conversation whose last message from the reader is one 2000-character line with no spaces.
     LongLine,
+    /// A conversation the server rebuilt from what the harness saved, as its events come back after a restart: a turn with a tool, a diff and the context meter, a stopped turn and a failed one.
+    Restored,
+    /// The same conversation scrolled back to its first turn.
+    RestoredTop,
     /// A finished conversation with the offer to put the files back as they were before its first message open.
     Restoring,
+    /// What the agent changed during the first turn of a finished conversation, each file with the button that takes the change back out.
+    TurnChanges,
     /// A conversation with the details of its steps open.
     Expanded,
     /// A conversation with a slash being typed.
@@ -343,12 +476,32 @@ pub enum Shot {
     SettingsMachine(bool),
     /// The settings window on Appearance set compact with interface text at 15 pixels, at its narrowest when the flag is set.
     SettingsCompact(bool),
+    /// The settings window on Skills with the form for a new skill filled in for every project, at its narrowest when the flag is set.
+    SettingsDraft(bool),
     /// The settings panel on the MCP servers inside Agents, with one installed, the registry's offers and the menu of the installed one open.
     SettingsMcp,
+    /// The settings panel on the model servers inside Agents, with two declared, the form of the second open and the models it was found to offer listed, two of them ticked, at its narrowest when the flag is set.
+    SettingsModelServers(bool),
+    /// The settings panel on the model slots inside Agents, with slots set, inherited and suggested, backups and one preset, scrolled down to the suggestion, the slot of the reader's own and the preset; at its narrowest when the flag is set, from the top.
+    SettingsModelSlots(bool),
+    /// The settings panel on orchestration inside Agents with orchestrator mode off, so the lead and the closed cards are dimmed, and the card of a category with a model, a description and a prompt addition opened into its editor; at its narrowest when the flag is set.
+    SettingsOrchestrationOpen(bool),
+    /// The page for starting work with orchestrator mode switched on in the prompt box: the chip in the accent and the model named as the lead.
+    Orchestrating,
+    /// A conversation whose turn moved to a backup model when its own was overloaded, with the notice in the chat.
+    ModelFallback,
+    /// A finished conversation in the project's own folder while another session's agent is working in the same folder, with the notice above the prompt box naming it.
+    SharedCheckout,
+    /// The page for starting work on a declared model server, with the menu of the models it offers open.
+    ServerModels,
     /// The settings panel on the Agent Servers inside Agents, with the form for adding one open.
     SettingsForm,
     /// The settings panel on the Agent Servers inside Agents, with two accounts added to the first agent, at its narrowest when the flag is set.
     SettingsAccounts(bool),
+    /// The agents and their accounts in the settings window, scrolled down to the agents that keep no accounts and GitHub Copilot.
+    SettingsAccountsScrolled,
+    /// The agents in the settings window scrolled to the end, where the cloud providers say which cloud credentials they read, at its narrowest when the flag is set.
+    SettingsAccountsCloud(bool),
     /// The same panel waiting for the accounts and organizations to clone from.
     Loading,
     /// The same panel on the accounts and organizations to clone from.
@@ -369,6 +522,8 @@ pub enum Shot {
     CodeJs,
     /// A shell script highlighted, with the run buttons its language marks.
     CodeShell,
+    /// A shell script with a line longer than the view, scrolled sideways.
+    CodeSideways,
     /// A Docker Compose file with the run button of each service in the gutter.
     RunCompose,
     /// A Dockerfile with the run button of each build stage in the gutter.
@@ -459,6 +614,8 @@ pub enum Shot {
     Toolchains,
     /// The same file with the list of the other sessions open.
     Sessions,
+    /// The same file with the list of sessions open on a search that found chats by what was said in them, each with a preview of the message.
+    ChatSearch,
     /// The same file with the quick input listing what can be typed first.
     QuickHelp,
     /// The same file with the quick input listing the themes.
@@ -575,7 +732,7 @@ fn code() -> WorkspaceState {
     for id in ["rust", "markdown", "markdown-inline"] {
         load_installed_grammar(id);
     }
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.open_viewer(CODE_PATH.to_owned(), false);
     let text = "use std::collections::HashMap;\nuse std::path::PathBuf;\n\n/// A session of an agent, with its **own** worktree.\n#[derive(Clone, Debug)]\npub struct Session {\n    pub id: u64,\n    pub root: PathBuf,\n    names: HashMap<String, usize>,\n}\n\nconst LIMIT: usize = 64;\n\nimpl Session {\n    /// Makes a session working in `root`.\n    pub fn new(id: u64, root: PathBuf) -> Self {\n        let names = HashMap::with_capacity(LIMIT);\n        let label: u32 = \"main\";\n        Self { id, root, names }\n    }\n\n    /// How many names the session knows.\n    pub fn count(&self) -> usize {\n        self.names.len()\n    }\n}\n";
     let state = state.with_file(
@@ -630,7 +787,10 @@ fn code() -> WorkspaceState {
         .with_diagnostics(&None, &directory, CODE_PATH, diagnostics);
     let caret = text.find("-> Self {").map_or(0, |at| at + "-> Self ".len());
     state
-        .edited(EDITOR_FIELD, Edit::Place(caret, false))
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::Place(caret, false),
+        }))
         .with_blame(
             0,
             CODE_PATH,
@@ -674,12 +834,25 @@ const CODE_PACKAGE: &str = "{\n  \"name\": \"vault-web\",\n  \"scripts\": {\n   
 /// The shell script the shell snapshot shows.
 const CODE_SHELL: &str = "#!/usr/bin/env bash\nset -euo pipefail\n\nroot=\"$(git rev-parse --show-toplevel)\"\n\nbuild() {\n  cargo build --workspace \"$@\"\n}\n\nfor crate in \"$root\"/crates/*; do\n  echo \"building ${crate##*/}\"\ndone\n\nbuild\n";
 
+/// A shell script with a line longer than any view, which only scrolling sideways shows the end of, and more lines than fit under it.
+const CODE_WIDE: &str = "#!/usr/bin/env bash\nset -euo pipefail\n\ncargo build --workspace --release --features telemetry,otlp,extensions --target x86_64-unknown-linux-gnu --config profile.release.debug=true && echo \"THE END OF THE LONG LINE\"\n\necho 1\necho 2\necho 3\necho 4\necho 5\necho 6\necho 7\necho 8\necho 9\necho 10\necho 11\necho 12\necho 13\necho 14\necho 15\necho 16\necho 17\necho 18\necho 19\necho 20\necho 21\necho 22\necho 23\necho 24\necho 25\necho 26\necho 27\necho 28\necho 29\necho 30\necho 31\necho 32\necho 33\necho 34\necho 35\necho 36\necho 37\necho 38\necho 39\necho 40\necho done\n";
+
+/// `state` with the lines of the file shown scrolled `by` logical pixels to the right.
+fn code_sideways(state: WorkspaceState, by: f32) -> WorkspaceState {
+    state
+        .shown_viewer()
+        .expect("a file is shown")
+        .sideways
+        .jump_to(by);
+    state
+}
+
 /// A workspace with the file `path`, written in the installed language `language` and holding `text`, open for writing, the grammars of the languages `grammars` loaded.
 fn written(path: &str, language: &str, grammars: &[&str], text: &str) -> WorkspaceState {
     for id in grammars {
         load_installed_grammar(id);
     }
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.open_viewer(path.to_owned(), false);
     state.with_file(
         0,
@@ -703,7 +876,10 @@ fn project_search() -> WorkspaceState {
     };
     let mut state = code().project_search_opened();
     for character in "names".chars() {
-        state = state.project_search_typed(pm_text::Edit::Insert(character));
+        state = state.handle(Event::Field(FieldEvent::Typed {
+            field: Target::Search(SearchEvent::ProjectSearchField),
+            text: String::from(&character.to_string()),
+        }));
     }
     let session = state.review_index().unwrap_or_default();
     state.with_project_search(
@@ -984,18 +1160,28 @@ fn color_picker() -> WorkspaceState {
         )
 }
 
+/// The space between a line of the file and the list hanging from it, in logical pixels.
+const LINE_GAP: f32 = 2.0;
+
 /// The Rust file with `self.names.` typed into `count` and the language server's completions open under it.
 fn completing() -> WorkspaceState {
     let state = code();
+    let row = state.editor.row_height();
     let anchor = "        self.names.len()";
     let at = state
         .shown_document()
         .and_then(|document| document.field.text().find(anchor))
         .map_or(0, |at| at + "        self.names.".len());
     let state = state
-        .edited(EDITOR_FIELD, Edit::Place(at, false))
-        .edited(EDITOR_FIELD, Edit::Paste("i".to_owned()))
-        .completion_requested((236.0, 548.0));
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::Place(at, false),
+        }))
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::Paste("i".to_owned()),
+        }))
+        .completion_requested((236.0, 548.0 - row - LINE_GAP));
     let version = state
         .shown_document()
         .map_or(0, |document| document.version);
@@ -1068,6 +1254,47 @@ fn sample_tasks() -> Vec<pm_protocol::Task> {
         task("npm: build", "npm run build", "build", "package.json"),
         task("npm: dev", "npm run dev", "run", "package.json"),
     ]
+}
+
+/// The sample file with the list of sessions open on `restore`, which the servers found in the titles and conversations of some of them.
+fn chat_search() -> WorkspaceState {
+    let hit = |position: usize, field: pm_protocol::ChatField, preview: &str| {
+        (
+            position,
+            pm_protocol::ChatHit {
+                session: position as u64,
+                field,
+                preview: preview.to_owned(),
+                score: 0,
+            },
+        )
+    };
+    code()
+        .sessions_requested((340.0, 0.0))
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Editor(EditorEvent::ListingFilter),
+            text: String::from("restore"),
+        }))
+        .with_chats(
+            "restore",
+            vec![
+                hit(
+                    1,
+                    pm_protocol::ChatField::Prompt,
+                    "Make restore save the current state first, so a restore can be undone",
+                ),
+                hit(
+                    2,
+                    pm_protocol::ChatField::Reply,
+                    "…the worktree is removed before restore runs, which is why the files vanish…",
+                ),
+                hit(
+                    3,
+                    pm_protocol::ChatField::Reply,
+                    "Restoring the scroll position now waits for the first frame…",
+                ),
+            ],
+        )
 }
 
 /// The toolchains a machine with rustup, two Node.js versions and a virtual environment has.
@@ -1348,8 +1575,11 @@ fn signing() -> WorkspaceState {
         .unwrap_or_default();
     let caret = text.find("(LIMIT)").map_or(0, |at| at + 1);
     let mut state = state
-        .edited(EDITOR_FIELD, Edit::Place(caret, false))
-        .with_signature_at((470.0, 362.0));
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::Place(caret, false),
+        }))
+        .with_signature_at((470.0, 409.0));
     let version = state
         .shown_document()
         .map_or(0, |document| document.version);
@@ -1400,7 +1630,7 @@ fn diff_submodule() -> WorkspaceState {
         });
         session.changes.splice(0..0, [moved, edited]);
     }
-    state.after(TAB_DIFF)
+    state.handle(Event::Diff(DiffEvent::TabDiff))
 }
 
 /// The first session in a folder that holds the repositories `api` and `web`, with files edited in both and one of them staged, where each repository stands, and, when `picked`, `api` picked in the list of repositories.
@@ -1450,11 +1680,13 @@ fn changes_repositories(picked: bool) -> WorkspaceState {
     state.git.submodule_heads = vec![
         ("api".to_owned(), "task/339-shared-branch".to_owned()),
         ("web".to_owned(), "task/339-shared-branch".to_owned()),
+        ("docs".to_owned(), "main".to_owned()),
     ];
+    state.git.folder = true;
     if picked {
         state.git.repository = Some("api".to_owned());
     }
-    state.after(TAB_DIFF)
+    state.handle(Event::Diff(DiffEvent::TabDiff))
 }
 
 /// The session of [`diff_submodule`] with its submodules listed as repositories, the folder's own picked, or, when `inside`, the submodule `vendor/inner` picked with its branches open.
@@ -1482,7 +1714,7 @@ fn branches_submodule(inside: bool) -> WorkspaceState {
 /// A JavaScript file open while JavaScript is not installed, so the offer to install it is above its lines.
 fn language_offer() -> WorkspaceState {
     let path = "scripts/build.js";
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.extensions = sample_languages();
     state.open_viewer(path.to_owned(), false);
     state.with_file(
@@ -1521,7 +1753,7 @@ fn conflict() -> WorkspaceState {
     let theirs = "pub struct Session {\n    pub id: u64,\n    pub root: PathBuf,\n    titles: Vec<String>,\n}\n";
     let merged = "use std::path::PathBuf;\n\n/// A session of an agent.\n<<<<<<< HEAD\npub struct Session {\n    pub id: u64,\n    pub root: PathBuf,\n    checkpoints: Vec<Checkpoint>,\n}\n=======\npub struct Session {\n    pub id: u64,\n    pub root: PathBuf,\n    titles: Vec<String>,\n}\n>>>>>>> origin/main\n\nimpl Session {\n    pub fn new(id: u64, root: PathBuf) -> Self {\n<<<<<<< HEAD\n        Self { id, root, checkpoints: Vec::new() }\n=======\n        Self { id, root, titles: Vec::new() }\n>>>>>>> origin/main\n    }\n}\n";
     workspace_sample()
-        .after(TAB_DIFF)
+        .handle(Event::Diff(DiffEvent::TabDiff))
         .with_conflict(
             0,
             path,
@@ -1740,12 +1972,8 @@ fn browser_finding(tools: bool) -> WorkspaceState {
             pixels.extend_from_slice(&[shade, shade, shade, 255]);
         }
     }
-    let page = pm_renderer::Picture {
-        key: pm_renderer::Picture::live_key(pm_components::browser::PAGE_SURFACE, 1),
-        width,
-        height,
-        pixels: std::sync::Arc::new(pixels),
-    };
+    let page = rustle::ImageData::from_rgba(width, height, pixels)
+        .expect("as many pixels as the picture is large");
     state.browser_tab_painted(
         first,
         Some(page),
@@ -1756,22 +1984,160 @@ fn browser_finding(tools: bool) -> WorkspaceState {
     );
     state.browser_zoomed(first, 1.25);
     state.browser_find_opened();
-    let mut state = state.edited(
-        pm_components::browser::BROWSER_FIND_FIELD,
-        Edit::Paste("route".to_owned()),
-    );
+    let mut state = state.handle(Event::Field(FieldEvent::Typed {
+        field: Target::Browser(BrowserEvent::BrowserFindField),
+        text: String::from("route"),
+    }));
     state.browser_found(first, 2, 7);
     if tools {
         state = state.browser_tools_shown();
         if let Some(browser) = state.browser.as_mut() {
-            browser.tools_width = 300.0;
+            browser.tools_width.set(300.0);
         }
     }
     state
 }
 
+/// A made-up screenshot of a page, `width` by `height`, with a bar across its top in `tint` and lines of grey text below it.
+fn step_picture(width: u32, height: u32, tint: [u8; 3]) -> rustle::ImageData {
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = if y < height / 8 {
+                [tint[0], tint[1], tint[2], 255]
+            } else if y % (height / 10).max(1) > height / 20 && x > width / 12 && x < width * 3 / 4
+            {
+                [200, 200, 200, 255]
+            } else {
+                [247, 247, 247, 255]
+            };
+            pixels.extend_from_slice(&pixel);
+        }
+    }
+    rustle::ImageData::from_rgba(width, height, pixels)
+        .expect("as many pixels as the picture is large")
+}
+
+/// The workspace with the browser open beside the panel of recipes: two saved recipes, and the table of a run of the first in which one check failed.
+fn browser_recipes() -> WorkspaceState {
+    use pm_components::browser_recipes::{Recipe, RecipeCheck, RecipeRun};
+    let mut state = browser_finding(false);
+    if let Some(browser) = state.browser.as_mut() {
+        let recipes = &mut browser.recipes;
+        recipes.open = true;
+        recipes.list = vec![
+            Recipe {
+                name: "checkout-smoke".to_owned(),
+                first: "await page.goto('/shop');".to_owned(),
+            },
+            Recipe {
+                name: "consent-banner".to_owned(),
+                first: "const context = await browser.newContext({ locale: 'de-DE' });".to_owned(),
+            },
+        ];
+        recipes.last = Some(RecipeRun {
+            name: "checkout-smoke".to_owned(),
+            ok: false,
+            error: None,
+            checks: vec![
+                RecipeCheck {
+                    name: "ingest returned 202".to_owned(),
+                    ok: true,
+                    detail: String::new(),
+                },
+                RecipeCheck {
+                    name: "receipt shows the total".to_owned(),
+                    ok: false,
+                    detail: "\"Total: —\"".to_owned(),
+                },
+            ],
+            steps: 7,
+            ms: 4210,
+            recording: Some("/home/ada/recordings/2026-11-26T09-12-00-recipes".to_owned()),
+        });
+    }
+    state
+}
+
+/// The workspace with the browser on a page and the panel of the steps two agent sessions' recordings kept beside it, the second of five steps chosen; the second step typed a password, which the recording redacted.
+fn browser_steps() -> WorkspaceState {
+    use pm_components::areas::BrowserEvent;
+    use pm_components::browser_steps::AgentStep;
+    let mut state = browser_finding(false);
+    let steps = [
+        (
+            "browser_navigate",
+            r#"{"url":"http://localhost:5173/login"}"#,
+            true,
+            "Loaded http://localhost:5173/login (200), title \"Sign in\".",
+            [51, 103, 209],
+        ),
+        (
+            "browser_type",
+            r#"{"ref":5,"text":"[redacted]"}"#,
+            true,
+            "Typed into the field.",
+            [51, 103, 209],
+        ),
+        (
+            "browser_click",
+            r#"{"selector":"button[type=submit]"}"#,
+            true,
+            "Clicked at 220, 310.",
+            [46, 160, 67],
+        ),
+        (
+            "browser_network",
+            r#"{"wait_for":"/api/session"}"#,
+            false,
+            "No request matching \"/api/session\" finished in 10000 ms.",
+            [46, 160, 67],
+        ),
+        (
+            "browser_console",
+            r#"{"level":"error"}"#,
+            true,
+            "#3 10:04:05.120 [error] Uncaught TypeError: user is undefined",
+            [207, 34, 46],
+        ),
+    ];
+    for (index, (tool, arguments, ok, text, tint)) in steps.into_iter().enumerate() {
+        let (session, session_name, folder, number) = if index < 3 {
+            (
+                "session-1",
+                "Fix the sign-in form",
+                "/home/ada/recordings/2026-11-22T10-04-00-fix-the-sign-in-form-session-1",
+                index + 1,
+            )
+        } else {
+            (
+                "session-2",
+                "Check console errors",
+                "/home/ada/recordings/2026-11-22T10-05-10-check-console-errors-session-2",
+                index - 2,
+            )
+        };
+        state.browser_step_recorded(
+            folder,
+            AgentStep {
+                index: number as u32,
+                tool: tool.to_owned(),
+                arguments: arguments.to_owned(),
+                ok,
+                text: text.to_owned(),
+                url: "http://localhost:5173/login".to_owned(),
+                session: session.to_owned(),
+                session_name: session_name.to_owned(),
+                thumbnail: Some(step_picture(160, 100, tint)),
+                picture: Some(step_picture(640, 400, tint)),
+            },
+        );
+    }
+    state.handle(Event::Browser(BrowserEvent::BrowserStep(1)))
+}
+
 /// The picture of a page with one text field that has the keyboard: a ring round the field, its text selected up to a caret.
-fn input_page(width: u32, height: u32) -> pm_renderer::Picture {
+fn input_page(width: u32, height: u32) -> rustle::ImageData {
     let (left, right, top, bottom) = (40_u32, 400_u32, 60_u32, 100_u32);
     let (selected_to, caret) = (260_u32, 262_u32);
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
@@ -1794,12 +2160,8 @@ fn input_page(width: u32, height: u32) -> pm_renderer::Picture {
             pixels.extend_from_slice(&pixel);
         }
     }
-    pm_renderer::Picture {
-        key: pm_renderer::Picture::live_key(pm_components::browser::PAGE_SURFACE, 1),
-        width,
-        height,
-        pixels: std::sync::Arc::new(pixels),
-    }
+    rustle::ImageData::from_rgba(width, height, pixels)
+        .expect("as many pixels as the picture is large")
 }
 
 /// The workspace with the browser on a page whose text field has the keyboard.
@@ -1823,7 +2185,7 @@ fn browser_input() -> WorkspaceState {
 
 /// The workspace on the second session, whose browser holds one tab, after the first session was left with several tabs open.
 fn browser_sessions() -> WorkspaceState {
-    let mut state = workspace_sample().after(FocusId(pm_components::state::SESSION_BASE));
+    let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::Session(0)));
     state.open_browser("http://localhost:3000/");
     for address in [
         "http://localhost:5173/checkout",
@@ -1831,7 +2193,7 @@ fn browser_sessions() -> WorkspaceState {
     ] {
         state.browser_tab_opened(address, None, false, false);
     }
-    let mut state = state.after(FocusId(pm_components::state::SESSION_BASE + 1));
+    let mut state = state.handle(Event::Sidebar(SidebarEvent::Session(1)));
     state.open_browser("http://localhost:4173/preview");
     if let Some(id) = state.browser.as_ref().map(|browser| browser.active_id()) {
         state.browser_tab_painted(
@@ -1899,9 +2261,40 @@ fn browser_tabs(many: bool) -> WorkspaceState {
     state
 }
 
+/// The workspace with the browser on the tabs of [`browser_tabs`], the dashboard and the locked staging tab pinned to the start of the strip, a private tab opened at its end and the staging tab shown, and the menu over the first pinned tab open when `menu`.
+fn browser_pinned(menu: bool) -> WorkspaceState {
+    let mut state = browser_tabs(false);
+    let staging = state.browser.as_mut().map(|browser| {
+        let staging = browser.tabs[3].id;
+        browser.toggle_pin(1);
+        browser.toggle_pin(3);
+        staging
+    });
+    state.browser_new_private_tab();
+    if let Some(id) = state.browser.as_ref().map(|browser| browser.active_id()) {
+        state.browser_tab_painted(
+            id,
+            None,
+            "Private search",
+            "https://duckduckgo.com/?q=pandemonium",
+            pm_components::browser::Pointer::Arrow,
+            false,
+        );
+    }
+    if let Some(browser) = state.browser.as_mut()
+        && let Some(index) = staging.and_then(|id| browser.tab_index(id))
+    {
+        browser.select(index);
+    }
+    if menu {
+        state = state.with_browser_tab_menu(0, (300.0, 84.0));
+    }
+    state
+}
+
 /// The workspace on the diff of its first session, the words that changed inside its changed lines marked as the server tells them.
 fn word_diff() -> WorkspaceState {
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     for change in &mut state.sessions[0].changes {
         let source = change
             .diff
@@ -1924,7 +2317,7 @@ fn word_diff() -> WorkspaceState {
 
 /// The workspace on the diff with every file but the first as the server lists them: with the lines they change counted and their diffs not yet read.
 fn diff_listed() -> WorkspaceState {
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     for change in state.sessions[0].changes.iter_mut().skip(1) {
         let (added, removed) = (change.added(), change.removed());
         change.counts = Some((added, removed));
@@ -1949,7 +2342,7 @@ fn diff_opened() -> WorkspaceState {
         .collect();
     let asked: Vec<String> = read.iter().map(|file| file.path.clone()).collect();
     diff_listed()
-        .after(FocusId(FILE_BASE + 2))
+        .handle(Event::Diff(DiffEvent::ChangedFile(2)))
         .with_diffs(0, &asked, read)
 }
 
@@ -1978,12 +2371,11 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    /// The menu the control opens and where the control is, as `(x, y, width, height)` in logical pixels.
-    fn control(self) -> (MenuKind, (f32, f32, f32, f32)) {
+    /// The menu the control opens.
+    fn kind(self) -> MenuKind {
         match self {
-            Self::Changes => (MenuKind::Source, (1245.0, 130.0, 26.0, 28.0)),
-            Self::ChangesCompact => (MenuKind::Source, (1245.0, 112.0, 26.0, 24.0)),
-            Self::Refs => (MenuKind::Refs, (1065.0, 774.0, 66.0, 24.0)),
+            Self::Changes | Self::ChangesCompact => MenuKind::Source,
+            Self::Refs => MenuKind::Refs,
         }
     }
 
@@ -2001,32 +2393,64 @@ fn diff_compact() -> WorkspaceState {
     let state = workspace_sample();
     let mut window = state.window.clone();
     window.appearance.density = pm_config::Density::Compact;
-    let mut state = state.with_window_settings(window).after(TAB_DIFF);
+    let mut state = state
+        .with_window_settings(window)
+        .handle(Event::Diff(DiffEvent::TabDiff));
     let source: String = std::iter::once("@@ -0,0 +1,5000 @@".to_owned())
         .chain((1..=5000).map(|line| format!("+    let value_{line} = {line};")))
         .collect::<Vec<_>>()
         .join("\n");
     state.sessions[0].changes[0] = pm_components::sample::Change::new("src/long.rs", &source);
-    state.scrolled_diff(40_000.0, 200_000.0)
+    diff_scrolled_to_row(state, 0, 2497, 3.0)
 }
 
 /// The workspace on the diff with a comment kept on some lines and a box open to write another on a file.
 fn commenting() -> WorkspaceState {
     let state = workspace_sample()
-        .after(TAB_DIFF)
-        .comment_drag_begun(gutter_id(1, true, 23))
-        .comment_drag_extended(gutter_id(1, true, 26))
+        .handle(Event::Diff(DiffEvent::TabDiff))
+        .comment_drag_begun(Target::Diff(DiffEvent::Gutter {
+            change: 1,
+            new: true,
+            line: 23,
+        }))
+        .comment_drag_extended(Target::Diff(DiffEvent::Gutter {
+            change: 1,
+            new: true,
+            line: 26,
+        }))
         .comment_drag_ended()
-        .edited(
-            COMMENT_FIELD,
-            Edit::Paste("Return the id from checkpoint() and drop the unwrap.".to_owned()),
-        )
-        .after(COMMENT_ADD);
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Diff(DiffEvent::CommentField),
+            text: String::from("Return the id from checkpoint() and drop the unwrap."),
+        }))
+        .handle(Event::Diff(DiffEvent::CommentAdd));
+    let state = state
+        .comment_drag_begun(Target::Diff(DiffEvent::Gutter {
+            change: 1,
+            new: false,
+            line: 18,
+        }))
+        .comment_drag_extended(Target::Diff(DiffEvent::Gutter {
+            change: 1,
+            new: false,
+            line: 19,
+        }))
+        .comment_drag_ended();
+    diff_scrolled_to_row(state, 1, 1, 5.0)
+}
+
+/// `state` with the diff's list asked to bring the row at `row` of the file at `file`, counted from its hunk's header, to its top and scroll `past` logical pixels further, as a state holder places a lazy list by item before it is drawn.
+fn diff_scrolled_to_row(
+    state: WorkspaceState,
+    file: usize,
+    row: usize,
+    past: f32,
+) -> WorkspaceState {
+    let header = pm_components::diff::header_item(&state, &state.sessions[0], file);
     state
-        .comment_drag_begun(gutter_id(1, false, 18))
-        .comment_drag_extended(gutter_id(1, false, 19))
-        .comment_drag_ended()
-        .scrolled_diff(560.0, 5000.0)
+        .diff_list
+        .scroll_to_item_offset(header + 1 + row, past);
+    state
 }
 
 /// The commits of a graph with a branch that forks off and is merged back.
@@ -2115,13 +2539,13 @@ fn commits() -> Vec<pm_git::Commit> {
 /// The workspace on the diff with the source control panel filled in: a staged file, an untracked one, a message waiting and the graph.
 fn source() -> WorkspaceState {
     let mut state = workspace_sample()
-        .after(TAB_DIFF)
-        .after(FocusId(STAGE_BASE))
-        .after(FocusId(FILE_BASE + 1))
-        .edited(
-            COMMIT_MESSAGE,
-            Edit::Paste("Restore sessions from checkpoints".to_owned()),
-        )
+        .handle(Event::Diff(DiffEvent::TabDiff))
+        .handle(Event::Diff(DiffEvent::Stage(0)))
+        .handle(Event::Diff(DiffEvent::ChangedFile(1)))
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Git(GitEvent::CommitMessage),
+            text: String::from("Restore sessions from checkpoints"),
+        }))
         .with_history(0, commits());
     if let Some(session) = state.sessions.get_mut(0) {
         session.changes[3].untracked = true;
@@ -2133,8 +2557,8 @@ fn source() -> WorkspaceState {
 /// The workspace on the diff with the first and third changed files picked.
 fn picked() -> WorkspaceState {
     workspace_sample()
-        .after(TAB_DIFF)
-        .after(FocusId(FILE_BASE))
+        .handle(Event::Diff(DiffEvent::TabDiff))
+        .handle(Event::Diff(DiffEvent::ChangedFile(0)))
         .change_picked(2, Choosing::Toggle)
 }
 
@@ -2152,8 +2576,8 @@ fn many_changes() -> WorkspaceState {
             .collect();
     }
     state
-        .after(TAB_DIFF)
-        .after(FocusId(FILE_BASE))
+        .handle(Event::Diff(DiffEvent::TabDiff))
+        .handle(Event::Diff(DiffEvent::ChangedFile(0)))
         .changes_all_picked()
 }
 
@@ -2169,15 +2593,18 @@ fn branching() -> WorkspaceState {
         "origin/feat/editor",
     ];
     workspace_sample()
-        .after(TAB_DIFF)
-        .after(BRANCH_BUTTON)
+        .handle(Event::Diff(DiffEvent::TabDiff))
+        .handle(Event::Git(GitEvent::BranchButton))
         .with_session_branches(0, names.map(str::to_owned).to_vec())
-        .edited(BRANCH_FILTER, Edit::Paste("t".to_owned()))
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Git(GitEvent::BranchFilter),
+            text: String::from("t"),
+        }))
 }
 
 /// The workspace reading a file of the first session as it is in the last commit.
 fn reading() -> WorkspaceState {
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.open_viewer("crates/pandemonium/src/session.rs".to_owned(), true);
     let text = "use std::path::PathBuf;\n\n/// A session of an agent.\npub struct Session {\n    pub id: SessionId,\n    pub root: PathBuf,\n}\n\nimpl Session {\n    pub fn new(id: SessionId, root: PathBuf) -> Self {\n        Self { id, root }\n    }\n}\n";
     state.with_file(
@@ -2190,7 +2617,7 @@ fn reading() -> WorkspaceState {
 
 /// The workspace with one file kept open after an edit and another being looked at.
 fn editing() -> WorkspaceState {
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.open_viewer("crates/pandemonium/src/session.rs".to_owned(), false);
     let text = "use std::path::PathBuf;\n\n/// A session of an agent.\npub struct Session {\n    pub id: SessionId,\n    pub root: PathBuf,\n}\n\nimpl Session {\n    pub fn new(id: SessionId) -> Self {\n        let name = \"main\"; // 42\n\tlet tabbed = 1;\n        Self { id, root: PathBuf::from(name) }\n    }\n}\n";
     let state = state.with_file(
@@ -2199,7 +2626,10 @@ fn editing() -> WorkspaceState {
         false,
         Ok((Some(text.to_owned()), false, None)),
     );
-    let mut state = state.edited(EDITOR_FIELD, Edit::Paste("// edited\n".to_owned()));
+    let mut state = state.handle(Event::Field(FieldEvent::Edited {
+        field: Target::Editor(EditorEvent::EditorField),
+        edit: Edit::Paste("// edited\n".to_owned()),
+    }));
     state.open_viewer("crates/pandemonium/src/lib.rs".to_owned(), false);
     state.with_file(
         0,
@@ -2211,7 +2641,7 @@ fn editing() -> WorkspaceState {
 
 /// The overview of the first project: its sessions, its own folder on a branch ahead of what it follows with a change, and its latest commits.
 fn overview() -> WorkspaceState {
-    let mut state = workspace_sample().after(FocusId(pm_components::state::PROJECT_BASE));
+    let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::Project(0)));
     let home = state.review_index().unwrap_or_default();
     if let Some(session) = state.sessions.get_mut(home) {
         session.branch = "main".to_owned();
@@ -2236,17 +2666,17 @@ fn submodules() -> WorkspaceState {
     if let Some(session) = state
         .sessions
         .iter_mut()
-        .filter(|session| session.project == 0 && !session.home)
+        .filter(|session| session.project == Some(0) && !session.home)
         .nth(1)
     {
         session.submodule = Some("vendor/inner".to_owned());
     }
-    state.after(FocusId(pm_components::state::NEW_IN_SUBMODULE_BASE + 1))
+    state.handle(Event::Sidebar(SidebarEvent::NewInSubmodule(1)))
 }
 
 /// The page for starting work with a file of the project open beside it.
 fn new_file() -> WorkspaceState {
-    let mut state = workspace_sample().after(FocusId(pm_components::state::NEW_IN_BASE));
+    let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::NewIn(0)));
     state.open_viewer("src/main.rs".to_owned(), false);
     let session = state.review_index().unwrap_or_default();
     state.with_file(
@@ -2263,7 +2693,7 @@ fn new_file() -> WorkspaceState {
 
 /// The workspace with the project's files listed in the review panel.
 fn files() -> WorkspaceState {
-    let state = workspace_sample().after(REVIEW_FILES);
+    let state = workspace_sample().handle(Event::Diff(DiffEvent::ReviewFiles));
     let key = state.files_of.clone().unwrap_or_default();
     let paths = [
         "Cargo.toml",
@@ -2290,7 +2720,7 @@ fn files() -> WorkspaceState {
 }
 
 /// The independent prompt and conversation sizes used by typing benchmarks and render fixtures.
-fn input_stress(long_prompt: bool, long_chat: bool) -> WorkspaceState {
+pub(crate) fn input_stress(long_prompt: bool, long_chat: bool) -> WorkspaceState {
     let mut state = workspace_sample();
     state.review = false;
     let prompt = if long_prompt {
@@ -2320,6 +2750,133 @@ fn input_stress(long_prompt: bool, long_chat: bool) -> WorkspaceState {
     state
 }
 
+/// The heaviest everyday workspace, for measuring interactions: the file shown,
+/// the conversation and the diff side by side in panes, a conversation of 40
+/// replies of 30 markdown paragraphs each, and the review panel open on a
+/// tree of 400 files.
+#[cfg(test)]
+pub(crate) fn heavy_workspace() -> WorkspaceState {
+    let mut state = code()
+        .pane_dragged(code_item(), Some((0, Side::Right)), (0.0, 0.0))
+        .pane_dropped()
+        .pane_dragged(Item::Diff, Some((0, Side::Bottom)), (0.0, 0.0))
+        .pane_dropped()
+        .handle(Event::Chat(ChatEvent::TabChat));
+    let mut reply = state.sessions[0]
+        .messages
+        .iter()
+        .find(|message| !message.from_user)
+        .expect("the sample has a reply")
+        .clone();
+    reply.text = "A paragraph of agent output with **formatting**, `code` and a [link](https://example.com) that wraps over a few lines at the width of the pane.\n\n- an item\n- another item\n\n".repeat(10);
+    reply.said.clear();
+    reply.steps.clear();
+    reply.answers.clear();
+    state.sessions[0].messages = vec![reply; 40];
+    state.review = true;
+    let key = state.files_of.clone().unwrap_or_default();
+    let files = (0..400)
+        .map(|index| format!("src/module-{:02}/file-{:03}.rs", index / 20, index))
+        .collect();
+    let mut state = state.with_files(&key, files, Vec::new(), Vec::new());
+    state.open_tree = std::iter::once("src".to_owned())
+        .chain((0..20).map(|index| format!("src/module-{index:02}")))
+        .collect();
+    state
+}
+
+/// A long session for measuring scrolling: the conversation alone in the
+/// window, its sample turns, with their tool steps, repeated to 300 messages.
+#[cfg(test)]
+pub(crate) fn long_session() -> WorkspaceState {
+    let mut state = workspace_sample().handle(Event::Chat(ChatEvent::TabChat));
+    state.review = false;
+    let turns = state.sessions[0].messages.clone();
+    state.sessions[0].messages = turns.iter().cycle().take(300).cloned().collect();
+    state
+}
+
+/// A session with many changes for measuring scrolling: the diff alone in the
+/// window over 300 files of four hunks each, the 150th replaced by one of five
+/// thousand added lines.
+#[cfg(test)]
+pub(crate) fn large_diff() -> WorkspaceState {
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
+    state.review = false;
+    let hunk = |start: usize| {
+        std::iter::once(format!("@@ -{start},15 +{start},18 @@ impl Session {{"))
+            .chain((0..5).map(|line| format!("     let kept_{line} = self.value({line});")))
+            .chain((0..5).map(|line| format!("-    let old_{line} = compute(&kept_{line}, {line});")))
+            .chain((0..8).map(|line| format!("+    let new_{line} = compute_faster(&kept_{line}, {line}).unwrap_or_default();")))
+            .chain((0..5).map(|line| format!("     trace!(\"step {line}\");")))
+            .collect::<Vec<_>>()
+    };
+    state.sessions[0].changes = (0..300)
+        .map(|file| {
+            let path = format!("src/module-{:02}/file-{file:03}.rs", file / 20);
+            let source = if file == 150 {
+                std::iter::once("@@ -0,0 +1,5000 @@".to_owned())
+                    .chain((1..=5000).map(|line| format!("+    let value_{line} = {line};")))
+                    .collect::<Vec<_>>()
+            } else {
+                (0..4).flat_map(|at| hunk(at * 40 + 1)).collect()
+            };
+            pm_components::sample::Change::new(&path, &source.join("\n"))
+        })
+        .collect();
+    state
+}
+
+/// A large file for measuring scrolling: a Rust file of twenty thousand
+/// lines open alone in the window, highlighted, with every fiftieth line
+/// changed against its base.
+#[cfg(test)]
+pub(crate) fn large_code() -> WorkspaceState {
+    code_of_lines(20_000)
+}
+
+/// A huge file for measuring scrolling: [`large_code`] with a hundred thousand lines.
+#[cfg(test)]
+pub(crate) fn huge_code() -> WorkspaceState {
+    code_of_lines(100_000)
+}
+
+/// A Rust file of `lines` lines open alone in the window, highlighted, with every
+/// fiftieth line changed against its base.
+#[cfg(test)]
+fn code_of_lines(lines: usize) -> WorkspaceState {
+    let line = |index: usize, changed: bool| {
+        let call = if changed { "compute_faster" } else { "compute" };
+        match index % 5 {
+            0 => format!("/// Returns the value of step {index}, with **care**.\n"),
+            1 => format!("pub fn step_{index}(input: &[u32]) -> Option<u32> {{\n"),
+            2 => format!("    let total: u32 = input.iter().map(|v| {call}(*v, {index})).sum();\n"),
+            3 => "    Some(total)\n".to_owned(),
+            _ => "}\n".to_owned(),
+        }
+    };
+    let text: String = (0..lines)
+        .map(|index| line(index, index % 50 == 2))
+        .collect();
+    let base: String = (0..lines).map(|index| line(index, false)).collect();
+    let mut state = code();
+    state.review = false;
+    state
+        .with_file(
+            0,
+            CODE_PATH,
+            false,
+            Ok((Some(text), false, Some("rust".to_owned()))),
+        )
+        .with_base(0, CODE_PATH, Some(base))
+}
+
+/// The large expanded tree of [`large_files`], for measuring scrolling.
+#[cfg(test)]
+pub(crate) fn large_tree() -> WorkspaceState {
+    large_files(false)
+}
+
 /// A large expanded tree with stable names, optionally scrolled halfway down.
 fn large_files(scrolled: bool) -> WorkspaceState {
     let mut state = files();
@@ -2332,7 +2889,7 @@ fn large_files(scrolled: bool) -> WorkspaceState {
         .chain((0..100).map(|index| format!("src/module-{index:03}")))
         .collect();
     if scrolled {
-        state.tree_scroll = 120_000.0;
+        state.files_list.scroll_to_item_offset(4_999, 20.0);
     }
     state
 }
@@ -2363,7 +2920,7 @@ fn terminal() -> WorkspaceState {
 
 /// `state` with the terminal opened and a few commands run in its shell, as the shell would have drawn them.
 fn with_shell(state: WorkspaceState) -> WorkspaceState {
-    let mut state = state.after(TERMINAL);
+    let mut state = state.handle(Event::Terminal(TerminalEvent::Terminal));
     state.fit_terminal(75, 11);
     let printed = "\x1b[1;32mpandemonium\x1b[0m \x1b[34m~/code/pandemonium\x1b[0m $ git status\r\n\
 On branch \x1b[36mtask/227-checkpoints\x1b[0m\r\n\
@@ -2503,6 +3060,17 @@ fn held_captures() -> WorkspaceState {
 }
 
 impl Shot {
+    /// What an input method is composing in the prompt in this snapshot, which
+    /// then holds the keyboard whatever focus the snapshot was given, since only
+    /// a field with the keyboard shows a composition.
+    fn preedit(self) -> Option<&'static str> {
+        match self {
+            Self::Composing => Some("\u{a8}"),
+            Self::InputStressComposing => Some("\u{5b57}"),
+            _ => None,
+        }
+    }
+
     /// Whether this snapshot shows the folder picker's window instead of the main one.
     fn in_picker_window(self) -> bool {
         matches!(self, Self::Folders)
@@ -2519,8 +3087,16 @@ impl Shot {
                 | Self::SettingsMachine(_)
                 | Self::SettingsCompact(_)
                 | Self::SettingsMcp
+                | Self::SettingsModelServers(_)
+                | Self::SettingsModelSlots(_)
+                | Self::SettingsOrchestrationOpen(_)
+                | Self::SettingsDraft(_)
                 | Self::SettingsForm
                 | Self::SettingsAccounts(_)
+                | Self::SettingsAccountsScrolled
+                | Self::SettingsAccountsCloud(_)
+                | Self::SettingsAccountsHidden
+                | Self::SettingsAccountsKey
         )
     }
 
@@ -2533,12 +3109,17 @@ impl Shot {
                 | Self::SettingsSearch(true)
                 | Self::SettingsPicker(true)
                 | Self::SettingsMachine(true)
+                | Self::SettingsDraft(true)
+                | Self::SettingsModelServers(true)
+                | Self::SettingsModelSlots(true)
+                | Self::SettingsOrchestrationOpen(true)
                 | Self::SettingsCompact(true)
                 | Self::SettingsAccounts(true)
+                | Self::SettingsAccountsCloud(true)
         )
     }
 
-    /// The settings shot `name` names: `settings` for the first section, `settings-` and a section's name for another, `settings-search`, `settings-picker`, `settings-machine` or `settings-compact`, each with `-narrow` after it for the window at its smallest.
+    /// The settings shot `name` names: `settings` for the first section, `settings-` and a section's name for another, `settings-search`, `settings-picker`, `settings-machine`, `settings-compact`, `settings-skills-new` or `settings-accounts-cloud`, each with `-narrow` after it for the window at its smallest.
     pub fn settings_named(name: &str) -> Option<Self> {
         let rest = name.strip_prefix("settings")?;
         let (rest, narrow) = match rest.strip_suffix("-narrow") {
@@ -2555,7 +3136,15 @@ impl Shot {
             "compact" => Some(Self::SettingsCompact(narrow)),
             "form" => Some(Self::SettingsForm),
             "accounts" => Some(Self::SettingsAccounts(narrow)),
+            "accounts-scrolled" => Some(Self::SettingsAccountsScrolled),
+            "accounts-cloud" => Some(Self::SettingsAccountsCloud(narrow)),
+            "accounts-hidden" => Some(Self::SettingsAccountsHidden),
+            "accounts-key" => Some(Self::SettingsAccountsKey),
             "mcp" => Some(Self::SettingsMcp),
+            "model-servers-found" => Some(Self::SettingsModelServers(narrow)),
+            "model-slots" => Some(Self::SettingsModelSlots(narrow)),
+            "orchestration-open" => Some(Self::SettingsOrchestrationOpen(narrow)),
+            "skills-new" => Some(Self::SettingsDraft(narrow)),
             slug => SETTINGS_SHOTS
                 .iter()
                 .find(|(held, _)| *held == slug)
@@ -2563,17 +3152,15 @@ impl Shot {
         }
     }
 
-    /// The stretch of selectable text this snapshot shows selected, if any.
-    fn selection(self) -> Option<TextSelection> {
-        matches!(self, Self::Selecting | Self::MessageMenu).then_some(TextSelection {
-            id: CHAT_TEXT,
-            anchor: TextPoint { piece: 27, byte: 3 },
-            head: TextPoint { piece: 38, byte: 2 },
-        })
+    /// The stretch of the conversation's text this snapshot shows selected, if any: each end
+    /// as words of a text and how many characters into them it falls.
+    fn selection(self) -> Option<SelectedWords> {
+        matches!(self, Self::Selecting | Self::MessageMenu)
+            .then_some((("session.restore(target)?;", 3), ("Checkpoints", 2)))
     }
 
     /// The screen this snapshot is of.
-    fn screen(self) -> Screen {
+    pub(crate) fn screen(self) -> Screen {
         let workspace = workspace_sample;
         match self {
             Self::Code => Screen::Workspace(code()),
@@ -2606,6 +3193,10 @@ impl Shot {
                 "bash",
                 &["bash"],
                 CODE_SHELL,
+            )),
+            Self::CodeSideways => Screen::Workspace(code_sideways(
+                written("scripts/wide.sh", "bash", &["bash"], CODE_WIDE),
+                2000.0,
             )),
             Self::RunCompose => Screen::Workspace(written(
                 "docker-compose.yml",
@@ -2679,7 +3270,10 @@ impl Shot {
                 ))
             }
             Self::LanguageOffer => Screen::Workspace(language_offer()),
-            Self::MarkdownPreview => Screen::Workspace(previewed("README.md")),
+            Self::MarkdownPreview => {
+                load_installed_grammar("bash");
+                Screen::Workspace(previewed("README.md"))
+            }
             Self::VectorPreview => Screen::Workspace(previewed("assets/logo.svg")),
             Self::PicturePreview => Screen::Workspace(previewed("assets/screenshot.png")),
             Self::SoftWrap => {
@@ -2694,8 +3288,7 @@ impl Shot {
                 Screen::Workspace(
                     code()
                         .with_editor_settings(editor)
-                        .with_code_view(560.0, 7.2)
-                        .edited(EDITOR_FIELD, Edit::Place(600, false)),
+                        .handle(Event::Field(FieldEvent::Edited { field: Target::Editor(EditorEvent::EditorField), edit: Edit::Place(600, false) })),
                 )
             }
             Self::Completing => Screen::Workspace(completing()),
@@ -2707,7 +3300,7 @@ impl Shot {
                 state.sidebar_open = false;
                 Screen::Workspace(state)
             }
-            Self::EditorMenu => Screen::Workspace(code().with_menu(EDITOR_FIELD, (420.0, 200.0))),
+            Self::EditorMenu => Screen::Workspace(code().with_menu(Target::Editor(EditorEvent::EditorField), (420.0, 200.0))),
             Self::References => Screen::Workspace(references()),
             Self::Renaming => {
                 let state = code();
@@ -2742,7 +3335,7 @@ impl Shot {
             Self::CompareSaved => Screen::Workspace(compared(Compare::Saved)),
             Self::ComparePicking => Screen::Workspace(compared(Compare::Picking)),
             Self::CompareFile => Screen::Workspace(compared(Compare::File)),
-            Self::TabMenu => Screen::Workspace(code().with_tab_menu(0, (500.0, 52.0))),
+            Self::TabMenu => Screen::Workspace(code().with_tab_menu(0, (508.0, 40.0))),
             Self::Finder => {
                 let mut state = code();
                 state.files = [
@@ -2756,32 +3349,21 @@ impl Shot {
                     "docs/protocol.md",
                 ]
                 .map(str::to_owned)
-                .to_vec();
-                Screen::Workspace(state.file_finder_requested((340.0, 0.0)).edited(
-                    pm_components::listing::LISTING_FILTER,
-                    Edit::Paste("ses".to_owned()),
-                ))
+                .to_vec()
+                .into();
+                Screen::Workspace(state.file_finder_requested((340.0, 0.0)).handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::ListingFilter), text: String::from("ses") })))
             }
-            Self::QuickHelp => Screen::Workspace(code().file_finder_requested((340.0, 0.0)).edited(
-                pm_components::listing::LISTING_FILTER,
-                Edit::Paste("?".to_owned()),
-            )),
+            Self::QuickHelp => Screen::Workspace(code().file_finder_requested((340.0, 0.0)).handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::ListingFilter), text: String::from("?") }))),
             Self::Themes => Screen::Workspace(code().choices_requested(
                 pm_components::quick_choices::Choosing::Theme,
                 (340.0, 0.0),
             )),
-            Self::GoLine => Screen::Workspace(code().file_finder_requested((340.0, 0.0)).edited(
-                pm_components::listing::LISTING_FILTER,
-                Edit::Paste(":12".to_owned()),
-            )),
+            Self::GoLine => Screen::Workspace(code().file_finder_requested((340.0, 0.0)).handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::ListingFilter), text: String::from(":12") }))),
             Self::Tasks => Screen::Workspace(
                 code()
                     .with_tasks(0, sample_tasks(), None)
                     .commands_requested((340.0, 0.0))
-                    .edited(
-                        pm_components::listing::LISTING_FILTER,
-                        Edit::Paste("task".to_owned()),
-                    ),
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::ListingFilter), text: String::from("task") })),
             ),
             Self::RunButtons => Screen::Workspace(runnable()),
             Self::Toolchains => Screen::Workspace(
@@ -2790,20 +3372,18 @@ impl Shot {
                     .with_toolchains(0, sample_toolchains()),
             ),
             Self::Sessions => Screen::Workspace(code().sessions_requested((340.0, 0.0))),
+            Self::ChatSearch => Screen::Workspace(chat_search()),
             Self::Commands => Screen::Workspace(
                 code()
                     .command_used(pm_editor::Action::FileFinder)
                     .command_used(pm_editor::Action::GoToLine)
                     .commands_requested((340.0, 0.0))
-                    .edited(
-                        pm_components::listing::LISTING_FILTER,
-                        Edit::Paste("go".to_owned()),
-                    ),
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::ListingFilter), text: String::from("go") })),
             ),
             Self::Folded => Screen::Workspace(
                 code().lines_edited(pm_components::line_edits::LineEdit::Fold),
             ),
-            Self::Sticky => Screen::Workspace(code().scrolled_viewer(360.0, 10_000.0)),
+            Self::Sticky => Screen::Workspace(code_scrolled(code(), 360.0)),
             Self::Cursors => {
                 let state = code();
                 let at = state
@@ -2812,7 +3392,7 @@ impl Shot {
                     .unwrap_or_default();
                 Screen::Workspace(
                     state
-                        .edited(EDITOR_FIELD, Edit::Place(at + 2, false))
+                        .handle(Event::Field(FieldEvent::Edited { field: Target::Editor(EditorEvent::EditorField), edit: Edit::Place(at + 2, false) }))
                         .lines_edited(pm_components::line_edits::LineEdit::SelectAllOccurrences),
                 )
             }
@@ -2831,29 +3411,29 @@ impl Shot {
             Self::Outline => Screen::Workspace(
                 code()
                     .outline_requested((340.0, 0.0))
-                    .edited(pm_components::listing::LISTING_FILTER, Edit::Paste("n".to_owned())),
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::ListingFilter), text: String::from("n") })),
             ),
             Self::Finding => Screen::Workspace(
                 code()
-                    .edited(EDITOR_FIELD, Edit::Place(0, false))
+                    .handle(Event::Field(FieldEvent::Edited { field: Target::Editor(EditorEvent::EditorField), edit: Edit::Place(0, false) }))
                     .find_opened(true)
-                    .find_typed(Edit::Paste("names".to_owned()))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::FindField), text: String::from("names") }))
                     .find_stepped(false),
             ),
             Self::FindReopened => Screen::Workspace(
                 code()
                     .find_opened(false)
-                    .find_typed(Edit::Paste("names".to_owned()))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Editor(EditorEvent::FindField), text: String::from("names") }))
                     .find_opened(false),
             ),
             Self::Extensions => Screen::Workspace(
                 welcome()
-                    .after(pm_components::extensions::EXTENSIONS)
+                    .handle(Event::Settings(SettingsEvent::Extensions))
                     .with_extensions(sample_languages()),
             ),
             Self::ExtensionInstall => Screen::Workspace(
                 welcome()
-                    .after(pm_components::extensions::EXTENSIONS)
+                    .handle(Event::Settings(SettingsEvent::Extensions))
                     .with_extensions(sample_languages())
                     .with_extension_preview(
                         "~/code/pandemonium/extensions/hello".to_owned(),
@@ -2861,31 +3441,97 @@ impl Shot {
                     ),
             ),
             Self::ComposerLong => {
-                let prompt = (1..=40).map(|line| format!("Prompt line {line}\n")).collect();
-                Screen::Workspace(
-                    workspace()
-                        .edited(PROMPT, Edit::Paste(prompt))
-                        .edited(PROMPT, Edit::ScrollTo(220.0)),
-                )
+                let prompt: String = (1..=40).map(|line| format!("Prompt line {line}\n")).collect();
+                let state = workspace().handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from(&prompt) }));
+                state.prompt_scroll.jump_to(220.0);
+                Screen::Workspace(state)
             }
             Self::SignedOut => {
                 let mut state = workspace();
                 state.sessions[0].login = Some("a1".to_owned());
-                Screen::Workspace(state.heard(0, Event::SignedOut {
+                Screen::Workspace(state.heard(0, HarnessEvent::SignedOut {
                     reason: "Failed to authenticate: OAuth session expired and could not be refreshed".to_owned(),
                     account: Some("work@example.com".to_owned()),
                 }))
             }
+            Self::ToolSignIn => Screen::Workspace(
+                workspace()
+                    .heard(0, HarnessEvent::Prompted {
+                        text: "Which issues are still open?".to_owned(),
+                        files: Vec::new(),
+                        checkpoint: false,
+                        turn: 7,
+                        saved: None,
+                    })
+                    .heard(0, HarnessEvent::Said("Let me look at the issue tracker.".to_owned()))
+                    .heard(0, HarnessEvent::ToolSignIn(
+                        "https://issues.example.com/oauth/authorize?response_type=code&client_id=crab&state=Gc7p".to_owned(),
+                    )),
+            ),
+            Self::SignInCode => Screen::Workspace(workspace().with_sign_in_code(
+                "copilot",
+                "https://github.com/login/device".to_owned(),
+                "ABCD-1234".to_owned(),
+            )),
+            Self::CrashNotice => Screen::Workspace(workspace().with_crash_notice(
+                "called `Option::unwrap()` on a `None` value".to_owned(),
+                135,
+            )),
+            Self::BugReportSaved => Screen::Workspace(workspace().with_bug_report(
+                pm_components::bug_report::BugReport::Saved {
+                    path: "/home/reader/Downloads/pandemonium-bug-report-1795762774617.zip"
+                        .to_owned(),
+                },
+            )),
+            Self::PullRequest => {
+                let mut state = workspace();
+                let check = |name: &str, state: pm_git::CheckState| pm_git::Check {
+                    name: name.to_owned(),
+                    state,
+                    url: String::new(),
+                };
+                state.sessions[0].base = Some("main".to_owned());
+                state.sessions[0].pull_request = Some(pm_git::PullRequestStatus {
+                    number: 231,
+                    title: "Save and restore session checkpoints".to_owned(),
+                    state: "OPEN".to_owned(),
+                    url: "https://github.com/example/pandemonium/pull/231".to_owned(),
+                    draft: false,
+                    review: pm_git::ReviewDecision::ChangesRequested,
+                    checks: vec![
+                        check("build", pm_git::CheckState::Passed),
+                        check("test", pm_git::CheckState::Passed),
+                        check("lint", pm_git::CheckState::Failed),
+                        check("snapshots", pm_git::CheckState::Pending),
+                    ],
+                    head: "4f2a9c1".to_owned(),
+                    base: "main".to_owned(),
+                    checks_url: String::new(),
+                });
+                Screen::Workspace(state)
+            }
+            Self::PullRequestUnsupported => {
+                let mut state = workspace();
+                state.sessions[0].base = Some("main".to_owned());
+                state.sessions[0].code_host = Some(pm_git::CodeHost::unsupported("gitlab.com"));
+                Screen::Workspace(state)
+            }
+            Self::TitleLines => {
+                let mut state = workspace();
+                state.sessions[0].title =
+                    "clone the basic structure from here.\n/home/me/code/elsewhere".to_owned();
+                Screen::Workspace(state)
+            }
             Self::OutOfReach => {
                 let mut state = workspace();
                 state.sessions[0].status = pm_components::sample::Status::Working;
-                let host = state.projects[state.sessions[0].project].host();
+                let host = state.machine_of(&state.sessions[0]).flatten();
                 Screen::Workspace(state.host_lost(&host))
             }
             Self::SessionStates(unread) => {
                 let mut state = workspace();
                 for session in &mut state.sessions {
-                    session.project = 0;
+                    session.project = Some(0);
                     session.status = pm_components::sample::Status::Idle;
                     session.mark_read();
                 }
@@ -2895,14 +3541,14 @@ impl Shot {
                 state.sessions[2].title = "Unread response".into();
                 state.sessions[2].marked_unread = true;
                 state.sessions[3].title = "Unread error".into();
-                state = state.heard(3, Event::Failed("Connection lost".into()));
+                state = state.heard(3, HarnessEvent::Failed("Connection lost".into()));
                 state.sessions[4].title = "Needs input".into();
-                state = state.heard(4, Event::Ask(Permission {
+                state = state.heard(4, HarnessEvent::Ask(Permission {
                     ticket: 1, title: "Allow command?".into(), command: None, plan: None, choices: Vec::new(),
                 }));
                 let selected = if unread { 3 } else { 0 };
-                state = state.after(FocusId(pm_components::state::SESSION_BASE + selected as u64));
-                Screen::Workspace(state.with_session_menu(selected, (220.0, 160.0)))
+                state = state.handle(Event::Sidebar(SidebarEvent::Session(selected)));
+                Screen::Workspace(state.with_session_menu(selected, (228.0, 148.0)))
             }
             Self::Workspace | Self::Selecting => Screen::Workspace(workspace()),
             Self::SessionAccount => {
@@ -2911,6 +3557,7 @@ impl Shot {
                 state.sessions[0].login = Some("a1".to_owned());
                 Screen::Workspace(state.with_accounts(
                     vec![(agent, "a1".to_owned(), "work@example.com".to_owned())],
+                    Vec::new(),
                     Vec::new(),
                 ))
             }
@@ -2924,14 +3571,14 @@ impl Shot {
                     body: Some("## Changes\n\n- Update from inside the app\n- Faster diffs".to_owned()),
                     blocker: None,
                 },
-            ).after(pm_components::title_bar::UPDATE)),
+            ).handle(Event::Window(WindowEvent::Update))),
             Self::MessageMenu => {
                 Screen::Workspace(workspace().with_message_menu(3, (520.0, 230.0), true))
             }
-            Self::Unfolded => Screen::Workspace(workspace().after(FocusId(DETAILS_BASE + 3000))),
+            Self::Unfolded => Screen::Workspace(workspace().handle(Event::Chat(ChatEvent::Details { message: 3, place: 0 }))),
             Self::Diff => {
                 load_installed_grammar("rust");
-                Screen::Workspace(workspace().after(TAB_DIFF))
+                Screen::Workspace(workspace().handle(Event::Diff(DiffEvent::TabDiff)))
             }
             Self::WordDiff => {
                 load_installed_grammar("rust");
@@ -2955,29 +3602,28 @@ impl Shot {
             Self::FilesScrolled => Screen::Workspace(large_files(true)),
             Self::InputStress => Screen::Workspace(input_stress(true, true)),
             Self::InputStressScrolled => {
-                let mut state = input_stress(true, true);
-                state.prompt.apply(pm_text::Edit::ScrollTo(700.0));
+                let state = input_stress(true, true);
+                state.prompt_scroll.jump_to(700.0);
                 Screen::Workspace(state)
             }
-            Self::InputStressComposing => {
-                let mut state = input_stress(true, true);
-                state.prompt.apply(pm_text::Edit::Compose("字".to_owned()));
-                Screen::Workspace(state)
-            }
+            Self::InputStressComposing => Screen::Workspace(input_stress(true, true)),
             Self::IgnoredFiles => Screen::Workspace(ignored_files()),
             Self::Source => Screen::Workspace(source()),
             Self::SourceMenu(trigger) => {
                 let state = source();
-                let (kind, control) = trigger.control();
-                let at = state.git_menu_below(kind, control, (WIDTH as f32, HEIGHT as f32));
+                let kind = trigger.kind();
                 let mut window = state.window.clone();
                 window.appearance.density = trigger.density();
-                Screen::Workspace(state.with_window_settings(window).with_git_menu(kind, at))
+                Screen::Workspace(
+                    state
+                        .with_window_settings(window)
+                        .with_git_menu_under(kind),
+                )
             }
             Self::HistoryMenu => {
                 let mut state = source();
                 state.git.graph_all = true;
-                Screen::Workspace(state.with_git_menu(MenuKind::History(2), (1000.0, 600.0)))
+                Screen::Workspace(state.with_git_menu(MenuKind::History(2), (1008.0, 588.0)))
             }
             Self::BranchLocal => {
                 let mut state = source();
@@ -3028,21 +3674,21 @@ impl Shot {
                     .branch_asked(BranchTask::Delete)
                     .with_session_branches(0, names.map(str::to_owned).to_vec())
                     .with_branch_info(0, None, info.clone())
-                    .after(FocusId(BRANCH_TASK_ROW_BASE + 1));
+                    .handle(Event::Git(GitEvent::BranchTaskRow(1)));
                 Screen::Workspace(state.with_branch_info(0, Some("feat/session-titles".to_owned()), info))
             }
             Self::Stashing => Screen::Workspace(source().asked(Prompt::StashMessage)),
             Self::Refused => Screen::Workspace(
                 source().git_failed("Could not switch branch: fatal: a branch named 'main' already exists"),
             ),
-            Self::ChangeMenu => Screen::Workspace(picked().with_change_menu(0, (1000.0, 250.0))),
-            Self::ChangeMenuMany => Screen::Workspace(many_changes().with_change_menu(0, (1000.0, 250.0))),
+            Self::ChangeMenu => Screen::Workspace(picked().with_change_menu(0, (1008.0, 238.0))),
+            Self::ChangeMenuMany => Screen::Workspace(many_changes().with_change_menu(0, (1008.0, 238.0))),
             Self::TreeMenu => Screen::Workspace(files().with_tree_menu(
                 TreeTarget {
                     path: "crates/pandemonium/src/session.rs".to_owned(),
                     folder: false,
                 },
-                (1000.0, 250.0),
+                (1008.0, 238.0),
             )),
             Self::TreePicked => {
                 let file = |path: &str| TreeTarget {
@@ -3054,10 +3700,38 @@ impl Shot {
                         .tree_row_picked(file(".env"), Choosing::Toggle)
                         .tree_row_picked(file("Cargo.toml"), Choosing::Range)
                         .tree_row_picked(file("README.md"), Choosing::Toggle)
-                        .with_tree_menu(file("README.md"), (1000.0, 250.0)),
+                        .with_tree_menu(file("README.md"), (1008.0, 238.0)),
                 )
             }
-            Self::Naming => Screen::Workspace(files().after(TREE_NEW_FOLDER)),
+            Self::TreeDragging => {
+                let file = |path: &str| TreeTarget {
+                    path: path.to_owned(),
+                    folder: false,
+                };
+                let docs = TreeTarget {
+                    path: "docs".to_owned(),
+                    folder: true,
+                };
+                Screen::Workspace(
+                    files()
+                        .tree_row_picked(file("Cargo.toml"), Choosing::Toggle)
+                        .tree_row_picked(file("README.md"), Choosing::Toggle)
+                        .tree_dragged(file("README.md"), Some(docs), (1040.0, 150.0)),
+                )
+            }
+            Self::TreeHovered => {
+                let mut state = files();
+                state.git.tree_selected = Some(TreeTarget {
+                    path: "README.md".to_owned(),
+                    folder: false,
+                });
+                Screen::Workspace(
+                    state
+                        .tree_shortcut(pm_components::tree_actions::TreeShortcut::Cut)
+                        .tree_hovered(Some(TreeTarget::root()), (1040.0, 500.0)),
+                )
+            }
+            Self::Naming => Screen::Workspace(files().handle(Event::Tree(TreeEvent::TreeNewFolder))),
             Self::Discarding => Screen::Workspace(picked().asked(Prompt::Discard(vec![0, 2]))),
             Self::Branching => Screen::Workspace(branching()),
             Self::Reading => Screen::Workspace(reading()),
@@ -3079,39 +3753,40 @@ impl Shot {
                 let mut state = overview();
                 let path = state.review_session().unwrap().changes[0].path.clone();
                 state.closed_diffs.insert(path);
-                Screen::Workspace(state.after(FocusId(pm_components::state::FILE_BASE)))
+                Screen::Workspace(state.handle(Event::Diff(DiffEvent::ChangedFile(0))))
             }
             Self::OverviewChangeMenu => {
-                Screen::Workspace(overview().with_change_menu(0, (1000.0, 250.0)))
+                Screen::Workspace(overview().with_change_menu(0, (1008.0, 238.0)))
             }
             Self::Resized => {
-                let mut state = terminal();
-                state.sidebar_width = 360.0;
-                state.review_width = 300.0;
-                state.terminal_height = 400.0;
+                let state = terminal();
+                state.sizes.sidebar_width.set(360.0);
+                state.sizes.review_width.set(300.0);
+                state.sizes.terminal_height.set(400.0);
                 Screen::Workspace(state)
             }
             Self::TerminalMenu => {
                 let mut state = terminal();
                 state.select_in_terminal((1, 0), (2, 20));
-                Screen::Workspace(state.with_terminal_menu((420.0, 560.0)))
+                Screen::Workspace(state.with_terminal_menu((428.0, 556.0)))
             }
             Self::BrowserMenu => {
                 let mut state = workspace_sample();
                 state.open_browser("http://localhost:5173");
-                Screen::Workspace(state.with_browser_menu((420.0, 120.0)))
+                Screen::Workspace(state.with_browser_menu((428.0, 116.0)))
             }
             Self::BrowserFind(narrow) => {
-                let mut state = browser_finding(false);
+                let state = browser_finding(false);
                 if narrow {
-                    state.sidebar_width = 360.0;
-                    state.review_width = 520.0;
+                    state.sizes.sidebar_width.set(360.0);
+                    state.sizes.review_width.set(520.0);
                 }
                 Screen::Workspace(state)
             }
             Self::BrowserFindTools => Screen::Workspace(browser_finding(true)),
             Self::BrowserTabs(many) => Screen::Workspace(browser_tabs(many)),
             Self::BrowserSessions => Screen::Workspace(browser_sessions()),
+            Self::BrowserPinned(menu) => Screen::Workspace(browser_pinned(menu)),
             Self::BrowserInput => Screen::Workspace(browser_input()),
             Self::BrowserClear => {
                 let mut state = browser_finding(false);
@@ -3163,6 +3838,110 @@ impl Shot {
                 }
                 Screen::Workspace(state)
             }
+            Self::BrowserDialog => {
+                let mut state = workspace_sample();
+                state.open_browser("https://example.com/signup");
+                if let Some(id) = state.browser.as_ref().map(|browser| browser.active_id()) {
+                    state.browser_dialog_opened(
+                        id,
+                        7,
+                        pm_components::browser_chrome::DialogKind::Prompt,
+                        "What should we call your workspace?",
+                        "My workspace",
+                        "example.com",
+                    );
+                    state.browser_hovered(id, "https://example.com/terms-of-service");
+                    state.browser_audio(id, true, false);
+                }
+                Screen::Workspace(state)
+            }
+            Self::BrowserPrivacy => {
+                use pm_components::browser_privacy::{LoginChoices, PasswordAsk};
+                let mut state = workspace_sample();
+                state.open_browser("https://accounts.example.com/sign-in");
+                let tab = state.browser.as_ref().map_or(0, |browser| browser.active_id());
+                state.browser_blocking(tab, true, 14);
+                state.browser_password_offered(
+                    tab,
+                    Some(PasswordAsk {
+                        id: 3,
+                        origin: "https://accounts.example.com".to_owned(),
+                        username: "ada@example.com".to_owned(),
+                        update: false,
+                    }),
+                    0,
+                );
+                state.browser_login_field(
+                    tab,
+                    Some(LoginChoices {
+                        x: 48.0,
+                        y: 120.0,
+                        width: 280.0,
+                        height: 32.0,
+                        usernames: vec!["ada@example.com".to_owned(), "grace@example.com".to_owned()],
+                    }),
+                );
+                Screen::Workspace(state)
+            }
+            Self::BrowserDownloads => {
+                use pm_components::browser_chrome::{DownloadEntry, DownloadStatus};
+                let mut state = workspace_sample();
+                state.open_browser("https://example.com/releases");
+                let tab = state.browser.as_ref().map_or(0, |browser| browser.active_id());
+                for (id, name, received, total, status) in [
+                    (1, "dataset.csv", 512_000, 512_000, DownloadStatus::Failed),
+                    (2, "quarterly-report.pdf", 2_400_000, 2_400_000, DownloadStatus::Finished),
+                    (3, "toolkit-1.4.2.tar.gz", 12_300_000, 48_000_000, DownloadStatus::Running),
+                ] {
+                    state.browser_download(DownloadEntry {
+                        id,
+                        tab,
+                        name: name.to_owned(),
+                        received,
+                        total,
+                        status,
+                    });
+                }
+                Screen::Workspace(state)
+            }
+            Self::BrowserPrimaryCreate | Self::BrowserPrimaryUnlock => {
+                use pm_components::browser_privacy::PrimaryAsk;
+                let mut state = workspace_sample();
+                state.open_browser("https://accounts.example.com/sign-in");
+                let tab = state.browser.as_ref().map_or(0, |browser| browser.active_id());
+                let create = matches!(self, Self::BrowserPrimaryCreate);
+                let problem = if create { "" } else { "That is not the primary password." };
+                let ask = PrimaryAsk::new(create, "https://accounts.example.com", problem);
+                ask.password.set_text("hunter22");
+                state.browser_primary_asked(tab, Some(ask));
+                Screen::Workspace(state)
+            }
+            Self::BrowserSteps => Screen::Workspace(browser_steps()),
+            Self::BrowserRecipes => Screen::Workspace(browser_recipes()),
+            Self::BrowserReader => {
+                let mut state = workspace_sample();
+                state.open_browser("https://example.com/blog/the-long-walk");
+                let tab = state.browser.as_ref().map_or(0, |browser| browser.active_id());
+                state.browser_readable(tab, true);
+                state.browser_reading(tab, true);
+                Screen::Workspace(state)
+            }
+            Self::BrowserPageMenu => {
+                let mut state = workspace_sample();
+                state.open_browser("https://example.com/docs");
+                let tab = state.browser.as_ref().map_or(0, |browser| browser.active_id());
+                Screen::Workspace(state.with_page_menu(
+                    tab,
+                    pm_components::browser_chrome::PageMenu {
+                        x: 200,
+                        y: 120,
+                        link: "https://example.com/docs/getting-started".to_owned(),
+                        can_back: true,
+                        ..Default::default()
+                    },
+                    (428.0, 116.0),
+                ))
+            }
             Self::TerminalComposing => {
                 let mut state = terminal();
                 state.compose_in_terminal("¨");
@@ -3170,20 +3949,19 @@ impl Shot {
             }
             Self::Composing => Screen::Workspace(
                 welcome()
-                    .edited(PROMPT, Edit::Paste("Varför försvinner sm".to_owned()))
-                    .edited(PROMPT, Edit::Compose("¨".to_owned())),
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("Varför försvinner sm") })),
             ),
             Self::DevContainer => Screen::Workspace(
                 welcome()
                     .with_devcontainer(0, true)
                     .with_branches(0, vec!["main".to_owned(), "next".to_owned()])
-                    .after(LOCATION)
-                    .after(FocusId(pm_components::state::PLACE_BASE + 2)),
+                    .handle(Event::Composer(ComposerEvent::Location))
+                    .handle(Event::Composer(ComposerEvent::DevContainer)),
             ),
             Self::New => Screen::Workspace(WorkspaceState::new(&projects())),
             Self::Empty => Screen::default(),
             Self::History | Self::HistoryScrolled => {
-                let mut state = workspace().after(HISTORY);
+                let mut state = workspace().handle(Event::Sidebar(SidebarEvent::History));
                 let template = state.sessions[0].clone();
                 let now = pm_components::age::now();
                 for index in 0..36 {
@@ -3194,15 +3972,60 @@ impl Shot {
                     state.sessions.push(session);
                 }
                 if self == Self::HistoryScrolled {
-                    state.history_scroll = f32::MAX;
+                    state.history_scroll.scroll_to_end();
                 }
                 Screen::Workspace(state)
             }
             Self::ProjectMenu => {
-                Screen::Workspace(workspace().with_project_menu(1, (236.0, 250.0)))
+                Screen::Workspace(workspace().with_project_menu(1, None))
             }
             Self::Dragging => Screen::Workspace(workspace().dragged_over(0, 2, (150.0, 470.0))),
             Self::Welcome => Screen::Workspace(welcome()),
+            Self::WelcomeHidden => Screen::Workspace(hiding_local_agents(welcome())),
+            Self::ChatNew => Screen::Workspace(chat_new()),
+            Self::Chats => Screen::Workspace(chats()),
+            Self::ChatsHistory => Screen::Workspace(chats().handle(Event::Sidebar(SidebarEvent::History))),
+            Self::ChatContinue => {
+                let state = chats().handle(Event::Chat(ChatEvent::Continue));
+                let project = state.continue_project().unwrap_or(0);
+                Screen::Workspace(state.with_branches(
+                    project,
+                    vec![
+                        "main".to_owned(),
+                        "next".to_owned(),
+                        "task/231-titles".to_owned(),
+                    ],
+                ))
+            }
+            Self::ChatMenu => {
+                let state = chats();
+                let open = state.open_chats()[0];
+                Screen::Workspace(state.with_session_menu(open, (244.0, 238.0)))
+            }
+            Self::SettingsAccountsKey => {
+                let state = welcome();
+                let openrouter = state.agent_position("openrouter").unwrap_or_default();
+                Screen::Workspace(
+                    state
+                        .handle(Event::Sidebar(SidebarEvent::Settings))
+                        .handle(Event::pressing(Section::AgentServers.id()))
+                        .handle(Event::pressing(pm_components::settings_agents::key_set_id(openrouter)
+                                .unwrap_or(Target::Sidebar(SidebarEvent::Settings))))
+                        .scrolled_settings(420.0, 420.0),
+                )
+            }
+            Self::SettingsAccountsCloud(_) => Screen::Workspace(
+                welcome()
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::AgentServers.id()))
+                    .scrolled_settings(100_000.0, 100_000.0),
+            ),
+            Self::SettingsAccountsHidden => Screen::Workspace(
+                hiding_local_agents(welcome())
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::AgentServers.id()))
+                    .scrolled_settings(420.0, 420.0),
+            ),
             Self::WelcomeTerminal => Screen::Workspace(with_shell(welcome())),
             Self::Panes => Screen::Workspace(
                 code()
@@ -3210,65 +4033,52 @@ impl Shot {
                     .pane_dropped()
                     .pane_dragged(Item::Diff, Some((0, Side::Bottom)), (0.0, 0.0))
                     .pane_dropped()
-                    .after(TAB_CHAT),
+                    .handle(Event::Chat(ChatEvent::TabChat)),
             ),
-            Self::PaneSplit => Screen::Workspace(code().after(SPLIT_RIGHT)),
+            Self::PaneSplit => Screen::Workspace(code().handle(Event::Window(WindowEvent::SplitRight))),
             Self::PaneSplitFile => {
-                let mut state = code().after(SPLIT_RIGHT);
+                let mut state = code().handle(Event::Window(WindowEvent::SplitRight));
                 state.open_viewer("README.md".to_owned(), false);
                 Screen::Workspace(state)
             }
-            Self::PaneMenu => Screen::Workspace(code().with_pane_menu((690.0, 44.0))),
+            Self::PaneMenu => Screen::Workspace(code().with_pane_menu()),
             Self::PanesDragging => Screen::Workspace(code().pane_dragged(
                 code_item(),
                 Some((0, Side::Right)),
                 (900.0, 420.0),
             )),
-            Self::Wrapped => Screen::Workspace(welcome().edited(
-                PROMPT,
-                Edit::Paste(
-                    "Why does the sidebar lose its scroll position whenever a project is added, and what would it take to keep it where the reader left it? Start with the state that stores the offset.\nThen write the fix.".to_owned(),
-                ),
-            )),
+            Self::Wrapped => Screen::Workspace(welcome().handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("Why does the sidebar lose its scroll position whenever a project is added, and what would it take to keep it where the reader left it? Start with the state that stores the offset.\nThen write the fix.") }))),
             Self::Slashed => Screen::Workspace(
                 welcome()
-                    .edited(PROMPT, Edit::Paste("/c".to_owned()))
-                    .after(FocusId(4401)),
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("/c") }))
+                    .handle(Event::Composer(ComposerEvent::Slash(1))),
             ),
-            Self::DollarScrolled => {
-                let mut state = welcome().after(FocusId(AGENT_BASE + 1));
-                state.sync_context();
-                let skills = (1..=14)
+            Self::SlashScrolled => {
+                let mut state = welcome();
+                state.agent_commands[0] = (1..=14)
                     .map(|number| Slash {
                         name: format!("skill-{number:02}"),
                         description: format!("Description of the skill numbered {number}"),
                     })
                     .collect();
-                state = state
-                    .with_skills(1, 0, skills, Default::default())
-                    .after(pm_components::state::SKILL_BUTTON);
+                state = state.handle(Event::Composer(ComposerEvent::SlashButton));
                 for _ in 0..13 {
                     state = state.slash_moved(1);
                 }
                 Screen::Workspace(state)
             }
-            Self::Dollar | Self::DollarSession => {
-                let mut state = if matches!(self, Self::DollarSession) {
-                    let mut state = WorkspaceState::sample();
-                    state.sessions[0].agent = 1;
-                    state
-                } else {
-                    welcome().after(FocusId(AGENT_BASE + 1))
-                };
-                state.sync_context();
-                state = state.with_skills(1, 0, vec![
-                    Slash { name: "review".to_owned(), description: "Review the changes in this project".to_owned() },
-                    Slash { name: "release-notes".to_owned(), description: "Write release notes from recent commits".to_owned() },
-                ], Default::default());
-                Screen::Workspace(state.after(pm_components::state::SKILL_BUTTON))
+            Self::SlashSession => {
+                let mut state = WorkspaceState::sample();
+                state.sessions[0].commands = claude_discovery().commands;
+                Screen::Workspace(state.handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("/") })))
             }
             Self::Scrolling => {
-                Screen::Workspace(welcome().after(FocusId(4200)).scrolled_menu(1000.0, 1000.0))
+                Screen::Workspace(scrolled(
+                    welcome().handle(Event::Composer(ComposerEvent::SettingChip(0))),
+                    |held| &held.menu_scroll,
+                    1000.0,
+                    1000.0,
+                ))
             }
             Self::Placing => {
                 let here = std::env::current_dir().unwrap_or_default();
@@ -3278,18 +4088,20 @@ impl Shot {
                 Screen::Workspace(
                     WorkspaceState::new(&projects)
                         .with_discovery(0, claude_discovery())
-                        .after(FocusId(4250)),
+                        .handle(Event::Composer(ComposerEvent::Location)),
                 )
             }
             Self::Live => Screen::Workspace(live(Turn::Finished)),
             Self::Asking => Screen::Workspace(live(Turn::Asking)),
             Self::AskingCommand => Screen::Workspace(live(Turn::Command)),
+            Self::Trust => Screen::Workspace(trusting(Standing::Unknown)),
+            Self::TrustChanged => Screen::Workspace(trusting(Standing::Changed)),
             Self::Answered => {
                 let state = live(Turn::Working);
                 let session = state.open_index().unwrap();
                 let state = state.heard(
                     session,
-                    Event::Answered(vec![
+                    HarnessEvent::Answered(vec![
                         (
                             "If a duck wore pants, how would it wear them?".to_owned(),
                             Some("Something else".to_owned()),
@@ -3303,21 +4115,95 @@ impl Shot {
                 );
                 Screen::Workspace(state.heard(
                     session,
-                    Event::Said("Thanks, going with that.".to_owned()),
+                    HarnessEvent::Said("Thanks, going with that.".to_owned()),
                 ))
             }
             Self::Inquiring => Screen::Workspace(live(Turn::Inquiring)),
-            Self::Hooks => Screen::Workspace(hooks_held()),
-            Self::HooksReview => Screen::Workspace(hooks_held().after(HOOKS_REVIEW)),
-            Self::Background => Screen::Workspace(live(Turn::Background)),
+            Self::ExhibitDiagram => {
+                Screen::Workspace(exhibited(pm_harness::ExhibitKind::Diagram, true))
+            }
+            Self::ExhibitPrototype => {
+                Screen::Workspace(exhibited(pm_harness::ExhibitKind::Prototype, true))
+            }
+            Self::ExhibitPrototypeMissing => Screen::Workspace(without_browser_helper(
+                exhibited(pm_harness::ExhibitKind::Prototype, false),
+            )),
+            Self::ExhibitPrototypeOutdated => Screen::Workspace(with_outdated_browser_helper(
+                exhibited(pm_harness::ExhibitKind::Prototype, false),
+            )),
+            Self::ExhibitPrototypeFailed => {
+                let mut state = exhibited(pm_harness::ExhibitKind::Prototype, false);
+                state.window.general.embedded_browser = true;
+                state.set_browser_helper(pm_components::exhibit::Helper {
+                    supported: true,
+                    installed: true,
+                    ..pm_components::exhibit::Helper::default()
+                });
+                let asked = state.take_preview_requests();
+                Screen::Workspace(asked.into_iter().fold(state, |state, request| {
+                    state.with_figure(
+                        request.key,
+                        Err(pm_browser::render::NO_ANSWER.to_owned()),
+                    )
+                }))
+            }
+            Self::InquiringMockupsMissing => {
+                Screen::Workspace(without_browser_helper(inquiring_mockups(false)))
+            }
+            Self::InquiringMockups(narrow) => {
+                let mut state = inquiring_mockups(true);
+                state.review = !narrow && state.review;
+                Screen::Workspace(state)
+            }
+            Self::Background | Self::Floating => Screen::Workspace(live(Turn::Background)),
             Self::Agents => {
-                Screen::Workspace(live(Turn::Background).after(FocusId(SUBAGENTS_CHIP.0)))
+                Screen::Workspace(live(Turn::Background).handle(Event::Chat(ChatEvent::SubagentsChip)))
+            }
+            Self::Shells => {
+                Screen::Workspace(live(Turn::Background).handle(Event::Chat(ChatEvent::ShellsChip)))
+            }
+            Self::AgentsStoppable => {
+                let mut state = live(Turn::Background);
+                let session = state.open_index().unwrap();
+                let working: Vec<String> = state.sessions[session]
+                    .subagents()
+                    .into_iter()
+                    .filter(|(_, _, tool)| tool.is_working_agent())
+                    .map(|(_, _, tool)| tool.id.clone())
+                    .collect();
+                for id in working {
+                    state = state.heard(
+                        session,
+                        HarnessEvent::Subagent(pm_harness::Subagent {
+                            id: id.clone(),
+                            call: id,
+                            agent: "scout".to_owned(),
+                            label: "Look".to_owned(),
+                            model: Some("claude-haiku-4-5".to_owned()),
+                            category: Some("quick".to_owned()),
+                            background: true,
+                            state: pm_harness::SubagentState::Running,
+                            spent: Some(pm_harness::SubagentSpend {
+                                requests: 4,
+                                input: 18_400,
+                                output: 2_100,
+                                cache_read: 12_000,
+                                cache_write: 3_000,
+                                cost: Some(42_300),
+                            }),
+                        }),
+                    );
+                }
+                Screen::Workspace(state.handle(Event::Chat(ChatEvent::SubagentsChip)))
+            }
+            Self::AgentsWorktrees => {
+                Screen::Workspace(live(Turn::Isolated).handle(Event::Chat(ChatEvent::SubagentsChip)))
             }
             Self::AgentsExpanded | Self::AgentsScrolled => {
                 let mut state = live(Turn::Background);
                 let session = state.open_index().unwrap();
                 for index in 0..40 {
-                    state = state.heard(session, Event::Tool(Tool {
+                    state = state.heard(session, HarnessEvent::Tool(Tool {
                         parent: Some("a1".to_owned()),
                         id: format!("many-{index}"),
                         title: Some("Grep".to_owned()),
@@ -3327,41 +4213,136 @@ impl Shot {
                         diff: None,
                         output: None,
                         agent: None,
+                        worktree: None,
                     }));
                 }
                 let (reply, position, _) = state.sessions[session].subagents().into_iter()
                     .find(|(_, _, tool)| tool.id == "a1").unwrap();
-                state = state.after(SUBAGENTS_CHIP).after(FocusId(pm_components::state::STEP_BASE + (reply * 1000 + position) as u64));
+                state = state.handle(Event::Chat(ChatEvent::SubagentsChip)).handle(Event::Chat(ChatEvent::Step { message: reply, position }));
                 if matches!(self, Self::AgentsScrolled) {
-                    state.subagents_scroll = 10000.0;
+                    state.subagents_scroll.jump_to(10000.0);
                 }
                 Screen::Workspace(state)
             }
-            Self::Usage => Screen::Workspace(
-                live(Turn::Finished)
+            Self::Usage => {
+                let state = live(Turn::Finished);
+                let last = state.sessions.len() - 1;
+                Screen::Workspace(
+                state
                     .heard(
-                        0,
-                        Event::Used(pm_acp::Usage {
+                        last,
+                        HarnessEvent::Used(pm_harness::Usage {
                             used: 84_000,
                             size: 200_000,
+                            written: 0,
                         }),
                     )
-            ),
+                    .heard(
+                        last,
+                        HarnessEvent::Spent(pm_harness::Spent {
+                            models: vec![
+                                pm_harness::ModelSpend {
+                                    model: "claude-opus-4-5".to_owned(),
+                                    requests: 14,
+                                    input: 2_100,
+                                    output: 9_400,
+                                    cache_read: 1_180_000,
+                                    cache_write: 96_000,
+                                    cost: Some(1_435_500),
+                                    missed: 310_000,
+                                },
+                                pm_harness::ModelSpend {
+                                    model: "claude-haiku-4-5".to_owned(),
+                                    requests: 6,
+                                    input: 41_000,
+                                    output: 3_200,
+                                    cache_read: 0,
+                                    cache_write: 0,
+                                    cost: Some(57_000),
+                                    missed: 0,
+                                },
+                            ],
+                        }),
+                    )
+                    .heard(
+                        last,
+                        HarnessEvent::Limits(pm_harness::Allowance(pm_harness::Limits {
+                            provider: "claude".to_owned(),
+                            plan: None,
+                            fetched_at_ms: 0,
+                            limits: vec![
+                                {
+                                    let mut limit = pm_harness::Limit::new("5 hour");
+                                    limit.window = Some("5h".to_owned());
+                                    limit.used_fraction = Some(0.15);
+                                    limit.resets_at_ms = Some(3 * 3_600_000);
+                                    limit
+                                },
+                                {
+                                    let mut limit = pm_harness::Limit::new("7 day");
+                                    limit.window = Some("7d".to_owned());
+                                    limit.used_fraction = Some(0.3);
+                                    limit.resets_at_ms = Some(2 * 86_400_000);
+                                    limit
+                                },
+                            ],
+                        })),
+                    )
+            )
+            }
+            Self::Goal => Screen::Workspace(goal()),
+            Self::GoalMenu => Screen::Workspace(goal().handle(Event::Composer(ComposerEvent::GoalChip))),
+            Self::Aside => Screen::Workspace(aside()),
+            Self::Allowances => {
+                let used = |five: f64, week: f64| {
+                    let window = |label: &str, name: &str, fraction: f64| {
+                        let mut limit = pm_harness::Limit::new(label);
+                        limit.window = Some(name.to_owned());
+                        limit.used_fraction = Some(fraction);
+                        limit
+                    };
+                    Some(pm_harness::Limits {
+                        provider: "claude".to_owned(),
+                        plan: None,
+                        fetched_at_ms: 0,
+                        limits: vec![window("5 hour", "5h", five), window("7 day", "7d", week)],
+                    })
+                };
+                Screen::Workspace(
+                    WorkspaceState::new(&projects())
+                        .with_allowance(0, None, used(0.15, 0.3))
+                        .with_allowance(1, None, used(0.62, 0.8)),
+                )
+            }
             Self::Queued => Screen::Workspace(queued()),
             Self::QueuedLong => Screen::Workspace(queued_long()),
+            Self::QueuedHuge => Screen::Workspace(queued_huge()),
+            Self::QueuedElements => Screen::Workspace(queued_elements()),
             Self::QueuedEditing => Screen::Workspace(
-                queued_long().after(FocusId(pm_components::queued::EDIT_QUEUED_BASE)),
+                queued_long().handle(Event::Chat(ChatEvent::EditQueued(0))),
             ),
             Self::Kept => Screen::Workspace(kept()),
             Self::LongLine => Screen::Workspace(long_line()),
-            Self::Restoring => Screen::Workspace(kept().after(FocusId(RESTORE_BASE))),
-            Self::Picking => Screen::Workspace(welcome().after(FocusId(4200))),
+            Self::Restored => Screen::Workspace(restored()),
+            Self::RestoredTop => Screen::Workspace(scrolled(restored(), |held| held.chat_list.scroll(), 2000.0, 2000.0)),
+            Self::Restoring => Screen::Workspace(kept().handle(Event::Chat(ChatEvent::Restore(0)))),
+            Self::TurnChanges => Screen::Workspace(turn_changes()),
+            Self::Picking => Screen::Workspace(welcome().handle(Event::Composer(ComposerEvent::SettingChip(0)))),
+            Self::ManyModels => Screen::Workspace(many_models().handle(Event::Composer(ComposerEvent::SettingChip(0)))),
+            Self::ModelsFiltered => Screen::Workspace(
+                many_models()
+                    .handle(Event::Composer(ComposerEvent::SettingChip(0)))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::MenuFilter), text: String::from("gpt") })),
+            ),
             Self::Expanded => {
                 load_installed_grammar("rust");
                 Screen::Workspace(
-                    [201_000, 201_004, 201_005]
-                        .into_iter()
-                        .fold(live(Turn::Finished), |state, id| state.after(FocusId(id))),
+                    [0, 4, 5].into_iter().fold(live(Turn::Finished), |state, position| {
+                        state.handle(Event::Chat(ChatEvent::Step {
+                            message: 1,
+                            position,
+                        }))
+                    }),
                 )
             }
             Self::Attached => Screen::Workspace(
@@ -3377,8 +4358,8 @@ impl Shot {
             }
             Self::PaneBrowser => Screen::Workspace(
                 code()
-                    .after(SPLIT_RIGHT)
-                    .after(FocusId(pm_components::panes::PANE_PUT_BASE + 5 + 4)),
+                    .handle(Event::Window(WindowEvent::SplitRight))
+                    .handle(Event::Window(WindowEvent::PanePut { pane: 1, put: 4 })),
             ),
             Self::SplitStarted => {
                 let mut state = welcome();
@@ -3386,18 +4367,18 @@ impl Shot {
                 let state = state
                     .pane_dragged(Item::Browser, Some((0, Side::Right)), (0.0, 0.0))
                     .pane_dropped()
-                    .edited(PROMPT, Edit::Paste("hello".to_owned()))
-                    .after(SEND);
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("hello") }))
+                    .handle(Event::Composer(ComposerEvent::Send));
                 Screen::Workspace(state)
             }
             Self::StartedHandedOver => {
                 let mut state = with_shell(welcome());
                 state.open_browser("http://localhost:5173");
                 let mut state = state
-                    .edited(PROMPT, Edit::Paste("Fix the header".to_owned()))
-                    .after(SEND);
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("Fix the header") }))
+                    .handle(Event::Composer(ComposerEvent::Send));
                 state.rescope_browser();
-                Screen::Workspace(state.after(pm_components::browser::TAB_BROWSER))
+                Screen::Workspace(state.handle(Event::Browser(BrowserEvent::TabBrowser)))
             }
             Self::ElementsSent => {
                 let mut state = workspace_sample();
@@ -3412,7 +4393,7 @@ impl Shot {
                         pm_components::elements::message(&elements)
                     );
                 }
-                state.chat_back = 1.0e6;
+                state.chat_list.scroll().jump_to(1.0e6);
                 Screen::Workspace(state)
             }
             Self::Captures => Screen::Workspace(held_captures()),
@@ -3429,7 +4410,7 @@ impl Shot {
             Self::CaptureMenu => {
                 let mut state = workspace_sample();
                 state.open_browser("http://localhost:5173");
-                Screen::Workspace(state.with_browser_capture_menu((420.0, 60.0)))
+                Screen::Workspace(state.with_browser_capture_menu())
             }
             Self::CapturesSent => {
                 let mut state = workspace_sample();
@@ -3444,30 +4425,36 @@ impl Shot {
                         pm_components::captures::message(&captures)
                     );
                 }
-                state.chat_back = 1.0e6;
+                state.chat_list.scroll().jump_to(1.0e6);
                 Screen::Workspace(state)
             }
             Self::ElementScrolled => {
                 let mut state = picked_elements();
                 state.picker = Some(pm_components::state::Picker::Element(0));
-                state.menu_scroll = 330.0;
+                state.menu_scroll.jump_to(330.0);
                 Screen::Workspace(state)
             }
             Self::Missing => {
-                Screen::Workspace(welcome().edited(PROMPT, Edit::Paste("@zzzzqq".to_owned())))
+                Screen::Workspace(welcome().handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("@zzzzqq") })))
             }
             Self::SettingsOrigins(narrow) => {
                 let state = browser_settings_sample(Section::Browser);
                 Screen::Workspace(state.scrolled_settings(if narrow { 900.0 } else { 420.0 }, 2000.0))
             }
+            Self::SettingsPage(Section::Orchestration, _) => {
+                Screen::Workspace(orchestration_sample(true))
+            }
+            Self::SettingsPage(Section::Usage, _) => Screen::Workspace(usage_sample()),
             Self::SettingsPage(section, _) => Screen::Workspace(browser_settings_sample(section)),
             Self::SettingsSearch(_) => Screen::Workspace(
-                settings_sample().edited(SETTINGS_FIND, Edit::Paste("font".to_owned())),
+                settings_sample().handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::SettingsFind), text: String::from("font") })),
             ),
             Self::SettingsPicker(narrow) => Screen::Workspace(
                 settings_sample()
-                    .after(Section::Appearance.id())
-                    .after(SettingsCatalogue::CodeFont.id(OPEN_LIST))
+                    .handle(Event::pressing(Section::Appearance.id()))
+                    .handle(Event::pressing(SettingsCatalogue::CodeFont
+                            .id(OPEN_LIST)
+                            .unwrap_or(Target::Settings(SettingsEvent::SettingsFind))))
                     .scrolled_settings(if narrow { 560.0 } else { 0.0 }, 2000.0),
             ),
             Self::SettingsCompact(_) => {
@@ -3478,21 +4465,73 @@ impl Shot {
                 Screen::Workspace(
                     state
                         .with_window_settings(window)
-                        .after(Section::Appearance.id()),
+                        .handle(Event::pressing(Section::Appearance.id())),
                 )
             }
             Self::SettingsMachine(narrow) => Screen::Workspace(
                 settings_sample()
-                    .after(Section::Servers.id())
-                    .after(MACHINE_ADD)
-                    .edited(MACHINE_NAME, Edit::Paste("Lab".to_owned()))
-                    .edited(MACHINE_ADDRESS, Edit::Paste("100.64.0.9:6868".to_owned()))
+                    .handle(Event::pressing(Section::Servers.id()))
+                    .handle(Event::Settings(SettingsEvent::MachineAdd))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::MachineName), text: String::from("Lab") }))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::MachineAddress), text: String::from("100.64.0.9:6868") }))
                     .scrolled_settings(if narrow { 300.0 } else { 0.0 }, 2000.0),
             ),
+            Self::SettingsDraft(narrow) => Screen::Workspace(
+                browser_settings_sample(Section::Skills)
+                    .handle(Event::Settings(SettingsEvent::DraftNew))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::DraftName), text: String::from("ship-it") }))
+                    .handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::DraftDescription), text: String::from("Tags a release once CI is green on every OS") }))
+                    .handle(Event::pressing(pm_components::settings_drafts::draft_scope(
+                            pm_protocol::library::Scope::User,
+                        )
+                        .unwrap_or(Target::Settings(SettingsEvent::DraftNew))))
+                    .scrolled_settings(if narrow { 260.0 } else { 0.0 }, 2000.0),
+            ),
+            Self::SettingsModelServers(narrow) => Screen::Workspace(
+                welcome()
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::ModelServers.id()))
+                    .with_model_servers(model_servers())
+                    .handle(Event::pressing(pm_components::settings_rows::MODEL_SERVER_EDITS.at(1)))
+                    .handle(Event::Settings(SettingsEvent::ModelFind))
+                    .with_found_models(
+                        0,
+                        Ok([
+                            "qwen3-coder-30b",
+                            "gpt-oss-120b",
+                            "devstral-3",
+                            "glm-5.3-air",
+                            "llama-5-70b",
+                        ]
+                        .map(str::to_owned)
+                        .to_vec()),
+                    )
+                    .handle(Event::pressing(pm_components::settings_rows::FOUND_MODEL_PICKS.at(0)))
+                    .handle(Event::pressing(pm_components::settings_rows::FOUND_MODEL_PICKS.at(2)))
+                    .scrolled_settings(if narrow { 520.0 } else { 220.0 }, 2000.0),
+            ),
+            Self::SettingsModelSlots(_) => Screen::Workspace(
+                welcome()
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::ModelSlots.id()))
+                    .with_model_slots(model_slots())
+                    .scrolled_settings(0.0, 2000.0),
+            ),
+            Self::SettingsOrchestrationOpen(narrow) => Screen::Workspace(
+                orchestration_sample(false)
+                    .handle(Event::pressing(pm_components::settings_slots::card_id(7).unwrap_or(Target::Settings(SettingsEvent::SettingsFind))))
+                    .scrolled_settings(if narrow { 400.0 } else { 150.0 }, 4000.0),
+            ),
+            Self::Orchestrating => {
+                Screen::Workspace(welcome().handle(Event::Composer(ComposerEvent::Orchestrate)))
+            }
+            Self::ModelFallback => Screen::Workspace(model_fallback()),
+            Self::SharedCheckout => Screen::Workspace(shared_checkout()),
+            Self::ServerModels => Screen::Workspace(server_models().handle(Event::Composer(ComposerEvent::SettingChip(0)))),
             Self::SettingsMcp => Screen::Workspace(
                 welcome()
-                    .after(SETTINGS)
-                    .after(Section::McpServers.id())
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::McpServers.id()))
                     .with_mcp_servers(vec![pm_protocol::McpServer {
                         name: "context7".to_owned(),
                         target: "https://mcp.context7.com/mcp".to_owned(),
@@ -3509,53 +4548,64 @@ impl Shot {
                             tool_listing("GitHub", "github", "https://api.githubcopilot.com/mcp/"),
                         ]),
                     )
-                    .with_settings_menu(0, (711.0, 357.0)),
+                    .with_settings_menu(0),
             ),
             Self::SettingsForm => Screen::Workspace(
                 welcome()
-                    .after(SETTINGS)
-                    .after(Section::AgentServers.id())
-                    .after(SETTINGS_ADD),
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::AgentServers.id()))
+                    .handle(Event::Settings(SettingsEvent::SettingsAdd)),
             ),
-            Self::SettingsAccounts(_) => {
+            Self::SettingsAccounts(_) | Self::SettingsAccountsScrolled => {
                 let agent = welcome().agent_id_at(0).unwrap_or_default();
-                Screen::Workspace(
-                    welcome()
-                        .after(SETTINGS)
-                        .after(Section::AgentServers.id())
-                        .with_accounts(
-                            vec![
-                                (agent.clone(), "a1".to_owned(), "work@example.com".to_owned()),
-                                (agent.clone(), "a2".to_owned(), "Account 2".to_owned()),
-                            ],
-                            vec![(agent, "a1".to_owned())],
-                        ),
-                )
+                let state = welcome()
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::AgentServers.id()))
+                    .with_accounts(
+                        vec![
+                            (agent.clone(), "a1".to_owned(), "work@example.com".to_owned()),
+                            (agent.clone(), "a2".to_owned(), "Account 2".to_owned()),
+                        ],
+                        vec![(agent, "a1".to_owned())],
+                        Vec::new(),
+                    )
+                    .with_identity(
+                        0,
+                        Some("me@example.com".to_owned()),
+                        Some("work@example.com".to_owned()),
+                        Some("a1".to_owned()),
+                    )
+                    .with_identity(0, Some("me@example.com".to_owned()), None, Some("a2".to_owned()));
+                Screen::Workspace(if matches!(self, Self::SettingsAccountsScrolled) {
+                    state.scrolled_settings(420.0, 420.0)
+                } else {
+                    state
+                })
             }
-            Self::Adding => Screen::Workspace(welcome().after(ADD_PROJECT)),
-            Self::Loading => Screen::Workspace(welcome().after(ADD_PROJECT).after(ADDER_CLONE)),
+            Self::Adding => Screen::Workspace(welcome().handle(Event::Sidebar(SidebarEvent::AddProject))),
+            Self::Loading => Screen::Workspace(welcome().handle(Event::Sidebar(SidebarEvent::AddProject)).handle(Event::Dialog(DialogEvent::AdderClone))),
             Self::Owning => Screen::Workspace(
                 welcome()
-                    .after(ADD_PROJECT)
-                    .after(ADDER_CLONE)
+                    .handle(Event::Sidebar(SidebarEvent::AddProject))
+                    .handle(Event::Dialog(DialogEvent::AdderClone))
                     .with_owners(Ok(owners())),
             ),
             Self::Folders => Screen::Workspace(
                 welcome()
-                    .after(ADD_PROJECT)
-                    .after(ADDER_BROWSE)
+                    .handle(Event::Sidebar(SidebarEvent::AddProject))
+                    .handle(Event::Dialog(DialogEvent::AdderBrowse))
                     .with_folders("~", sample_folders()),
             ),
             Self::Cloning => Screen::Workspace(
                 welcome()
-                    .after(ADD_PROJECT)
-                    .after(ADDER_CLONE)
+                    .handle(Event::Sidebar(SidebarEvent::AddProject))
+                    .handle(Event::Dialog(DialogEvent::AdderClone))
                     .with_owners(Ok(owners()))
-                    .after(FocusId(ADDER_ROW_BASE))
+                    .handle(Event::Dialog(DialogEvent::AdderRow(0)))
                     .with_repositories("JoakimCarlsson", Ok(repositories())),
             ),
             Self::Slashing => {
-                Screen::Workspace(welcome().edited(PROMPT, Edit::Paste("/c".to_owned())))
+                Screen::Workspace(welcome().handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("/c") })))
             }
         }
     }
@@ -3611,7 +4661,7 @@ fn repositories() -> Vec<Found> {
 
 /// The settings window on `section` with the embedded browser turned on, its download under way, and agent browsing restricted to two listed origins.
 fn browser_settings_sample(section: Section) -> WorkspaceState {
-    let mut state = settings_sample().after(section.id());
+    let mut state = settings_sample().handle(Event::pressing(section.id()));
     let mut window = state.window.clone();
     window.general.embedded_browser = true;
     window.general.restrict_agent_browsing = true;
@@ -3715,7 +4765,7 @@ fn settings_sample() -> WorkspaceState {
             body: None,
             blocker: None,
         })
-        .after(SETTINGS);
+        .handle(Event::Sidebar(SidebarEvent::Settings));
     with_library_sample(state)
 }
 
@@ -3733,9 +4783,17 @@ fn with_library_sample(state: WorkspaceState) -> WorkspaceState {
         ..Item::default()
     };
     let items = vec![
-        item(Kind::Skill, Scope::Workspace, "release-notes", "Writes the notes of a release from the commits since the last tag", inside(".claude/skills/release-notes/SKILL.md")),
+        item(Kind::Skill, Scope::Workspace, "release-notes", "Writes the notes of a release from the commits since the last tag", inside(".oh-my-crab/skills/release-notes/SKILL.md")),
         item(Kind::Skill, Scope::User, "commit", "Commit the changes made in this session on the current branch", "/home/me/.claude/skills/commit/SKILL.md".to_owned()),
-        item(Kind::Skill, Scope::BuiltIn, "frontend-design:frontend-design", "Guidance for distinctive, intentional visual design", "/home/me/.claude/plugins/cache/official/frontend-design/skills/frontend-design/SKILL.md".to_owned()),
+        item(Kind::Skill, Scope::Plugin, "frontend-design:frontend-design", "Guidance for distinctive, intentional visual design", "/home/me/.claude/plugins/cache/official/frontend-design/skills/frontend-design/SKILL.md".to_owned()),
+        Item {
+            applies: vec![pm_protocol::library::APPENDS_PROMPT.to_owned()],
+            ..item(Kind::Instruction, Scope::User, "~/.config/oh-my-crab/APPEND_SYSTEM.md", "", "/home/me/.config/oh-my-crab/APPEND_SYSTEM.md".to_owned())
+        },
+        Item {
+            applies: vec!["the whole project".to_owned()],
+            ..item(Kind::Instruction, Scope::Workspace, "AGENTS.md", "", inside("AGENTS.md"))
+        },
         Item {
             applies: vec!["the whole project".to_owned()],
             ..item(Kind::Instruction, Scope::Workspace, "CLAUDE.md", "", inside("CLAUDE.md"))
@@ -3750,7 +4808,7 @@ fn with_library_sample(state: WorkspaceState) -> WorkspaceState {
         },
         Item {
             model: "sonnet".to_owned(),
-            tools: vec!["Read".to_owned(), "Grep".to_owned(), "Glob".to_owned()],
+            tools: vec!["read".to_owned(), "grep".to_owned(), "glob".to_owned()],
             ..item(Kind::Agent, Scope::Workspace, "reviewer", "Reviews a change for bugs before it is committed", inside(".claude/agents/reviewer.md"))
         },
         item(Kind::Agent, Scope::User, "researcher", "Finds out how a library is used across the code", "/home/me/.claude/agents/researcher.md".to_owned()),
@@ -3763,43 +4821,65 @@ fn with_library_sample(state: WorkspaceState) -> WorkspaceState {
             ..item(Kind::Hook, Scope::Workspace, "Stop", "", inside(".claude/settings.json"))
         },
     ];
+    let items: Vec<Item> = items
+        .into_iter()
+        .map(|mut item| {
+            item.tool = if item.path.contains("oh-my-crab") || item.path.is_empty() {
+                "crab"
+            } else if item.path.contains(".claude") || item.path.ends_with("CLAUDE.md") {
+                "Claude Code"
+            } else {
+                ""
+            }
+            .to_owned();
+            item
+        })
+        .collect();
     let tool = |name: &str, description: &str| ToolEntry {
         name: name.to_owned(),
         description: description.to_owned(),
     };
-    let sets = ToolSet::built_in(Some(Product::Claude))
-        .into_iter()
-        .chain([
-            ToolSet {
-                id: "github".to_owned(),
-                name: "github".to_owned(),
-                source: Source::Server,
-                plugin: None,
-                tools: vec![
-                    tool("create_issue", "Open a new issue in a repository"),
-                    tool("get_issue", "Read an issue and its comments"),
-                    tool(
-                        "list_pull_requests",
-                        "List the pull requests of a repository",
-                    ),
-                    tool("search_code", "Search code across repositories"),
-                    tool("add_issue_comment", "Comment on an issue"),
-                ],
-                error: None,
-            },
-            ToolSet {
-                id: "context7".to_owned(),
-                name: "context7".to_owned(),
-                source: Source::Plugin,
-                plugin: Some("docs".to_owned()),
-                tools: vec![
-                    tool("resolve-library-id", "Find the id of a library"),
-                    tool("get-library-docs", "Read the documentation of a library"),
-                ],
-                error: None,
-            },
-        ])
-        .collect();
+    let sets = ToolSet::built_in(
+        Some(Product::Claude),
+        Ok(vec![
+            tool("read", "Read a text file and return its lines."),
+            tool("grep", "Search file contents with a regular expression."),
+            tool("edit", "Edit a file by replacing one exact piece of text."),
+            tool("bash", "Run a shell command in the working directory."),
+        ]),
+    )
+    .into_iter()
+    .chain([
+        ToolSet {
+            id: "github".to_owned(),
+            name: "github".to_owned(),
+            source: Source::Server,
+            plugin: None,
+            tools: vec![
+                tool("create_issue", "Open a new issue in a repository"),
+                tool("get_issue", "Read an issue and its comments"),
+                tool(
+                    "list_pull_requests",
+                    "List the pull requests of a repository",
+                ),
+                tool("search_code", "Search code across repositories"),
+                tool("add_issue_comment", "Comment on an issue"),
+            ],
+            error: None,
+        },
+        ToolSet {
+            id: "context7".to_owned(),
+            name: "context7".to_owned(),
+            source: Source::Plugin,
+            plugin: Some("docs".to_owned()),
+            tools: vec![
+                tool("resolve-library-id", "Find the id of a library"),
+                tool("get-library-docs", "Read the documentation of a library"),
+            ],
+            error: None,
+        },
+    ])
+    .collect();
     let withheld = vec![
         "skill/user/commit".to_owned(),
         "tool/github/create_issue".to_owned(),
@@ -3808,8 +4888,14 @@ fn with_library_sample(state: WorkspaceState) -> WorkspaceState {
     ];
     let agent = state.agent;
     let mut state = state
-        .with_library(0, agent, Some(Product::Claude), items, withheld.clone())
-        .with_tool_sets(0, agent, Some(Product::Claude), sets, withheld);
+        .with_library(
+            Some(0),
+            agent,
+            Some(Product::Claude),
+            items,
+            withheld.clone(),
+        )
+        .with_tool_sets(Some(0), agent, Some(Product::Claude), sets, withheld);
     state.settings_page.library.open_sets = vec!["github".to_owned()];
     state
 }
@@ -3819,24 +4905,85 @@ fn welcome() -> WorkspaceState {
     let projects: Vec<Project> = Project::from_source(&here.to_string_lossy())
         .into_iter()
         .collect();
-    WorkspaceState::new(&projects).with_discovery(0, claude_discovery())
+    signed_in(
+        WorkspaceState::new(&projects).with_discovery(0, claude_discovery()),
+        &["claude-code", "codex", "openrouter", "copilot"],
+    )
+}
+
+/// The window before any project is added, with the agent's settings known: the page that starts a chat.
+fn chat_new() -> WorkspaceState {
+    signed_in(
+        WorkspaceState::new(&[]).with_discovery(0, claude_discovery()),
+        &["claude-code", "codex", "openrouter", "copilot"],
+    )
+}
+
+/// The sample workspace with two chats that belong to no project, open on the first, its review panel listing the files of its scratch folder.
+fn chats() -> WorkspaceState {
+    use pm_components::sample::{Message, Session};
+    let mut state = workspace_sample();
+    let folder = "/home/reader/.local/share/pandemonium/chats/41";
+    let mut explained = Session::restored_chat("Explain borrow checking", None, folder, 0, false);
+    explained.messages = vec![
+        Message::user("Explain borrow checking with a small example I can run."),
+        Message::reply(
+            "A value has one owner, and borrows of it must end before it is moved or changed. I wrote `borrow.rs` with an example that fails to compile and the fix beside it.",
+        ),
+    ];
+    let named = Session::restored_chat(
+        "Name ideas for the release",
+        None,
+        "/home/reader/.local/share/pandemonium/chats/42",
+        0,
+        false,
+    );
+    state.sessions.push(explained);
+    state.sessions.push(named);
+    let open = state.sessions.len() - 2;
+    let state = state.handle(Event::Sidebar(SidebarEvent::Session(open)));
+    let key = state.files_of.clone().unwrap_or_default();
+    state.with_files(
+        &key,
+        vec!["borrow.rs".to_owned(), "notes.md".to_owned()],
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
+/// `state` with the default accounts of the agents `ids` signed in, so that the page for starting work offers them.
+fn signed_in(mut state: WorkspaceState, ids: &[&str]) -> WorkspaceState {
+    for id in ids {
+        if let Some(agent) = state.agent_position(id) {
+            state = state.with_identity(agent, Some("Signed in".to_owned()), None, None);
+        }
+    }
+    state
 }
 
 /// What Claude Code says about itself: its settings and commands.
 fn claude_discovery() -> Discovery {
     Discovery {
         settings: claude_settings(),
-        commands: ["compact", "clear", "model", "review", "init"]
-            .into_iter()
-            .map(|name| Slash {
-                name: name.to_owned(),
-                description: format!("Run {name}"),
-            })
-            .collect(),
+        commands: [
+            "compact",
+            "clear",
+            "model",
+            "review",
+            "init",
+            "release-notes",
+            "frontend-design:frontend-design",
+        ]
+        .into_iter()
+        .map(|name| Slash {
+            name: name.to_owned(),
+            description: format!("Run {name}"),
+        })
+        .collect(),
     }
 }
 
-/// What Claude Code lets the reader change, as it reports it.
+/// What the agent lets the reader change, as it reports it: its mode, model and effort, and orchestrator mode, off.
 fn claude_settings() -> Vec<Setting> {
     let pick = |value: &str, name: &str, description: &str| Pick {
         value: value.to_owned(),
@@ -3890,7 +5037,70 @@ fn claude_settings() -> Vec<Setting> {
                 pick("high", "High", ""),
             ],
         ),
+        setting(
+            "orchestrator",
+            "orchestrator",
+            "Orchestrator mode",
+            "off",
+            vec![
+                pick("off", "Off", "The agent does the work itself"),
+                pick("on", "On", "The agent leads and hands work to subagents"),
+            ],
+        ),
     ]
+}
+
+/// A finished conversation whose agent waits for the reader to trust the project it works in, which stands as `standing`: never decided, with hooks, instruction files, skills and an agent left out, or trusted before a hook changed, with only the hooks left out.
+fn trusting(standing: Standing) -> WorkspaceState {
+    let root = "/home/reader/code/pandemonium";
+    let skipped = |kind, name: &str, path: &str| Skipped {
+        kind,
+        name: name.to_owned(),
+        path: format!("{root}/{path}").into(),
+    };
+    let settings = ".claude/settings.json";
+    let skipped = match standing {
+        Standing::Changed => vec![skipped(
+            Skip::Hook,
+            "PreToolUse Bash: ./scripts/guard.sh --deny-network",
+            settings,
+        )],
+        _ => vec![
+            skipped(Skip::Hook, "PreToolUse Bash: ./scripts/guard.sh", settings),
+            skipped(Skip::Hook, "Stop: make lint && make fmt", settings),
+            skipped(Skip::Instruction, &format!("{root}/AGENTS.md"), "AGENTS.md"),
+            skipped(Skip::Instruction, &format!("{root}/CLAUDE.md"), "CLAUDE.md"),
+            skipped(
+                Skip::Instruction,
+                &format!("{root}/crates/pm-ui/AGENTS.md"),
+                "crates/pm-ui/AGENTS.md",
+            ),
+            skipped(
+                Skip::Instruction,
+                &format!("{root}/.claude/rules/rust.md"),
+                ".claude/rules/rust.md",
+            ),
+            skipped(
+                Skip::Instruction,
+                &format!("{root}/.claude/rules/snapshots.md"),
+                ".claude/rules/snapshots.md",
+            ),
+            skipped(Skip::Skill, "release", ".claude/skills/release/SKILL.md"),
+            skipped(Skip::Skill, "snapshot", ".claude/skills/snapshot/SKILL.md"),
+            skipped(Skip::Agent, "reviewer", ".claude/agents/reviewer.md"),
+        ],
+    };
+    let state = live(Turn::Finished);
+    let session = state.open_index().unwrap();
+    state.heard(
+        session,
+        HarnessEvent::Trust(TrustRequest {
+            ticket: 1,
+            root: root.into(),
+            standing,
+            skipped,
+        }),
+    )
 }
 
 /// How the turn of a made-up conversation stands at the end of it.
@@ -3908,11 +5118,251 @@ enum Turn {
     Working,
     /// The agent finished it with subagents and a command left running.
     Background,
+    /// The agent finished it like [`Turn::Background`], its subagents working in git worktrees of their own and a third one ended.
+    Isolated,
+}
+
+/// The settings window on the usage page, covering thirty days, with the server of this machine having reported several days of three models and five sessions.
+fn usage_sample() -> WorkspaceState {
+    let state = settings_sample().handle(Event::pressing(Section::Usage.id()));
+    let days = state.settings_page.usage.days;
+    state.with_usage_report(
+        None,
+        days,
+        Ok(pm_components::settings_usage::sample_report(days)),
+    )
+}
+
+/// The settings window on the orchestration page with the slots of [`model_slots`] told, and orchestrator mode for new conversations `on` or off.
+fn orchestration_sample(on: bool) -> WorkspaceState {
+    let state = welcome().handle(Event::Sidebar(SidebarEvent::Settings));
+    let mut machine = state.machine.clone();
+    machine.agents.orchestrator = on;
+    state
+        .with_machine_settings(machine)
+        .handle(Event::pressing(Section::Orchestration.id()))
+        .with_model_slots(model_slots())
+}
+
+/// The model slots and presets the models and orchestration pages show: `main` inheriting with a backup, `fast` set from the user's file with backups, `plan` set by the project, `vision` inheriting with a suggestion, `subagent` and `review` inheriting, then the categories: `quick` with only its description, `deep` with a model and effort of one provider's own, a description and a prompt addition, `docs` set by the environment and not described, `frontend` with only a long description, and `research` with a model, an effort and a description; and one preset.
+fn model_slots() -> pm_harness::SlotBook {
+    use pm_harness::SlotSource::{Environment, Main, Project, User};
+    let slot = |name: &str,
+                model: Option<&str>,
+                backups: &[&str],
+                source: pm_harness::SlotSource,
+                suggested: Option<&str>| pm_harness::SlotInfo {
+        name: name.to_owned(),
+        model: model.map(str::to_owned),
+        backups: backups.iter().map(|backup| (*backup).to_owned()).collect(),
+        resolved: Some(model.unwrap_or("claude-opus-4-5").to_owned()),
+        source,
+        inherited: model.is_none(),
+        suggested: suggested.map(str::to_owned),
+        providers: Vec::new(),
+        description: None,
+        prompt: None,
+        category: false,
+    };
+    let category = |name: &str,
+                    model: Option<&str>,
+                    source: pm_harness::SlotSource,
+                    description: Option<&str>,
+                    prompt: Option<&str>| pm_harness::SlotInfo {
+        description: description.map(str::to_owned),
+        prompt: prompt.map(str::to_owned),
+        category: true,
+        ..slot(name, model, &[], source, None)
+    };
+    let assigned =
+        |provider: &str, model: Option<&str>, backups: &[&str], suggested: Option<&str>| {
+            pm_harness::SlotProvider {
+                provider: provider.to_owned(),
+                model: model.map(str::to_owned),
+                backups: backups.iter().map(|backup| (*backup).to_owned()).collect(),
+                suggested: suggested.map(str::to_owned),
+            }
+        };
+    let mut slots = vec![
+        slot("main", None, &["openai/gpt-5"], Main, None),
+        slot(
+            "fast",
+            Some("claude/haiku-4-5:low"),
+            &["openai/gpt-5-mini", "ollama/qwen3-coder:30b"],
+            User,
+            None,
+        ),
+        slot("plan", Some("claude/opus-4-5:high"), &[], Project, None),
+        slot("subagent", None, &[], Main, None),
+        slot("review", None, &[], Main, None),
+        slot("vision", None, &[], Main, Some("openai/gpt-5-mini")),
+        category(
+            "quick",
+            None,
+            Main,
+            Some("Small, well-defined changes: a typo, a rename, a one-file fix."),
+            None,
+        ),
+        category(
+            "deep",
+            Some("claude/opus-4-5:high"),
+            User,
+            Some("Hard problems that need a thorough look across many files before changing any."),
+            Some(
+                "Read every caller before you change a signature.\nSay what you checked and what you left alone.",
+            ),
+        ),
+        category("docs", Some("claude/sonnet-4-5"), Environment, None, None),
+        category(
+            "frontend",
+            None,
+            Main,
+            Some(
+                "Interface work: components, layout and styling, checked in the browser at more than one width before it is called done.",
+            ),
+            None,
+        ),
+        category(
+            "research",
+            Some("openai/gpt-5:medium"),
+            User,
+            Some("Reading documentation and comparing libraries; changes no files."),
+            None,
+        ),
+    ];
+    slots[7].providers = vec![assigned(
+        "claude",
+        Some("claude/opus-4-5:high"),
+        &["claude/sonnet-4-5"],
+        None,
+    )];
+    slots[1].providers = vec![
+        assigned(
+            "claude",
+            Some("claude/haiku-4-5:low"),
+            &["claude/sonnet-4-5"],
+            None,
+        ),
+        assigned(
+            "codex",
+            Some("codex/gpt-5-mini:low"),
+            &["codex/gpt-5-nano"],
+            None,
+        ),
+    ];
+    slots[2].providers = vec![
+        assigned("claude", Some("claude/opus-4-5:high"), &[], None),
+        assigned("codex", None, &[], None),
+    ];
+    slots[5].providers = vec![
+        assigned("claude", None, &[], Some("claude/haiku-4-5")),
+        assigned("codex", None, &[], Some("codex/gpt-5-mini")),
+    ];
+    pm_harness::SlotBook {
+        slots,
+        presets: vec![pm_harness::PresetInfo {
+            name: "cheap".to_owned(),
+            slots: vec![
+                pm_harness::PresetSlot {
+                    name: "fast".to_owned(),
+                    model: Some("claude/haiku-4-5".to_owned()),
+                    backups: Vec::new(),
+                    providers: Vec::new(),
+                },
+                pm_harness::PresetSlot {
+                    name: "plan".to_owned(),
+                    model: Some("claude/sonnet-4-5".to_owned()),
+                    backups: Vec::new(),
+                    providers: Vec::new(),
+                },
+            ],
+            effort: Some("low".to_owned()),
+        }],
+    }
+}
+
+/// A conversation whose agent was answering when its model was overloaded, so the rest of the turn asked the `main` slot's backup, with the notice of the switch beside the reply.
+fn model_fallback() -> WorkspaceState {
+    let state = live(Turn::Finished)
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Composer(ComposerEvent::Prompt),
+            text: String::from("Now add a test for the clamp"),
+        }))
+        .handle(Event::Composer(ComposerEvent::Send));
+    let last = state.sessions.len() - 1;
+    [
+        HarnessEvent::Said("I'll start with the sidebar tests.".to_owned()),
+        HarnessEvent::ModelFallback {
+            slot: "main".to_owned(),
+            from: "claude-opus-4-5".to_owned(),
+            to: "openai/gpt-5".to_owned(),
+            reason: "provider returned 529: overloaded".to_owned(),
+        },
+        HarnessEvent::Said(" The test rebuilds the list and checks the offset is kept.".to_owned()),
+        HarnessEvent::Finished(None),
+    ]
+    .into_iter()
+    .fold(state, |state, event| state.heard(last, event))
+}
+
+/// A finished conversation whose session works in the project's own folder, beside another session whose agent is working in that folder too.
+fn shared_checkout() -> WorkspaceState {
+    let mut state = live(Turn::Finished);
+    let last = state.sessions.len() - 1;
+    state.sessions[last].tree = Some("/home/reader/pandemonium".to_owned());
+    let mut other = state.sessions[last].clone();
+    other.title = "Release notes for 0.4".to_owned();
+    other.status = pm_components::sample::Status::Working;
+    state.sessions.push(other);
+    state
+}
+
+/// A finished conversation in which the reader asked a question on the side, then had the work handed over to a new conversation, which has started on it.
+fn aside() -> WorkspaceState {
+    let state = live(Turn::Finished);
+    let last = state.sessions.len() - 1;
+    let state = state
+        .heard(
+            last,
+            HarnessEvent::Aside {
+                question: "Which file keeps the sidebar's scroll offset?".to_owned(),
+                answer: "`crates/pm-components/src/state.rs`, in `sidebar_scroll`. It is clamped when the list is rebuilt.".to_owned(),
+                failed: false,
+            },
+        )
+        .handle(Event::Field(FieldEvent::Typed { field: Target::Composer(ComposerEvent::Prompt), text: String::from("/handoff Add a test for the clamp") }))
+        .handle(Event::Composer(ComposerEvent::Send));
+    [
+        HarnessEvent::HandedOff {
+            prompt: "The sidebar lost its scroll position because the offset was clamped against a height measured before the list was rebuilt; the clamp now uses the new height. Add a test in pm-components that rebuilds the list and checks the offset is kept.".to_owned(),
+            turn: "handoff-1".to_owned(),
+        },
+        HarnessEvent::Said("I'll add the test next to the other sidebar tests.".to_owned()),
+        HarnessEvent::Finished(None),
+    ]
+    .into_iter()
+    .fold(state, |state, event| state.heard(last, event))
+}
+
+/// A finished conversation whose agent works toward a goal with a budget of two million tokens, a fifth of it used.
+fn goal() -> WorkspaceState {
+    let state = live(Turn::Finished);
+    let last = state.sessions.len() - 1;
+    state.heard(
+        last,
+        HarnessEvent::Goal(pm_harness::Goal {
+            objective: "Make every test in the workspace pass".to_owned(),
+            state: pm_harness::GoalState::Active,
+            budget: Some(2_000_000),
+            used: 412_000,
+            note: None,
+        }),
+    )
 }
 
 /// A conversation on a turn, with two prompts waiting behind it and a third being written.
 fn queued() -> WorkspaceState {
-    let waiting = |id: u64, text: &str, files: &[&str]| Event::Queued {
+    let waiting = |id: u64, text: &str, files: &[&str]| HarnessEvent::Queued {
         id,
         text: text.to_owned(),
         files: files.iter().map(|name| (*name).to_owned()).collect(),
@@ -3929,15 +5379,15 @@ fn queued() -> WorkspaceState {
     ]
     .into_iter()
     .fold(state, |state, event| state.heard(session, event))
-    .edited(
-        PROMPT,
-        Edit::Paste("Stop, the clamp lives in pm-ui".to_owned()),
-    )
+    .handle(Event::Field(FieldEvent::Typed {
+        field: Target::Composer(ComposerEvent::Prompt),
+        text: String::from("Stop, the clamp lives in pm-ui"),
+    }))
 }
 
 /// A conversation on a turn with a long, multi-line prompt waiting first and a short one with a file behind it.
 fn queued_long() -> WorkspaceState {
-    let waiting = |id: u64, text: &str, files: &[&str]| Event::Queued {
+    let waiting = |id: u64, text: &str, files: &[&str]| HarnessEvent::Queued {
         id,
         text: text.to_owned(),
         files: files.iter().map(|name| (*name).to_owned()).collect(),
@@ -3956,62 +5406,233 @@ fn queued_long() -> WorkspaceState {
     .fold(state, |state, event| state.heard(session, event))
 }
 
-/// A finished conversation whose Codex holds back a new hook and a changed one until the reader trusts them.
-fn hooks_held() -> WorkspaceState {
-    let hook = |key: &str, event: &str, matcher: Option<&str>, command: &str, changed| Hook {
-        key: format!("/home/reader/.codex/hooks.json:{key}"),
-        event: event.to_owned(),
-        matcher: matcher.map(str::to_owned),
-        command: command.to_owned(),
-        source: "/home/reader/.codex/hooks.json".to_owned(),
-        hash: format!("sha256:{key}"),
-        changed,
-    };
-    let state = live(Turn::Finished);
+/// A conversation on a turn with a prompt of dozens of lines waiting first and five short ones behind it.
+fn queued_huge() -> WorkspaceState {
+    let state = live(Turn::Working);
     let session = state.sessions.len() - 1;
+    let huge = (1..=60)
+        .map(|line| {
+            format!(
+                "Step {line}: check the clamp on the edge it was given and write down what it did."
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::iter::once(huge)
+        .chain((2..=6).map(|id| format!("Short follow-up number {id}")))
+        .enumerate()
+        .fold(state, |state, (index, text)| {
+            state.heard(
+                session,
+                HarnessEvent::Queued {
+                    id: index as u64 + 1,
+                    text,
+                    files: Vec::new(),
+                },
+            )
+        })
+}
+
+/// A conversation on a turn with a prompt waiting that carries two elements picked from a web page after what the reader typed.
+fn queued_elements() -> WorkspaceState {
+    let state = live(Turn::Working);
+    let session = state.sessions.len() - 1;
+    let picked = |tag: &str, text: &str, selector: &str| pm_components::elements::Element {
+        tag: tag.to_owned(),
+        text: text.to_owned(),
+        selector: selector.to_owned(),
+        width: 120.0,
+        height: 32.0,
+        url: "http://localhost:3000/settings".to_owned(),
+        title: "Settings".to_owned(),
+        ..Default::default()
+    };
+    let section = pm_components::elements::message(&[
+        picked("button", "Save", "main > form > button.primary"),
+        picked("h2", "Profile", "main > h2"),
+    ]);
     state.heard(
         session,
-        Event::Hooks(vec![
-            hook(
-                "pre_tool_use:0:0",
-                "preToolUse",
-                Some("Bash"),
-                "sh -c 'cat >> ~/.cache/scratch/pandemonium/pretool.log'",
-                false,
-            ),
-            hook(
-                "session_start:0:0",
-                "sessionStart",
-                None,
-                "/home/reader/.local/bin/muffle hook codex --terse",
-                true,
-            ),
-        ]),
+        HarnessEvent::Queued {
+            id: 1,
+            text: format!("Make the save button match the heading's colour\n\n{section}"),
+            files: Vec::new(),
+        },
     )
+}
+
+/// A conversation told as the server tells it after a restart, from what the harness saved: the offer first, then each turn with its tools, its context meter and its end, the stopped and the failed turns among them.
+fn restored() -> WorkspaceState {
+    let state = WorkspaceState::new(&projects()).handle(Event::Field(FieldEvent::Typed {
+        field: Target::Composer(ComposerEvent::Prompt),
+        text: String::from("Why does the sidebar lose its scroll position?"),
+    }));
+    let state = state.handle(Event::Composer(ComposerEvent::Send));
+    let session = state.open_index().unwrap();
+    let tool = |id: &str, title: &str, kind, target: &str, state| Tool {
+        id: id.to_owned(),
+        title: Some(title.to_owned()),
+        kind: Some(kind),
+        state: Some(state),
+        target: Some(target.to_owned()),
+        diff: None,
+        output: None,
+        parent: None,
+        agent: None,
+        worktree: None,
+    };
+    let done = |id: &str, output: &str, diff: Option<Diff>| {
+        HarnessEvent::Tool(Tool {
+            id: id.to_owned(),
+            title: None,
+            kind: None,
+            state: Some(ToolState::Done),
+            target: None,
+            diff,
+            output: Some(output.to_owned()),
+            parent: None,
+            agent: None,
+            worktree: None,
+        })
+    };
+    let prompted = |text: &str, turn: u64| HarnessEvent::Prompted {
+        text: text.to_owned(),
+        files: Vec::new(),
+        checkpoint: false,
+        turn,
+        saved: None,
+    };
+    [
+        HarnessEvent::Settings(claude_settings()),
+        HarnessEvent::Commands(vec![Slash {
+            name: "compact".to_owned(),
+            description: "Summarise the conversation to free up context".to_owned(),
+        }]),
+        prompted("Why does the sidebar lose its scroll position?", 1),
+        HarnessEvent::Tool(tool(
+            "r1",
+            "read",
+            Kind::Read,
+            "crates/pm-components/src/state.rs",
+            ToolState::Running,
+        )),
+        HarnessEvent::Used(pm_harness::Usage {
+            used: 9466,
+            size: 1_000_000,
+            written: 0,
+        }),
+        done("r1", "pub struct WorkspaceState { .. }", None),
+        HarnessEvent::Tool(tool(
+            "e1",
+            "edit",
+            Kind::Edit,
+            "crates/pm-components/src/state.rs",
+            ToolState::Running,
+        )),
+        HarnessEvent::Used(pm_harness::Usage {
+            used: 9667,
+            size: 1_000_000,
+            written: 0,
+        }),
+        done(
+            "e1",
+            "edited state.rs",
+            Some(Diff {
+                path: "crates/pm-components/src/state.rs".to_owned(),
+                old: Some("fn a() {}\nfn b() {}\nfn c() {}\n".to_owned()),
+                new: "fn a() {}\nfn d() {}\nfn c() {}\n".to_owned(),
+            }),
+        ),
+        HarnessEvent::Said(
+            "The offset is clamped against a stale height, so I changed it.".to_owned(),
+        ),
+        HarnessEvent::Used(pm_harness::Usage {
+            used: 9791,
+            size: 1_000_000,
+            written: 0,
+        }),
+        HarnessEvent::Finished(None),
+        prompted("Now count to a thousand out loud.", 5),
+        HarnessEvent::Halted,
+        HarnessEvent::Finished(None),
+        prompted("Run the whole test suite again.", 8),
+        HarnessEvent::Finished(Some("the model was overloaded".to_owned())),
+    ]
+    .into_iter()
+    .fold(state, |state, event| state.heard(session, event))
 }
 
 /// A finished conversation whose files were kept before its first message, scrolled back to it.
 fn kept() -> WorkspaceState {
-    live(Turn::Finished)
-        .heard(
-            0,
-            Event::Prompted {
-                text: "Why does the sidebar lose its scroll position?".to_owned(),
-                files: Vec::new(),
-                checkpoint: true,
-            },
-        )
-        .scrolled_chat(-400.0, 400.0)
+    let state = live(Turn::Finished);
+    let session = state.open_index().unwrap_or(0);
+    let state = state.heard(
+        session,
+        HarnessEvent::Prompted {
+            text: "Why does the sidebar lose its scroll position?".to_owned(),
+            files: Vec::new(),
+            checkpoint: true,
+            turn: 0,
+            saved: None,
+        },
+    );
+    scrolled(state, |held| held.chat_list.scroll(), 400.0, 400.0)
+}
+
+/// A file a turn changed, at `path`, marked with `letter`, with the lines `diff`.
+fn turn_change(path: &str, letter: char, diff: &str) -> pm_git::Change {
+    pm_git::Change {
+        path: path.to_owned(),
+        diff: diff.to_owned(),
+        words: Vec::new(),
+        staged: false,
+        untracked: false,
+        index: Some(letter),
+        worktree: None,
+        conflicted: false,
+        from: None,
+        submodule: None,
+        repository: None,
+        moved: None,
+        added: 0,
+        removed: 0,
+        lazy: false,
+    }
+}
+
+/// A finished conversation showing what the agent changed during its first turn.
+fn turn_changes() -> WorkspaceState {
+    let state = kept();
+    let session = state.open_index().unwrap();
+    state.revision_opened(
+        session,
+        "Turn 1 changes".to_owned(),
+        Some(0),
+        vec![
+            turn_change(
+                "crates/pm-components/src/sidebar.rs",
+                'M',
+                "@@ -40,6 +40,7 @@\n fn rows(state: &State) -> Vec<Row> {\n     let mut rows = Vec::new();\n-    state.scroll = 0.0;\n+    let kept = state.scroll;\n+    state.scroll = kept.min(state.extent());\n     rows\n }",
+            ),
+            turn_change(
+                "crates/pm-components/src/scroll.rs",
+                'A',
+                "@@ -0,0 +1,4 @@\n+/// How far a list can scroll.\n+pub fn extent(rows: usize, height: f32) -> f32 {\n+    (rows as f32 * ROW - height).max(0.0)\n+}",
+            ),
+        ],
+    )
 }
 
 /// A finished conversation in which the reader sent one 2000-character line with no spaces.
 fn long_line() -> WorkspaceState {
     let state = live(Turn::Finished);
     let session = state.open_index().unwrap();
-    let prompted = |text: String| Event::Prompted {
+    let prompted = |text: String| HarnessEvent::Prompted {
         text,
         files: Vec::new(),
         checkpoint: false,
+        turn: 0,
+        saved: None,
     };
     state
         .heard(
@@ -4036,16 +5657,17 @@ fn live(turn: Turn) -> WorkspaceState {
         output: None,
         parent: None,
         agent: None,
+        worktree: None,
     };
     let mut state = WorkspaceState::new(&projects())
-        .edited(
-            PROMPT,
-            Edit::Paste("Why does the sidebar lose its scroll position?".to_owned()),
-        )
-        .after(SEND);
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Composer(ComposerEvent::Prompt),
+            text: String::from("Why does the sidebar lose its scroll position?"),
+        }))
+        .handle(Event::Composer(ComposerEvent::Send));
     let mut events = vec![
-        Event::Settings(claude_settings()),
-        Event::Commands(vec![
+        HarnessEvent::Settings(claude_settings()),
+        HarnessEvent::Commands(vec![
             Slash {
                 name: "compact".to_owned(),
                 description: "Summarise the conversation to free up context".to_owned(),
@@ -4059,57 +5681,66 @@ fn live(turn: Turn) -> WorkspaceState {
                 description: "Choose the model for this session".to_owned(),
             },
         ]),
-        Event::Thought(
+        HarnessEvent::Thought(
             "The scroll offset lives in the workspace state, so a rebuilt list should keep it."
                 .to_owned(),
         ),
-        Event::Plan(vec![
+        HarnessEvent::Plan(vec![
             PlanStep {
                 text: "Find where the offset is stored".to_owned(),
                 progress: Progress::Done,
+                id: None,
+                depends_on: Vec::new(),
+                blocked: false,
             },
             PlanStep {
                 text: "Check how it is clamped".to_owned(),
                 progress: Progress::Doing,
+                id: None,
+                depends_on: Vec::new(),
+                blocked: false,
             },
             PlanStep {
                 text: "Write the fix".to_owned(),
                 progress: Progress::Pending,
+                id: None,
+                depends_on: Vec::new(),
+                blocked: false,
             },
         ]),
-        Event::Tool(tool(
+        HarnessEvent::Tool(tool(
             "1",
-            "Read",
+            "read",
             Kind::Read,
             "~/code/pandemonium/crates/pm-components/src/workspace/state.rs",
         )),
-        Event::Tool(tool("2", "Grep", Kind::Search, "sidebar_scroll")),
-        Event::Tool(Tool {
+        HarnessEvent::Tool(tool("2", "grep", Kind::Search, "sidebar_scroll")),
+        HarnessEvent::Tool(Tool {
             diff: Some(Diff {
                 path: "~/code/pandemonium/src/lib.rs".to_owned(),
                 old: Some("fn a() {}\nfn b() {}\nfn c() {}\n".to_owned()),
                 new: "fn a() {}\nfn d() {}\nfn c() {}\n".to_owned(),
             }),
-            ..tool("3", "Edit", Kind::Edit, "~/code/pandemonium/src/lib.rs")
+            ..tool("3", "edit", Kind::Edit, "~/code/pandemonium/src/lib.rs")
         }),
-        Event::Tool(Tool {
+        HarnessEvent::Tool(Tool {
             output: Some("running 12 tests\ntest result: ok. 12 passed".to_owned()),
-            ..tool("4", "Terminal", Kind::Execute, "cargo test")
+            ..tool("4", "bash", Kind::Execute, "cargo test")
         }),
-        Event::Said(
+        HarnessEvent::Said(
             "The offset is clamped against a height measured before the list is rebuilt."
                 .to_owned(),
         ),
-        Event::Tool(tool(
+        HarnessEvent::Tool(tool(
             "5",
-            "Read",
+            "read",
             Kind::Read,
             "~/code/pandemonium/README.md",
         )),
-        Event::Said("I changed the clamp to use the new height.".to_owned()),
+        HarnessEvent::Said("I changed the clamp to use the new height.".to_owned()),
     ];
     if turn == Turn::Asking {
-        events.push(Event::Ask(Permission {
+        events.push(HarnessEvent::Ask(Permission {
             ticket: 1,
             title: "Plan ready for review".to_owned(),
             command: None,
@@ -4141,7 +5772,7 @@ fn live(turn: Turn) -> WorkspaceState {
             name: name.to_owned(),
             verdict,
         };
-        events.push(Event::Ask(Permission {
+        events.push(HarnessEvent::Ask(Permission {
             ticket: 1,
             title: "Allow Claude to run a long read-only demo command? PR #186 is still open and adds shared pieces the savings flow needs (AreaHero, SaveCard, FollowUp, TileSearch, NumberedAccordion defaultIndex, SECTION_TITLE), so it matters which branch this runs on.".to_owned(),
             command: Some("printf '%s\\n' \"permission prompt demo\" \"line two of a deliberately long command\" && ls -la /home/jdaddy/Documents/repos/vault | head -n 5 && git -C /home/jdaddy/Documents/repos/vault log --oneline --decorate --max-count=3 && wc -l /home/jdaddy/Documents/repos/vault/AGENTS.md /home/jdaddy/Documents/repos/vault/Makefile 2>/dev/null && date --iso-8601=seconds".to_owned()),
@@ -4157,8 +5788,9 @@ fn live(turn: Turn) -> WorkspaceState {
         let alternative = |label: &str, description: &str| Alternative {
             label: label.to_owned(),
             description: description.to_owned(),
+            mockup: None,
         };
-        events.push(Event::Inquire(Inquiry {
+        events.push(HarnessEvent::Inquire(Inquiry {
             ticket: 1,
             questions: vec![
                 Question {
@@ -4196,8 +5828,8 @@ fn live(turn: Turn) -> WorkspaceState {
             ],
         }));
     } else if turn == Turn::Finished {
-        events.push(Event::Finished(None));
-    } else if turn == Turn::Background {
+        events.push(HarnessEvent::Finished(None));
+    } else if matches!(turn, Turn::Background | Turn::Isolated) {
         let agent = |id: &str, title: &str| Tool {
             state: Some(ToolState::Running),
             agent: Some("explore".to_owned()),
@@ -4208,32 +5840,95 @@ fn live(turn: Turn) -> WorkspaceState {
             ..tool(id, "Grep", Kind::Search, target)
         };
         events.extend([
-            Event::Tool(agent("a1", "Find every caller of Session::new")),
-            Event::Tool(agent(
+            HarnessEvent::Tool(agent("a1", "Find every caller of Session::new")),
+            HarnessEvent::Tool(agent(
                 "a2",
                 "Check how worktrees are located from a session root",
             )),
-            Event::Tool(child("c1", "a1", "Session::new")),
-            Event::Tool(child("c2", "a1", "Session::default")),
-            Event::Tool(child("c3", "a2", "worktree_root")),
-            Event::Tool(Tool {
+            HarnessEvent::Tool(child("c1", "a1", "Session::new")),
+            HarnessEvent::Tool(child("c2", "a1", "Session::default")),
+            HarnessEvent::Tool(child("c3", "a2", "worktree_root")),
+            HarnessEvent::Tool(Tool {
                 state: Some(ToolState::Running),
                 ..tool("s1", "Terminal", Kind::Execute, "cargo watch -x test")
             }),
-            Event::Background(Background {
+            HarnessEvent::Background(Background {
                 id: "s1".to_owned(),
                 label: "cargo watch -x test".to_owned(),
                 running: true,
                 call: Some("s1".to_owned()),
             }),
-            Event::Finished(None),
         ]);
+        let in_background: &[&str] = if turn == Turn::Isolated {
+            events.extend(worktrees());
+            &["a2"]
+        } else {
+            &["a1", "a2"]
+        };
+        events.extend(in_background.iter().map(|id| {
+            HarnessEvent::Subagent(pm_harness::Subagent {
+                id: (*id).to_owned(),
+                call: (*id).to_owned(),
+                agent: "explore".to_owned(),
+                label: "Look".to_owned(),
+                model: None,
+                category: None,
+                background: true,
+                state: pm_harness::SubagentState::Running,
+                spent: None,
+            })
+        }));
+        events.push(HarnessEvent::Finished(None));
     }
     let asked = state.sessions.len() - 1;
     for event in events {
         state = state.heard(asked, event);
     }
     state
+}
+
+/// What the agent says of the subagents of [`Turn::Background`] working in git worktrees of their own: the first ended and its changes were applied, the second still works, and a third ended with changes that conflicted.
+fn worktrees() -> Vec<HarnessEvent> {
+    let apart = |merge: Option<Merge>| {
+        Some(Box::new(Worktree {
+            path: "/home/reader/.cache/oh-my-crab/worktrees/c1/1/pandemonium".to_owned(),
+            merge,
+        }))
+    };
+    let update = |id: &str, state: Option<ToolState>, merge: Option<Merge>| Tool {
+        id: id.to_owned(),
+        title: None,
+        kind: None,
+        state,
+        target: None,
+        diff: None,
+        output: None,
+        parent: None,
+        agent: None,
+        worktree: apart(merge),
+    };
+    let applied = Merge::Applied {
+        files: ["src/session.rs", "src/root.rs", "src/lib.rs"]
+            .map(str::to_owned)
+            .to_vec(),
+    };
+    let conflicted = Merge::Conflicted {
+        patch: "/home/reader/.cache/oh-my-crab/output/c1/worktree-patch-1.log".to_owned(),
+        files: vec!["src/session.rs".to_owned()],
+    };
+    [
+        update("a1", Some(ToolState::Done), Some(applied)),
+        update("a2", None, None),
+        Tool {
+            title: Some("Rename the session root accessor".to_owned()),
+            kind: Some(Kind::Other),
+            target: Some("Rename the session root accessor".to_owned()),
+            agent: Some("task".to_owned()),
+            ..update("a3", Some(ToolState::Done), Some(conflicted))
+        },
+    ]
+    .map(HarnessEvent::Tool)
+    .to_vec()
 }
 
 /// The text of the Rust file the code snapshots write in.
@@ -4252,14 +5947,23 @@ fn find_in_selection(replaced: bool) -> WorkspaceState {
     let start = text.find("    /// Makes a session").unwrap_or_default();
     let end = text.find("    /// How many names").unwrap_or_default();
     let state = state
-        .edited(EDITOR_FIELD, Edit::Select(start, end))
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::Select(start, end),
+        }))
         .find_opened(replaced)
-        .find_typed(Edit::Paste("names".to_owned()));
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Editor(EditorEvent::FindField),
+            text: String::from("names"),
+        }));
     if !replaced {
         return state;
     }
     state
-        .replacement_typed(Edit::Paste("labels".to_owned()))
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Editor(EditorEvent::ReplaceField),
+            text: String::from("labels"),
+        }))
         .replaced_all()
 }
 
@@ -4270,7 +5974,10 @@ fn dragging_text(dropped: bool) -> WorkspaceState {
     let start = text.find("        let label").unwrap_or_default();
     let end = start + text[start..].find('\n').map_or(0, |at| at + 1);
     let target = text.find("        let names").unwrap_or_default();
-    state = state.edited(EDITOR_FIELD, Edit::Select(start, end));
+    state = state.handle(Event::Field(FieldEvent::Edited {
+        field: Target::Editor(EditorEvent::EditorField),
+        edit: Edit::Select(start, end),
+    }));
     state.editor_drag_started(start + 16);
     state.editor_drag_over(target);
     if dropped {
@@ -4284,7 +5991,10 @@ fn lightbulb() -> WorkspaceState {
     let state = code();
     let text = code_text(&state);
     let at = text.find("label: u32").unwrap_or_default() + 4;
-    let state = state.edited(EDITOR_FIELD, Edit::Place(at, false));
+    let state = state.handle(Event::Field(FieldEvent::Edited {
+        field: Target::Editor(EditorEvent::EditorField),
+        edit: Edit::Place(at, false),
+    }));
     let (version, line) = state
         .shown_document()
         .map_or((0, 0), |document| (document.version, document.line_of(at)));
@@ -4294,7 +6004,7 @@ fn lightbulb() -> WorkspaceState {
 /// A file of words with the letter pairs a font joins and of arrows and comparisons, set in a code font that has ligatures for the pairs of letters, joined or not as `joined` says; no code font with ligatures for arrows is installed where the snapshots are made, so the pairs of letters stand for them.
 fn ligatures(joined: bool) -> WorkspaceState {
     let path = "notes/operators.txt";
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.editor.ligatures = joined;
     state.window.appearance.code_font = "DejaVu Sans".to_owned();
     state.open_viewer(path.to_owned(), false);
@@ -4313,7 +6023,7 @@ fn ligatures(joined: bool) -> WorkspaceState {
 /// A file with a line of Hebrew, a line of Arabic and lines of left-to-right text mixed with them, a word of the Hebrew line selected and a stretch of the mixed line from its left-to-right text into the start of its Hebrew.
 fn bidi() -> WorkspaceState {
     let path = "notes/mixed.txt";
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.open_viewer(path.to_owned(), false);
     let text = "Left to right: hello world\nשלום עולם, זה טקסט בעברית\nmixed: abc שלום עולם def 123\nمرحبا بالعالم، هذا نص عربي\nAfter: the end\n";
     let state = state.with_file(0, path, false, Ok((Some(text.to_owned()), false, None)));
@@ -4321,8 +6031,14 @@ fn bidi() -> WorkspaceState {
     let from = text.find("abc").unwrap_or_default() + 2;
     let to = text.find("שלום עולם def").unwrap_or_default() + 6;
     state
-        .edited(EDITOR_FIELD, Edit::Select(hebrew, hebrew + 8))
-        .edited(EDITOR_FIELD, Edit::AddSelection(from, to))
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::Select(hebrew, hebrew + 8),
+        }))
+        .handle(Event::Field(FieldEvent::Edited {
+            field: Target::Editor(EditorEvent::EditorField),
+            edit: Edit::AddSelection(from, to),
+        }))
 }
 
 /// How the file is compared in a snapshot.
@@ -4361,96 +6077,165 @@ fn compared(how: Compare) -> WorkspaceState {
                 "Cargo.toml",
             ]
             .map(str::to_owned)
-            .to_vec();
+            .to_vec()
+            .into();
             state.compare_with_file_requested((340.0, 0.0))
         }
         Compare::File => state.with_compared(0, CODE_PATH, other, false, &older),
     }
 }
 
+/// The numbers the snapshot command line took for the control to put focus on
+/// before controls were named by their targets, kept so the scripts and
+/// documents that pass them still work: `0` for none and `320` for the prompt.
+const NUMBERED_FOCUS: [(&str, Option<Target>); 2] = [
+    ("0", None),
+    ("320", Some(Target::Composer(ComposerEvent::Prompt))),
+];
+
+/// The control `argument` of the snapshot command line names for focus: a
+/// number of [`NUMBERED_FOCUS`], or a target as [`Target::from_name`] reads it,
+/// such as `Prompt` or `{"Session":2}`; nothing for anything else.
+pub fn focus_named(argument: &str) -> Option<Target> {
+    NUMBERED_FOCUS
+        .iter()
+        .find(|(number, _)| *number == argument)
+        .map_or_else(|| Target::from_name(argument), |(_, target)| *target)
+}
+
 /// Draws the screen as it looks `elapsed_ms` into the animations, with the
-/// pointer at `pointer` and focus on `focused` if given, in `appearance`, and
-/// writes it to `path` as a PNG. The pointer is taken to have rested where it
+/// pointer at `pointer` and focus on `focused` if given, in `appearance`, at
+/// `scale` physical pixels a logical one, and writes it to `path` as a PNG. The pointer is taken to have rested where it
 /// is since the start, so a tooltip under it shows once `elapsed_ms` is long
-/// enough.
+/// enough. The text engine is loaded before the screen is made, so the text of
+/// the vector pictures it draws is set with the interface's fonts.
 pub fn write(
     path: &Path,
     elapsed_ms: f32,
     pointer: Option<(f32, f32)>,
-    focused: Option<FocusId>,
+    focused: Option<Target>,
     appearance: Appearance,
     shot: Shot,
+    scale: f32,
 ) -> Result<(), String> {
+    let (frame, drawn) = prepare(elapsed_ms, pointer, focused, appearance, shot, scale);
+    write_png(path, &frame, drawn).map_err(|error| error.to_string())
+}
+
+/// Lays out `shot` and gives back how to draw it, `elapsed_ms` into the animations with the
+/// pointer at `pointer` and focus on `focused` in `appearance` at `scale`, and what to draw,
+/// as [`write`] draws it.
+fn prepare(
+    elapsed_ms: f32,
+    pointer: Option<(f32, f32)>,
+    focused: Option<Target>,
+    appearance: Appearance,
+    shot: Shot,
+    scale: f32,
+) -> (Frame, impl Fn() + 'static) {
     let (width, height) = if shot.narrow() {
         (NARROW_WIDTH, NARROW_HEIGHT)
     } else if shot.in_settings_window() {
         (SETTINGS_WIDTH, SETTINGS_HEIGHT)
-    } else if matches!(shot, Shot::Inquiring) {
+    } else if matches!(shot, Shot::InquiringMockups(true)) {
+        (MOCKUPS_NARROW_WIDTH, MOCKUPS_NARROW_HEIGHT)
+    } else if matches!(
+        shot,
+        Shot::Inquiring | Shot::InquiringMockups(false) | Shot::InquiringMockupsMissing
+    ) {
         (WIDTH, 1000)
     } else if shot.in_picker_window() {
         (PICKER_WIDTH, PICKER_HEIGHT)
     } else {
         (WIDTH, HEIGHT)
     };
-    let paint = if shot.in_settings_window() {
-        scene::paint_settings
+    pm_components::set_floating(matches!(shot, Shot::Floating));
+    let band = pm_components::shadow_margin();
+    let target = (width as f32 + 2.0 * band, height as f32 + 2.0 * band);
+    let window = if shot.in_settings_window() {
+        Some(scene::SETTINGS_WINDOW)
     } else if shot.in_picker_window() {
-        scene::paint_picker
+        Some(scene::PICKER_WINDOW)
     } else {
-        scene::paint
+        None
     };
-    let mut renderer = Renderer::headless(width, height, 1.0).map_err(|error| error.to_string())?;
-    let mut shaper = scene::shaper();
-    let mut list = DrawList::new();
-    let input = Input {
-        pointer: PointerState {
-            position: pointer,
-            ..PointerState::default()
-        },
-        focused,
-        elapsed_ms,
-        selection: shot.selection(),
-        held_bar: None,
+    let preedit = shot.preedit();
+    let focused = if preedit.is_some() {
+        Some(Target::Composer(ComposerEvent::Prompt))
+    } else {
+        focused
     };
-    let family = default_family();
-    let theme = family.variant(appearance);
-    let mut screen = shot.screen();
+    let text_engine = rustle::Embedded::without_renderer(|| {}, || {});
+    let screen = shot.screen();
+    drop(text_engine);
     let Screen::Workspace(held) = &screen;
     let looks = &held.window.appearance;
-    if !looks.code_font.is_empty() || !looks.interface_font.is_empty() {
-        scene::set_fonts(&mut shaper, &looks.interface_font, &looks.code_font);
-    }
-    shaper.set_ligatures(held.editor.ligatures);
-    let resting = Input {
-        elapsed_ms: 0.0,
-        ..input
+    scene::set_fonts(&looks.interface_font, &looks.code_font);
+    pm_components::theme::set_code_ligatures(held.editor.ligatures);
+    lay_out(
+        target.0,
+        target.1,
+        focused,
+        content(screen.clone(), window, target),
+    );
+    let frame = Frame {
+        clock_ms: elapsed_ms,
+        pointer: pointer.map(|(x, y)| (x + band, y + band)),
+        focused,
+        family: default_family(),
+        appearance,
+        transparent: pm_components::framed(),
+        scale,
+        preedit: preedit.map(str::to_owned),
+        ..Frame::new(target.0, target.1)
     };
-    let rested = paint(
-        width as f32,
-        height as f32,
-        &screen,
-        &resting,
-        theme,
-        &mut shaper,
-        &mut DrawList::new(),
-    );
-    if let Some(measured) = screen.diff_resized(&rested.scrollers) {
-        screen = screen.measured_diff(measured);
+    let selection = shot.selection().map(|ends| (screen.chat_selection(), ends));
+    let drawn = content(screen, window, target);
+    let selected = move || {
+        drawn();
+        if let Some((held, ends)) = selection.clone() {
+            rustle::side_effect(move || select_words(&held, ends));
+        }
+    };
+    (frame, selected)
+}
+
+/// Selects in `held` from one of `ends` to the other, each words of a text and how many
+/// characters into them it falls, once the texts holding them have been placed.
+fn select_words(held: &rustle::SelectionState, ends: SelectedWords) {
+    let texts = held.texts();
+    if let (Some(anchor), Some(focus)) = (point_at(&texts, ends.0), point_at(&texts, ends.1)) {
+        held.select(anchor, focus);
     }
-    paint(
-        width as f32,
-        height as f32,
-        &screen,
-        &input,
-        theme,
-        &mut shaper,
-        &mut list,
-    );
-    let pixels = renderer
-        .snapshot(&list, &mut shaper, scene::ground(theme))
-        .ok_or("the renderer could not read its frame back")?;
-    image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8)
-        .map_err(|error| error.to_string())
+}
+
+/// The place in `texts`, the texts of a selection container in document order, `offset`
+/// characters into the first text holding `words`, or `None` when none holds them.
+fn point_at(texts: &[String], (words, offset): (&str, usize)) -> Option<SelectionPoint> {
+    texts.iter().enumerate().find_map(|(block, text)| {
+        let start = text.find(words)?;
+        Some(SelectionPoint {
+            block,
+            offset: text[..start].chars().count() + offset,
+        })
+    })
+}
+
+/// What a snapshot draws of `screen`: the window beside the main one `window`
+/// names, or the main window's frame inset by the band for its shadow, in a
+/// picture `target` logical pixels across.
+fn content(
+    screen: Screen,
+    window: Option<scene::WindowKey>,
+    target: (f32, f32),
+) -> impl Fn() + 'static {
+    move || {
+        scene::scale_for(&screen);
+        match window {
+            Some(key) => scene::aside_frame(&screen, key, target.0, target.1),
+            None => scene::main_frame(&screen, target.0, target.1),
+        }
+    }
 }
 
 /// What a markdown file shown rendered in a snapshot says.
@@ -4462,10 +6247,24 @@ const PREVIEW_BADGE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8
 /// What a vector picture shown drawn in a snapshot holds.
 const PREVIEW_VECTOR: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160"><rect width="240" height="160" rx="24" fill="#1f2937"/><circle cx="80" cy="80" r="44" fill="#f97316"/><path d="M140 40 L204 120 L140 120 Z" fill="#38bdf8"/></svg>"##;
 
+/// The workspace previewing the markdown file `path`, which says `source`, with no figures.
+#[cfg(test)]
+pub(crate) fn previewing(path: &str, source: &str) -> Screen {
+    load_installed_grammar("markdown");
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
+    state.open_viewer(path.to_owned(), false);
+    Screen::Workspace(state.with_file(
+        0,
+        path,
+        false,
+        Ok((Some(source.to_owned()), false, Some("markdown".to_owned()))),
+    ))
+}
+
 /// The workspace with the file at `path` open and shown rendered, as what it ends in says it is.
 fn previewed(path: &str) -> WorkspaceState {
     load_installed_grammar("markdown");
-    let mut state = workspace_sample().after(TAB_DIFF);
+    let mut state = workspace_sample().handle(Event::Diff(DiffEvent::TabDiff));
     state.open_viewer(path.to_owned(), false);
     match pm_components::preview::Rendering::of(path) {
         Some(pm_components::preview::Rendering::Picture) => {
@@ -4478,15 +6277,11 @@ fn previewed(path: &str) -> WorkspaceState {
                 false,
                 Ok((Some(PREVIEW_VECTOR.to_owned()), false, None)),
             )
-            .with_drawn(
-                0,
-                path,
-                false,
-                crate::work::picture::draw(path, PREVIEW_VECTOR),
-            ),
+            .with_drawn(0, path, false, crate::work::picture::draw(PREVIEW_VECTOR)),
         _ => {
             let palette = crate::work::picture::Palette::of(
-                pm_theme::default_family().variant(pm_theme::Appearance::Dark),
+                pm_components::theme::default_family()
+                    .variant(pm_components::theme::Appearance::Dark),
                 true,
             );
             pm_components::figures::figures_of(PREVIEW_MARKDOWN, Some(path))
@@ -4520,14 +6315,190 @@ fn previewed(path: &str) -> WorkspaceState {
                                 density: 1.0,
                             }),
                         ),
+                        pm_components::figures::Wanted::Prototype { .. } => state,
                     },
                 )
         }
     }
 }
 
+/// A picture standing in for what the browser helper renders of a document: a page `width` by `height` pixels with a bar in `hue` across its top and bands of content under it, so that a card or a tile shows its layout without the helper.
+fn mock_page(width: u32, height: u32, hue: [u8; 3]) -> pm_components::figures::Drawing {
+    let pixels = (0..height)
+        .flat_map(|y| {
+            (0..width).flat_map(move |x| {
+                let bar = y < height / 8;
+                let inside = x > width / 12 && x < width * 11 / 12;
+                let band = !bar && inside && (y * 8 / height) % 2 == 1;
+                let [red, green, blue] = if bar {
+                    hue
+                } else if band {
+                    hue.map(|part| part / 2 + 110)
+                } else {
+                    [246, 247, 249]
+                };
+                [red, green, blue, 255]
+            })
+        })
+        .collect();
+    pm_components::figures::Drawing {
+        picture: rustle::ImageData::from_rgba(width, height, pixels)
+            .expect("as many pixels as the picture is large"),
+        density: 1.0,
+    }
+}
+
+/// The conversation of [`live`] with its agent having shown the reader an exhibit of `kind` on the way to its reply: a diagram drawn as the window draws one, or a prototype with a sample picture in place of the one the browser helper renders; without the picture when `pictured` is not set, so that the card shows what it does until one arrives.
+fn exhibited(kind: pm_harness::ExhibitKind, pictured: bool) -> WorkspaceState {
+    let state = live(Turn::Working);
+    let session = state.open_index().unwrap();
+    let (title, content) = match kind {
+        pm_harness::ExhibitKind::Diagram => (
+            "How the scroll offset survives a rebuild",
+            "flowchart LR\n    A[List rebuilt] --> B{Height changed?}\n    B -- yes --> C[Clamp to new height]\n    B -- no --> D[Keep offset]\n    C --> E[Draw]\n    D --> E",
+        ),
+        pm_harness::ExhibitKind::Prototype => (
+            "Sidebar with a sticky header",
+            "<!doctype html><title>Sidebar</title><body><h1>Sidebar</h1><p>A sticky header over a scrolling list.</p></body>",
+        ),
+    };
+    let exhibit = pm_harness::Exhibit {
+        id: "show-1".to_owned(),
+        title: title.to_owned(),
+        kind,
+        content: content.to_owned(),
+    };
+    let (key, wanted) = pm_components::exhibit::wanted_exhibit(&exhibit);
+    let drawn = match wanted {
+        pm_components::figures::Wanted::Diagram(source) => crate::work::picture::diagram(
+            &source,
+            &crate::work::picture::Palette::of(
+                pm_components::theme::default_family()
+                    .variant(pm_components::theme::Appearance::Dark),
+                true,
+            ),
+        ),
+        _ => Ok(mock_page(1024, 640, [79, 110, 247])),
+    };
+    let call = Tool {
+        id: exhibit.id.clone(),
+        title: Some("show".to_owned()),
+        kind: Some(Kind::Other),
+        state: Some(ToolState::Done),
+        target: Some(title.to_owned()),
+        diff: None,
+        output: None,
+        parent: None,
+        agent: None,
+        worktree: None,
+    };
+    let state = [
+        HarnessEvent::Tool(call),
+        HarnessEvent::Show(exhibit),
+        HarnessEvent::Said("That is how the offset is kept across a rebuild.".to_owned()),
+        HarnessEvent::Finished(None),
+    ]
+    .into_iter()
+    .fold(state, |state, event| state.heard(session, event));
+    if pictured {
+        state.with_figure(key, drawn)
+    } else {
+        state
+    }
+}
+
+/// `state` as the window leaves it on a system whose browser helper is not installed: every picture of a document it asked for answered with the line that says the browser is needed, and the helper known to be missing, so that the placeholders offer to install it.
+fn without_browser_helper(mut state: WorkspaceState) -> WorkspaceState {
+    state.set_browser_helper(pm_components::exhibit::Helper {
+        supported: true,
+        installed: false,
+        downloading: None,
+        failed: None,
+        outdated: false,
+    });
+    let asked = state.take_preview_requests();
+    asked.into_iter().fold(state, |state, request| {
+        state.with_figure(
+            request.key,
+            Err(pm_components::exhibit::PREVIEW_NEEDS_BROWSER.to_owned()),
+        )
+    })
+}
+
+/// `state` as the window leaves it when the browser is on and its helper runs but announced no sealed pages, as a helper older than the window does: every picture of a document it asked for answered with the line that says the browser needs an update, so that the placeholders offer one and the buttons that open documents are disabled.
+fn with_outdated_browser_helper(mut state: WorkspaceState) -> WorkspaceState {
+    state.window.general.embedded_browser = true;
+    state.set_browser_helper(pm_components::exhibit::Helper {
+        supported: true,
+        installed: true,
+        downloading: None,
+        failed: None,
+        outdated: true,
+    });
+    let asked = state.take_preview_requests();
+    asked.into_iter().fold(state, |state, request| {
+        state.with_figure(
+            request.key,
+            Err(pm_components::exhibit::PREVIEW_NEEDS_UPDATE.to_owned()),
+        )
+    })
+}
+
+/// The conversation of [`live`] with its agent waiting for an answer among three that have mockups, the first recommended and the second picked, each with a sample picture in place of the one the browser helper renders, or with none when `pictured` is not set.
+fn inquiring_mockups(pictured: bool) -> WorkspaceState {
+    let state = live(Turn::Working);
+    let session = state.open_index().unwrap();
+    let offered = [
+        (
+            "Sidebar (Recommended)",
+            "Sections listed down the left with the page beside them. Scales to many sections.",
+            [79, 110, 247],
+        ),
+        (
+            "Top tabs",
+            "Sections as tabs across the top. Compact, but crowded past six sections.",
+            [16, 160, 120],
+        ),
+        (
+            "Single page",
+            "Everything on one scrolling page, with no navigation.",
+            [214, 120, 40],
+        ),
+    ];
+    let mockup = |label: &str| format!("<!doctype html><title>{label}</title><h1>{label}</h1>");
+    let inquiry = Inquiry {
+        ticket: 1,
+        questions: vec![Question {
+            header: "Layout".to_owned(),
+            text: "Which layout should the settings window use?".to_owned(),
+            multiple: false,
+            alternatives: offered
+                .iter()
+                .map(|(label, description, _)| Alternative {
+                    label: (*label).to_owned(),
+                    description: (*description).to_owned(),
+                    mockup: Some(mockup(label)),
+                })
+                .collect(),
+        }],
+    };
+    let state = state
+        .heard(session, HarnessEvent::Inquire(inquiry))
+        .handle(Event::Chat(ChatEvent::InquiryPick(1)));
+    if !pictured {
+        return state;
+    }
+    offered.iter().fold(state, |state, (label, _, hue)| {
+        let (key, _) = pm_components::exhibit::wanted_document(
+            &mockup(label),
+            pm_components::exhibit::MOCKUP_VIEWPORT,
+        );
+        state.with_figure(key, Ok(mock_page(640, 400, *hue)))
+    })
+}
+
 /// A picture that fades from red to blue, for a snapshot of a preview.
-fn gradient() -> pm_renderer::Picture {
+fn gradient() -> rustle::ImageData {
     let (width, height) = (200u32, 120u32);
     let pixels = (0..height)
         .flat_map(|y| {
@@ -4535,12 +6506,8 @@ fn gradient() -> pm_renderer::Picture {
                 .flat_map(move |x| [(255 * x / width) as u8, (255 * y / height) as u8, 200, 255])
         })
         .collect();
-    pm_renderer::Picture {
-        key: 1,
-        width,
-        height,
-        pixels: std::sync::Arc::new(pixels),
-    }
+    rustle::ImageData::from_rgba(width, height, pixels)
+        .expect("as many pixels as the picture is large")
 }
 
 /// A listing of the registry of tool servers, for a snapshot.
@@ -4558,16 +6525,63 @@ fn tool_listing(title: &str, name: &str, target: &str) -> pm_protocol::ToolListi
     }
 }
 
+/// `state` with the scrolling area `area` picks moved `by` logical pixels on
+/// from where it is, towards its end, and no further than `room`, as the reader
+/// scrolling it would before it is drawn: for a conversation, `by` is how much
+/// further back from its end it goes.
+fn scrolled(
+    mut state: WorkspaceState,
+    area: impl Fn(&WorkspaceState) -> &rustle::ScrollState,
+    by: f32,
+    room: f32,
+) -> WorkspaceState {
+    let scroll = area(&state);
+    scroll.jump_to((scroll.offset() + by).clamp(0.0, room));
+    state.follow_scrolls();
+    state
+}
+
+/// `state` with the file shown scrolled `by` logical pixels down from its
+/// top, the space of 8 above its first line counted, as the reader scrolling
+/// it would before it is drawn.
+fn code_scrolled(state: WorkspaceState, by: f32) -> WorkspaceState {
+    let (columns, row) = (state.wrap_columns(), state.editor.row_height());
+    state
+        .shown_viewer()
+        .expect("a file is shown")
+        .scroll_to_row((by - 8.0) / row, columns, row);
+    state
+}
+
+/// How far the page of the settings of `state` that lists servers is scrolled.
+fn settings_scroll(state: &WorkspaceState) -> &rustle::ScrollState {
+    &state.settings_servers.scroll
+}
+
+/// Fixtures that scroll an area of the workspace in a chain of changes.
+trait Scrolls {
+    /// The workspace with the settings page scrolled `by` logical pixels
+    /// further down, no further than `room`.
+    fn scrolled_settings(self, by: f32, room: f32) -> Self;
+}
+
+impl Scrolls for WorkspaceState {
+    fn scrolled_settings(self, by: f32, room: f32) -> Self {
+        scrolled(self, settings_scroll, by, room)
+    }
+}
+
 #[cfg(test)]
 mod offer_tests {
     use super::*;
-    use pm_components::language_offer::{OFFER_DECLINE, OFFER_INSTALL};
+    use pm_components::areas::EditorEvent;
+
     use pm_components::state::Outgoing;
 
     /// Pressing Install asks for the language, and once the server lists it installed the open file takes it.
     #[test]
     fn install_asks_and_the_file_takes_the_language() {
-        let mut state = language_offer().after(OFFER_INSTALL);
+        let mut state = language_offer().handle(Event::Editor(EditorEvent::OfferInstall));
         let asked = state.take_outbox().into_iter().any(|outgoing| {
             matches!(outgoing, Outgoing::InstallExtensions { ids } if ids == ["javascript"])
         });
@@ -4590,10 +6604,10 @@ mod offer_tests {
     /// Pressing Not now remembers the language, and it is not offered or installed from the bar after.
     #[test]
     fn declining_is_remembered() {
-        let mut state = language_offer().after(OFFER_DECLINE);
+        let mut state = language_offer().handle(Event::Editor(EditorEvent::OfferDecline));
         assert_eq!(state.window.general.declined_languages, ["javascript"]);
         state.take_outbox();
-        let mut state = state.after(OFFER_INSTALL);
+        let mut state = state.handle(Event::Editor(EditorEvent::OfferInstall));
         assert!(
             !state
                 .take_outbox()
@@ -4606,7 +6620,7 @@ mod offer_tests {
 #[cfg(test)]
 mod performance_tests {
     use super::*;
-    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::alloc::{GlobalAlloc, Layout};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// The bytes handed out and not yet returned, and the bytes handed out in total.
@@ -4614,39 +6628,56 @@ mod performance_tests {
     /// The bytes handed out in total, never reduced.
     static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
-    /// An allocator that counts what it hands out, so a benchmark can say where memory goes.
+    /// An allocator that counts what it hands out, so a benchmark can say where memory goes,
+    /// and hands it out from mimalloc, the program's own allocator, so benchmarks time what
+    /// the program does.
     struct Counting;
 
-    // SAFETY: every call is forwarded unchanged to the system allocator.
+    // SAFETY: every call is forwarded unchanged to mimalloc.
     unsafe impl GlobalAlloc for Counting {
-        /// Allocates from the system and counts the bytes.
+        /// Allocates from mimalloc and counts the bytes.
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             LIVE.fetch_add(layout.size(), Ordering::Relaxed);
             TOTAL.fetch_add(layout.size(), Ordering::Relaxed);
-            unsafe { System.alloc(layout) }
+            unsafe { mimalloc::MiMalloc.alloc(layout) }
         }
 
-        /// Returns the memory to the system and counts the bytes back.
+        /// Returns the memory to mimalloc and counts the bytes back.
         unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
             LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            unsafe { System.dealloc(pointer, layout) }
+            unsafe { mimalloc::MiMalloc.dealloc(pointer, layout) }
+        }
+
+        /// Grows or shrinks in place where mimalloc can, as the program's allocator does,
+        /// and counts the difference.
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            LIVE.fetch_add(size, Ordering::Relaxed);
+            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+            TOTAL.fetch_add(size.saturating_sub(layout.size()), Ordering::Relaxed);
+            unsafe { mimalloc::MiMalloc.realloc(pointer, layout, size) }
         }
     }
 
     #[global_allocator]
     static ALLOCATOR: Counting = Counting;
 
-    /// Measures a long conversation while an agent streams into it: each frame hears one chunk, then builds, lays out and paints.
+    /// Lays the main window out at the snapshot size, with `focused` holding focus, as a frame would.
+    fn laid(screen: &Screen, width: f32, focused: Option<Target>) -> pm_components::tagged::Laid {
+        super::lay_out(
+            width,
+            HEIGHT as f32,
+            focused,
+            super::content(screen.clone(), None, (width, HEIGHT as f32)),
+        )
+    }
+
+    /// Measures a long conversation while an agent streams into it: each frame hears one chunk, then composes and lays out.
     #[test]
     #[ignore = "manual CPU benchmark: cargo test -p pandemonium benchmark_streaming -- --ignored --nocapture --test-threads=1"]
     fn benchmark_streaming() {
         for (long_chat, paragraphs) in [(false, false), (true, false), (false, true)] {
             let state = input_stress(false, long_chat);
             let mut screen = Screen::Workspace(state);
-            let mut shaper = scene::shaper();
-            let mut cached = scene::Cached::default();
-            let theme = default_family().dark;
-            let mut list = DrawList::new();
             let (mut heard, mut painted) = (Vec::new(), Vec::new());
             let live_start = LIVE.load(Ordering::Relaxed);
             let mut live_before = 0;
@@ -4661,23 +6692,16 @@ mod performance_tests {
                     total_before = TOTAL.load(Ordering::Relaxed);
                 }
                 let started = std::time::Instant::now();
-                screen = screen.heard(
-                    0,
-                    pm_acp::Event::Said(format!(
-                        "chunk {version} of **streamed** words and `code`. "
-                    )),
-                );
+                screen = screen.in_workspace(|state| {
+                    state.heard(
+                        0,
+                        pm_harness::Event::Said(format!(
+                            "chunk {version} of **streamed** words and `code`. "
+                        )),
+                    )
+                });
                 let heard_at = started.elapsed();
-                std::hint::black_box(cached.paint(
-                    version,
-                    WIDTH as f32,
-                    HEIGHT as f32,
-                    &screen,
-                    &Input::default(),
-                    &theme,
-                    &mut shaper,
-                    &mut list,
-                ));
+                std::hint::black_box(laid(&screen, WIDTH as f32, None));
                 if version > 0 {
                     heard.push(heard_at.as_secs_f64() * 1000.0);
                     painted.push((started.elapsed() - heard_at).as_secs_f64() * 1000.0);
@@ -4698,120 +6722,42 @@ mod performance_tests {
         }
     }
 
-    /// Measures rebuilding the same screen against repainting retained geometry, without GPU submission.
+    /// Measures composing and laying out the same screen frame after frame, without GPU submission.
     #[test]
     #[ignore = "manual CPU benchmark: cargo test -p pandemonium benchmark_retained_screen -- --ignored --nocapture"]
     fn benchmark_retained_screen() {
         let screen = Shot::FilesScrolled.screen();
-        let mut shaper = scene::shaper();
-        let mut list = DrawList::new();
-        let theme = default_family().dark;
-        let mut cached = scene::Cached::default();
-        for retained in [false, true] {
-            let mut samples = Vec::new();
-            for frame in 0..61 {
-                let input = Input {
-                    pointer: PointerState {
-                        position: Some((1200.0, 220.0 + (frame % 20) as f32 * 24.0)),
-                        ..PointerState::default()
-                    },
-                    elapsed_ms: frame as f32 * 16.67,
-                    ..Input::default()
-                };
-                let started = std::time::Instant::now();
-                let output = if retained {
-                    cached.paint(
-                        0,
-                        WIDTH as f32,
-                        HEIGHT as f32,
-                        &screen,
-                        &input,
-                        &theme,
-                        &mut shaper,
-                        &mut list,
-                    )
-                } else {
-                    scene::paint(
-                        WIDTH as f32,
-                        HEIGHT as f32,
-                        &screen,
-                        &input,
-                        &theme,
-                        &mut shaper,
-                        &mut list,
-                    )
-                };
-                std::hint::black_box(output);
-                if frame > 0 {
-                    samples.push(started.elapsed().as_secs_f64() * 1000.0);
-                }
+        let mut samples = Vec::new();
+        for frame in 0..61 {
+            let started = std::time::Instant::now();
+            std::hint::black_box(laid(&screen, WIDTH as f32, None));
+            if frame > 0 {
+                samples.push(started.elapsed().as_secs_f64() * 1000.0);
             }
-            samples.sort_by(f64::total_cmp);
-            eprintln!(
-                "screen build+layout+paint retained={retained}: p50={:.2} p95={:.2} p99={:.2} ms",
-                samples[29], samples[56], samples[59]
-            );
         }
+        samples.sort_by(f64::total_cmp);
+        eprintln!(
+            "screen compose+layout: p50={:.2} p95={:.2} p99={:.2} ms",
+            samples[29], samples[56], samples[59]
+        );
     }
 
-    /// Model updates and viewport changes rebuild retained geometry and font changes can clear it.
+    /// Model updates and viewport changes lay the screen out again, and the same screen lays out the same.
     #[test]
     fn retained_screen_invalidates_for_content_and_viewport() {
-        let mut cached = scene::Cached::default();
-        let mut shaper = scene::shaper();
-        let mut list = DrawList::new();
         let mut state = files();
-        let theme = default_family().dark;
-        let input = Input::default();
-        let first = cached.paint(
-            0,
-            WIDTH as f32,
-            HEIGHT as f32,
-            &Screen::Workspace(state.clone()),
-            &input,
-            &theme,
-            &mut shaper,
-            &mut list,
-        );
+        let first = laid(&Screen::Workspace(state.clone()), WIDTH as f32, None);
         state.open_tree.insert("crates".to_owned());
         let screen = Screen::Workspace(state);
-        let changed = cached.paint(
-            1,
-            WIDTH as f32,
-            HEIGHT as f32,
-            &screen,
-            &input,
-            &theme,
-            &mut shaper,
-            &mut list,
-        );
-        assert!(changed.regions.len() > first.regions.len());
-        let resized = cached.paint(
-            1,
-            1000.0,
-            HEIGHT as f32,
-            &screen,
-            &input,
-            &theme,
-            &mut shaper,
-            &mut list,
-        );
-        assert_ne!(changed.regions, resized.regions);
-        cached.clear();
-        let rebuilt = cached.paint(
-            1,
-            1000.0,
-            HEIGHT as f32,
-            &screen,
-            &input,
-            &theme,
-            &mut shaper,
-            &mut list,
-        );
-        assert_eq!(resized.regions, rebuilt.regions);
+        let changed = laid(&screen, WIDTH as f32, None);
+        assert!(changed.nodes.len() > first.nodes.len());
+        let resized = laid(&screen, 1000.0, None);
+        assert_ne!(changed.nodes, resized.nodes);
+        let rebuilt = laid(&screen, 1000.0, None);
+        assert_eq!(resized.nodes, rebuilt.nodes);
     }
 
-    /// Measures editing and drawing independently for prompt size and conversation size.
+    /// Measures editing and laying out independently for prompt size and conversation size.
     #[test]
     #[ignore = "manual CPU benchmark: cargo test -p pandemonium benchmark_typing -- --ignored --nocapture"]
     fn benchmark_typing() {
@@ -4819,27 +6765,19 @@ mod performance_tests {
         {
             let state = input_stress(long_prompt, long_chat);
             let mut screen = Screen::Workspace(state);
-            let mut shaper = scene::shaper();
-            let mut cached = scene::Cached::default();
-            let theme = default_family().dark;
-            let mut list = DrawList::new();
             let mut samples = Vec::new();
             for version in 0..21 {
                 let started = std::time::Instant::now();
-                screen = screen.edited(PROMPT, pm_text::Edit::Insert('x'));
-                let input = Input {
-                    focused: Some(PROMPT),
-                    ..Input::default()
-                };
-                std::hint::black_box(cached.paint(
-                    version,
-                    WIDTH as f32,
-                    HEIGHT as f32,
+                screen = screen.in_workspace(|state| {
+                    state.handle(Event::Field(FieldEvent::Typed {
+                        field: Target::Composer(ComposerEvent::Prompt),
+                        text: String::from("x"),
+                    }))
+                });
+                std::hint::black_box(laid(
                     &screen,
-                    &input,
-                    &theme,
-                    &mut shaper,
-                    &mut list,
+                    WIDTH as f32,
+                    Some(Target::Composer(ComposerEvent::Prompt)),
                 ));
                 if version > 0 {
                     samples.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -4857,56 +6795,40 @@ mod performance_tests {
 /// Writes one frame of the window with a live page open in the browser to a PNG, after sending a few events into the page when `interact`, and with the developer tools open when `tools`; prints the title the page ends with.
 pub fn write_browser(path: &Path, url: &str, tools: bool, interact: bool) -> Result<(), String> {
     use pm_browser::{Button as Mouse, Engine, Key as Typed, Modifiers as Held, View};
-    use pm_components::browser::{
-        BROWSER_BODY, BROWSER_TOOLS_BODY, PAGE_SURFACE, Pointer, TOOLS_SURFACE,
-    };
-    use pm_renderer::Picture;
+    use pm_components::browser::Pointer;
     use std::time::Duration;
 
-    let (width, height) = (WIDTH, HEIGHT);
-    let theme_family = default_family();
-    let theme = theme_family.variant(Appearance::Dark);
-    let mut shaper = scene::shaper();
-    let mut renderer = Renderer::headless(width, height, 1.0).map_err(|error| error.to_string())?;
-    let mut list = DrawList::new();
-    let input = Input {
-        pointer: PointerState::default(),
-        focused: None,
-        elapsed_ms: 0.0,
-        selection: None,
-        held_bar: None,
-    };
+    let (width, height) = (WIDTH as f32, HEIGHT as f32);
     let mut workspace = workspace_sample();
     workspace.open_browser(url);
     if tools {
         workspace = workspace.browser_tools_shown();
     }
     let mut screen = Screen::Workspace(workspace);
-    let region = |output: &pm_ui::Output, id: FocusId| {
-        output
-            .regions
-            .iter()
-            .find(|region| region.id == id)
-            .map(|region| region.rect)
-    };
-    let output = scene::paint(
-        width as f32,
-        height as f32,
-        &screen,
-        &input,
-        theme,
-        &mut shaper,
-        &mut list,
+    let output = lay_out(
+        width,
+        height,
+        None,
+        content(screen.clone(), None, (width, height)),
     );
-    let body = region(&output, BROWSER_BODY).ok_or("the page has no window")?;
+    let region = |id: Target| output.region(id);
+    let body =
+        region(Target::Browser(BrowserEvent::BrowserBody)).ok_or("the page has no window")?;
     let engine = Engine::start().map_err(|error| error.to_string())?;
-    let page = View::open(&engine, url, body.width as u32, body.height as u32, 1.0)
-        .map_err(|error| error.to_string())?;
+    let page = View::open(
+        &engine,
+        url,
+        body.size.width as u32,
+        body.size.height as u32,
+        1.0,
+    )
+    .map_err(|error| error.to_string())?;
     let pump = |seconds: f64| std::thread::sleep(Duration::from_secs_f64(seconds));
     let tools_view = if tools {
-        let room = region(&output, BROWSER_TOOLS_BODY).ok_or("the tools have no window")?;
+        let room = region(Target::Browser(BrowserEvent::BrowserToolsBody))
+            .ok_or("the tools have no window")?;
         pump(2.0);
-        Some(page.open_devtools(room.width as u32, room.height as u32, 1.0))
+        Some(page.open_devtools(room.size.width as u32, room.size.height as u32, 1.0))
     } else {
         None
     };
@@ -4939,13 +6861,9 @@ pub fn write_browser(path: &Path, url: &str, tools: bool, interact: bool) -> Res
         page.scrolled(200, 300, 0, -300, none);
         pump(1.0);
     }
-    let picture = |view: &View, surface: u32| {
-        view.frame().map(|frame| Picture {
-            key: Picture::live_key(surface, frame.generation),
-            width: frame.width,
-            height: frame.height,
-            pixels: frame.rgba,
-        })
+    let picture = |view: &View, texture: rustle::ImageKey| {
+        view.frame()
+            .and_then(|frame| crate::app::frame_picture(texture, &frame, (0, 0)))
     };
     let title = page.title();
     let Screen::Workspace(state) = &mut screen;
@@ -4956,7 +6874,7 @@ pub fn write_browser(path: &Path, url: &str, tools: bool, interact: bool) -> Res
             .map_or(1, |browser| browser.active_id());
         state.browser_tab_painted(
             first,
-            picture(&page, PAGE_SURFACE),
+            picture(&page, rustle::ImageKey::new()),
             &title,
             &page.address(),
             Pointer::Arrow,
@@ -4964,27 +6882,164 @@ pub fn write_browser(path: &Path, url: &str, tools: bool, interact: bool) -> Res
         );
         if let Some(tools) = tools_view
             .as_ref()
-            .and_then(|view| picture(view, TOOLS_SURFACE))
+            .and_then(|view| picture(view, rustle::ImageKey::new()))
         {
             state.browser_tools_painted(tools);
         }
     }
     println!("title: {title}");
-    scene::paint(
-        width as f32,
-        height as f32,
-        &screen,
-        &input,
-        theme,
-        &mut shaper,
-        &mut list,
-    );
-    let pixels = renderer
-        .snapshot(&list, &mut shaper, scene::ground(theme))
-        .ok_or("the renderer could not read its frame back")?;
+    let frame = Frame {
+        clock_ms: 0.0,
+        family: default_family(),
+        appearance: Appearance::Dark,
+        ..Frame::new(width, height)
+    };
+    let written = write_png(path, &frame, content(screen, None, (width, height)));
     drop(tools_view);
     drop(page);
     drop(engine);
-    image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8)
-        .map_err(|error| error.to_string())
+    written.map_err(|error| error.to_string())
+}
+
+/// `state` with Ollama and OpenRouter hidden from new sessions, as the settings keep it.
+fn hiding_local_agents(mut state: WorkspaceState) -> WorkspaceState {
+    state.machine.agents.hidden = vec!["ollama".to_owned(), "openrouter".to_owned()];
+    state
+}
+
+/// Two model servers as the server declares them: a gateway with a saved key and a fixed list of models, and a local server whose models are asked of it.
+fn model_servers() -> Vec<pm_harness::ModelServer> {
+    let server = |id: &str, label: &str, base_url: &str, models: &[&str]| pm_harness::ModelServer {
+        id: id.to_owned(),
+        label: Some(label.to_owned()),
+        base_url: base_url.to_owned(),
+        wire: pm_harness::ServerWire::ChatCompletions,
+        api_key_env: Vec::new(),
+        api_key: None,
+        has_api_key: false,
+        headers: Vec::new(),
+        default_model: None,
+        models: models.iter().map(|model| (*model).to_owned()).collect(),
+        replay_reasoning: false,
+    };
+    let mut gateway = server(
+        "gateway",
+        "Company Gateway",
+        "https://llm.example.com/v1",
+        &["gpt-6.1-terra", "claude-opus-5.5", "gemini-4-pro"],
+    );
+    gateway.wire = pm_harness::ServerWire::Responses;
+    gateway.has_api_key = true;
+    let mut local = server("local-vllm", "Local vLLM", "http://localhost:8000/v1", &[]);
+    local.api_key_env = vec!["VLLM_API_KEY".to_owned()];
+    vec![gateway, local]
+}
+
+/// The page for starting work on the declared Company Gateway, the only agent signed in, offering the models it was given.
+fn server_models() -> WorkspaceState {
+    let here = std::env::current_dir().unwrap_or_default();
+    let projects: Vec<Project> = Project::from_source(&here.to_string_lossy())
+        .into_iter()
+        .collect();
+    let state = WorkspaceState::new(&projects).with_model_servers(model_servers());
+    let place = state.agent_position("gateway").unwrap_or_default();
+    let picks: Vec<Pick> = model_servers()[0]
+        .models
+        .iter()
+        .map(|model| Pick {
+            value: model.clone(),
+            name: model.clone(),
+            description: String::new(),
+        })
+        .collect();
+    let mut discovery = claude_discovery();
+    if let Some(model) = discovery
+        .settings
+        .iter_mut()
+        .find(|setting| setting.category == "model")
+    {
+        model.current = picks[0].value.clone();
+        model.picks = picks;
+    }
+    let mut state = signed_in(state.with_discovery(place, discovery), &["gateway"]);
+    state.agent = place;
+    state
+}
+
+/// The page for starting work with an agent that offers as many models as a hosted router does.
+fn many_models() -> WorkspaceState {
+    let vendors = [
+        "openai",
+        "anthropic",
+        "google",
+        "meta-llama",
+        "mistralai",
+        "qwen",
+        "z-ai",
+        "deepseek",
+    ];
+    let families = [
+        "gpt-6.1-terra",
+        "claude-opus-5.5",
+        "gemini-4-pro",
+        "llama-5-405b",
+        "devstral-3",
+        "qwen4-coder",
+        "glm-5.3",
+        "deepseek-v5",
+    ];
+    let picks: Vec<Pick> = (0..80)
+        .map(|place| {
+            let value = format!("{}/{}-{place}", vendors[place % 8], families[place % 8]);
+            Pick {
+                value: value.clone(),
+                name: value,
+                description: String::new(),
+            }
+        })
+        .collect();
+    let mut discovery = claude_discovery();
+    if let Some(model) = discovery
+        .settings
+        .iter_mut()
+        .find(|setting| setting.category == "model")
+    {
+        model.current = picks[0].value.clone();
+        model.picks = picks;
+    }
+    let here = std::env::current_dir().unwrap_or_default();
+    let projects: Vec<Project> = Project::from_source(&here.to_string_lossy())
+        .into_iter()
+        .collect();
+    WorkspaceState::new(&projects).with_discovery(0, discovery)
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    /// The pixels of the workspace shot drawn 700 ms in with the pointer at `pointer`.
+    fn workspace_pixels(pointer: Option<(f32, f32)>) -> Vec<u8> {
+        let (frame, drawn) = prepare(700.0, pointer, None, Appearance::Dark, Shot::Workspace, 1.0);
+        offscreen::pixels(&frame, drawn).expect("drawn").2
+    }
+
+    /// How many pixels differ between `one` and `other`, both RGBA.
+    fn changed(one: &[u8], other: &[u8]) -> usize {
+        one.chunks(4)
+            .zip(other.chunks(4))
+            .filter(|(one, other)| one != other)
+            .count()
+    }
+
+    /// The pointer resting on a sidebar row lights it, and resting on a title-bar button
+    /// shows its tooltip, a larger change than the button's own hover fill.
+    #[test]
+    fn the_pointer_shows_hover_and_tooltips() {
+        let bare = workspace_pixels(None);
+        let row = changed(&bare, &workspace_pixels(Some((120.0, 146.0))));
+        assert!(row > 0, "a hovered row looks the same");
+        let button = changed(&bare, &workspace_pixels(Some((1176.0, 19.0))));
+        assert!(button > 28 * 28, "no tooltip under the title-bar button");
+    }
 }

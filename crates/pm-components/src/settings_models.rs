@@ -1,0 +1,873 @@
+//! The model servers page of the settings window: the OpenAI-compatible servers declared on the server's machine, each offered as an agent with its models, the form a server is added or changed with, and the models a server is found to offer, picked from to make its list.
+
+use crate::areas::SettingsEvent;
+use crate::button;
+use crate::input::Input;
+use crate::target::Target;
+use crate::theme;
+use crate::theme::Frame;
+use crate::theme::sp;
+use pm_harness::{ModelServer, ServerWire};
+use rustle::Modifier;
+use rustle::TextFieldState;
+use rustle::phosphor;
+use rustle::{Alignment, Arrangement, TextOverflow};
+use rustle::{FlowOptions, flow_row_with};
+
+use crate::theme::{Radius, Role};
+
+use crate::Badge;
+use crate::agent_list::AgentEntry;
+use crate::button::Variant;
+use crate::checkbox::Checkbox;
+use crate::settings_machines::{editable_row, labelled, labelled_choices};
+use crate::settings_rows::{FOUND_MODEL_PICKS, MODEL_SERVER_EDITS, MODEL_SERVER_REMOVES};
+use crate::settings_servers::{
+    add_heading, boxed, form_buttons, note, paragraph, spread, wrapped_note,
+};
+use crate::state::{Outgoing, WorkspaceState};
+
+/// The protocols a server can speak, in the order the form offers them, with the names the form gives them and the choices picking them.
+const WIRES: [(ServerWire, &str, Target); 2] = [
+    (
+        ServerWire::ChatCompletions,
+        "Chat Completions",
+        Target::Settings(SettingsEvent::ModelWireChat),
+    ),
+    (
+        ServerWire::Responses,
+        "Responses",
+        Target::Settings(SettingsEvent::ModelWireResponses),
+    ),
+];
+
+/// The id a server is given when its name makes none.
+const FALLBACK_ID: &str = "server";
+
+/// What the model servers page keeps: the servers as the server holds them, the form while one is open, and why the last change could not be made.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelServers {
+    /// The servers declared, in the order they are offered, without their keys.
+    pub servers: Vec<ModelServer>,
+    /// The form for declaring or changing a server, while one is open.
+    pub form: Option<ModelServerForm>,
+    /// Why the servers could not be read or changed, when the last attempt failed.
+    pub error: Option<String>,
+    /// The ticket the next question about a server's models goes under.
+    next_ticket: u64,
+}
+
+/// What asking a server for its models came to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    /// The ticket of the question waited for, while it is.
+    pub asking: Option<u64>,
+    /// The models the server offered at the last answer, in its order.
+    pub models: Vec<String>,
+    /// Why the server could not be asked, when it could not.
+    pub error: Option<String>,
+}
+
+/// A model server being described: which one it replaces, the boxes it is written in, and the models it was found to offer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelServerForm {
+    /// The place in the list of the server being changed, or nothing for a new one.
+    index: Option<usize>,
+    /// The id of the server being changed, which stays as it was; nothing for a new one, which is given one from its name.
+    id: Option<String>,
+    /// What it is called.
+    name: TextFieldState,
+    /// The address `/chat/completions`, `/responses` and `/models` are appended to.
+    base_url: TextFieldState,
+    /// The protocol it speaks.
+    wire: ServerWire,
+    /// A new API key; left blank to keep the one saved.
+    key: TextFieldState,
+    /// The environment variables its key is read from, separated by commas or spaces.
+    key_env: TextFieldState,
+    /// The models it offers, separated by commas; blank to ask the server.
+    models: TextFieldState,
+    /// Whether a key is saved for it already.
+    has_key: bool,
+    /// What asking the server for its models came to.
+    pub found: Found,
+}
+
+impl ModelServerForm {
+    /// A form holding `server`, which is at `index` of the list, or an empty one for a new server.
+    fn holding(index: Option<usize>, server: Option<&ModelServer>) -> Self {
+        let text = |of: fn(&ModelServer) -> String| {
+            TextFieldState::new(server.map(of).unwrap_or_default())
+        };
+        Self {
+            index,
+            id: server.map(|server| server.id.clone()),
+            name: text(label_of),
+            base_url: text(|server| server.base_url.clone()),
+            wire: server.map(|server| server.wire).unwrap_or_default(),
+            key: TextFieldState::default(),
+            key_env: text(|server| server.api_key_env.join(", ")),
+            models: text(|server| server.models.join(", ")),
+            has_key: server.is_some_and(|server| server.has_api_key),
+            found: Found::default(),
+        }
+    }
+
+    /// The models the form lists, in order, each once.
+    fn listed(&self) -> Vec<String> {
+        let mut listed: Vec<String> = Vec::new();
+        for model in words(&self.models.text()) {
+            if !listed.contains(&model) {
+                listed.push(model);
+            }
+        }
+        listed
+    }
+
+    /// Lists `model` in the form when it is not listed, or takes it out when it is.
+    fn toggle_model(&mut self, model: &str) {
+        let mut listed = self.listed();
+        match listed.iter().position(|held| held == model) {
+            Some(place) => {
+                listed.remove(place);
+            }
+            None => listed.push(model.to_owned()),
+        }
+        self.models = TextFieldState::new(listed.join(", "));
+    }
+
+    /// The server the form describes under `id`, whether or not it has a name yet; nothing until it has an address.
+    fn described(&self, id: String) -> Option<ModelServer> {
+        let base_url = self.base_url.text();
+        let base_url = base_url.trim();
+        if base_url.is_empty() {
+            return None;
+        }
+        let name = self.name.text();
+        let name = name.trim();
+        let key = self.key.text();
+        let key = key.trim();
+        Some(ModelServer {
+            id,
+            label: (!name.is_empty()).then(|| name.to_owned()),
+            base_url: base_url.to_owned(),
+            wire: self.wire,
+            api_key_env: words(&self.key_env.text()),
+            api_key: (!key.is_empty()).then(|| key.to_owned()),
+            has_api_key: self.has_key,
+            headers: Vec::new(),
+            default_model: None,
+            models: self.listed(),
+            replay_reasoning: false,
+        })
+    }
+
+    /// Whether the form holds enough to be kept: a name and an address.
+    fn complete(&self) -> bool {
+        !self.name.text().trim().is_empty() && !self.base_url.text().trim().is_empty()
+    }
+}
+
+/// What `server` is called: its label, or its id when it has none.
+fn label_of(server: &ModelServer) -> String {
+    server.label.clone().unwrap_or_else(|| server.id.clone())
+}
+
+/// The words of `text`, which are separated by commas, spaces or line breaks.
+fn words(text: &str) -> Vec<String> {
+    text.split(|letter: char| letter == ',' || letter.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The id a server called `name` is given: its name in lowercase, with every run of other letters made one `-`, and a number after it when `taken` has it already.
+fn id_from(name: &str, taken: &[String]) -> String {
+    let mut id = String::new();
+    for letter in name.trim().chars().flat_map(char::to_lowercase) {
+        if letter.is_ascii_alphanumeric() || letter == '_' {
+            id.push(letter);
+        } else if !id.is_empty() && !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    let stem = match id.trim_end_matches('-') {
+        "" => FALLBACK_ID.to_owned(),
+        stem => stem.to_owned(),
+    };
+    let mut candidate = stem.clone();
+    let mut number = 2;
+    while taken.contains(&candidate) {
+        candidate = format!("{stem}-{number}");
+        number += 1;
+    }
+    candidate
+}
+
+/// The boxes of the form: its name, address, key, key's variables and models.
+const FIELDS: [Target; 5] = [
+    Target::Settings(SettingsEvent::ModelName),
+    Target::Settings(SettingsEvent::ModelUrl),
+    Target::Settings(SettingsEvent::ModelKey),
+    Target::Settings(SettingsEvent::ModelKeyEnv),
+    Target::Settings(SettingsEvent::ModelList),
+];
+
+/// Whether `id` names a box of the form.
+pub(crate) fn is_model_field(id: Target) -> bool {
+    FIELDS.contains(&id)
+}
+
+impl AgentEntry {
+    /// The agents the app offers when `servers` are the model servers declared on the server: its built-in providers, then one agent for each server, under the server's id.
+    pub fn with_model_servers(servers: &[ModelServer]) -> Vec<Self> {
+        pm_harness::agents()
+            .iter()
+            .filter(|agent| !agent.server)
+            .map(|agent| Self {
+                id: agent.id.to_owned(),
+                name: agent.name.to_owned(),
+                server: false,
+            })
+            .chain(servers.iter().map(|server| Self {
+                id: server.id.clone(),
+                name: label_of(server),
+                server: true,
+            }))
+            .collect()
+    }
+}
+
+impl WorkspaceState {
+    /// The state with `servers` as the model servers declared on the server: the page lists them, every one is offered as an agent, and what each offers is asked for.
+    pub fn with_model_servers(mut self, servers: Vec<ModelServer>) -> Self {
+        self.set_agents(AgentEntry::with_model_servers(&servers));
+        self.settings_page.models.servers = servers;
+        self.settings_page.models.error = None;
+        self.ask_default_accounts();
+        for agent in self.offered_agents() {
+            if self
+                .settings_servers
+                .agents
+                .get(agent)
+                .is_some_and(|entry| entry.server)
+            {
+                self.outbox.push(Outgoing::Discover { agent, host: None });
+            }
+        }
+        self
+    }
+
+    /// The state after the server could not read or change the model servers, saying why on the page.
+    pub fn with_model_servers_failed(mut self, reason: String) -> Self {
+        self.settings_page.models.error = Some(reason);
+        self
+    }
+
+    /// The state with the models a server was found to offer, or why it could not be asked, when `ticket` is the question the form waits on.
+    pub fn with_found_models(mut self, ticket: u64, answer: Result<Vec<String>, String>) -> Self {
+        let Some(form) = self
+            .settings_page
+            .models
+            .form
+            .as_mut()
+            .filter(|form| form.found.asking == Some(ticket))
+        else {
+            return self;
+        };
+        form.found.asking = None;
+        (form.found.models, form.found.error) = match answer {
+            Ok(models) => (models, None),
+            Err(reason) => (Vec::new(), Some(reason)),
+        };
+        self
+    }
+
+    /// Carries out pressing `id` on the model servers page, and says whether it was something of it.
+    pub(crate) fn models_pressed(&mut self, id: Target) -> bool {
+        match id {
+            Target::Settings(SettingsEvent::ModelAdd) => {
+                self.settings_page.models.form = Some(ModelServerForm::holding(None, None))
+            }
+            Target::Settings(SettingsEvent::ModelCancel) => self.settings_page.models.form = None,
+            Target::Settings(SettingsEvent::ModelSave) => self.save_model_server(),
+            Target::Settings(SettingsEvent::ModelFind) => self.find_models(),
+            _ if let Some((wire, ..)) = WIRES.iter().find(|(.., held)| *held == id) => {
+                if let Some(form) = self.settings_page.models.form.as_mut() {
+                    form.wire = *wire;
+                }
+            }
+            _ if let Some(place) = FOUND_MODEL_PICKS.index_of(id) => {
+                if let Some(form) = self.settings_page.models.form.as_mut()
+                    && let Some(model) = form.found.models.get(place).cloned()
+                {
+                    form.toggle_model(&model);
+                }
+            }
+            _ if let Some(index) = MODEL_SERVER_EDITS.index_of(id) => {
+                let models = &mut self.settings_page.models;
+                models.form = models
+                    .servers
+                    .get(index)
+                    .map(|server| ModelServerForm::holding(Some(index), Some(server)));
+            }
+            _ if let Some(index) = MODEL_SERVER_REMOVES.index_of(id) => {
+                let models = &mut self.settings_page.models;
+                if let Some(server) = models.servers.get(index) {
+                    let id = server.id.clone();
+                    models.form = None;
+                    self.outbox.push(Outgoing::RemoveModelServer { id });
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// The ids the form's new server must not be given: the declared servers' and every agent's.
+    fn taken_ids(&self) -> Vec<String> {
+        self.settings_page
+            .models
+            .servers
+            .iter()
+            .map(|server| server.id.clone())
+            .chain(
+                pm_harness::agents()
+                    .iter()
+                    .map(|agent| agent.provider.to_owned()),
+            )
+            .chain(
+                self.settings_servers
+                    .agents
+                    .iter()
+                    .map(|agent| agent.id.clone()),
+            )
+            .collect()
+    }
+
+    /// The id of the server the form describes: the one it had, or one made from its name.
+    fn form_id(&self, form: &ModelServerForm) -> String {
+        form.id
+            .clone()
+            .unwrap_or_else(|| id_from(&form.name.text(), &self.taken_ids()))
+    }
+
+    /// Has the server keep the server the form describes, and puts the form away; a form missing its name or address stays open.
+    fn save_model_server(&mut self) {
+        let models = &self.settings_page.models;
+        let Some(form) = models.form.as_ref().filter(|form| form.complete()) else {
+            return;
+        };
+        let Some(server) = form.described(self.form_id(form)) else {
+            return;
+        };
+        self.settings_page.models.form = None;
+        self.outbox
+            .push(Outgoing::SaveModelServer(Box::new(server)));
+    }
+
+    /// Asks the server the form describes which models it offers, whether or not it is saved; a form without an address asks nothing.
+    fn find_models(&mut self) {
+        let Some(form) = self.settings_page.models.form.as_ref() else {
+            return;
+        };
+        let Some(mut server) = form.described(self.form_id(form)) else {
+            return;
+        };
+        server.models = Vec::new();
+        let models = &mut self.settings_page.models;
+        let ticket = models.next_ticket;
+        models.next_ticket += 1;
+        if let Some(form) = models.form.as_mut() {
+            form.found = Found {
+                asking: Some(ticket),
+                ..Found::default()
+            };
+        }
+        self.outbox.push(Outgoing::FindModels {
+            ticket,
+            server: Box::new(server),
+        });
+    }
+
+    /// The box `id` of the form, while it is open.
+    pub(crate) fn model_field(&self, id: Target) -> Option<&TextFieldState> {
+        let form = self.settings_page.models.form.as_ref()?;
+        let place = FIELDS.iter().position(|held| *held == id)?;
+        Some(
+            [
+                &form.name,
+                &form.base_url,
+                &form.key,
+                &form.key_env,
+                &form.models,
+            ][place],
+        )
+    }
+}
+
+/// Emits the models the server was found to offer, each with a box that lists it in the form or takes it out, or what asking it came to; nothing when it was not asked or offers none.
+fn found_node(form: &ModelServerForm, room: f32) {
+    let found = &form.found;
+    if found.asking.is_some() {
+        note("Asking the server for its models...");
+        return;
+    }
+    if let Some(reason) = &found.error {
+        wrapped_note(&format!("The server could not be asked: {reason}"), room);
+        return;
+    }
+    if found.models.is_empty() {
+        return;
+    }
+    let listed = form.listed();
+    rustle::column_arranged(
+        Modifier::new().fill_max_width(),
+        Arrangement::SpacedBy(theme::sp(2)),
+        Alignment::Start,
+        || {
+            wrapped_note(
+                &format!(
+                    "Found {} models; tick the ones to offer, or leave the list blank to offer every one.",
+                    found.models.len()
+                ),
+                (room - 48.0).max(160.0),
+            );
+            flow_row_with(
+                Modifier::new()
+                    .fill_max_width()
+                    .background_rounded(theme::color(Role::Background), Radius::Md.px())
+                    .outlined(Radius::Md)
+                    .padding(theme::sp(3)),
+                FlowOptions::new(sp(3), sp(3)),
+                || {
+                    for (place, model) in found.models.iter().enumerate() {
+                        let Some(pick) = FOUND_MODEL_PICKS.id(place) else {
+                            continue;
+                        };
+                        rustle::row_arranged(
+                            Modifier::new(),
+                            Arrangement::SpacedBy(theme::sp(2)),
+                            Alignment::Center,
+                            || {
+                                Checkbox::new(listed.contains(model), pick).build();
+                                rustle::basic_text(
+                                    Modifier::new(),
+                                    model.clone(),
+                                    theme::code(12, Role::Text),
+                                    TextOverflow::Ellipsis,
+                                );
+                            },
+                        );
+                    }
+                },
+            );
+        },
+    );
+}
+
+/// Emits the form a model server is declared or changed with, `room` logical pixels across.
+#[track_caller]
+fn form_node(form: &ModelServerForm, room: f32) {
+    let picked = WIRES
+        .iter()
+        .position(|(held, ..)| *held == form.wire)
+        .unwrap_or(0);
+    let key_hint = if form.has_key {
+        "Key saved; leave blank to keep it"
+    } else {
+        "sk-..."
+    };
+    rustle::column_arranged(
+        Modifier::new().fill_max_width().padding(theme::sp(3)),
+        Arrangement::SpacedBy(theme::sp(3)),
+        Alignment::Start,
+        || {
+            labelled(
+                "Name",
+                Input::new(&form.name, Target::Settings(SettingsEvent::ModelName))
+                    .placeholder("e.g. Company gateway")
+                    .submits(Target::Settings(SettingsEvent::ModelSave)),
+            );
+            labelled(
+                "Base URL",
+                Input::new(&form.base_url, Target::Settings(SettingsEvent::ModelUrl))
+                    .placeholder("e.g. http://localhost:8000/v1")
+                    .submits(Target::Settings(SettingsEvent::ModelSave)),
+            );
+            labelled_choices("API", &WIRES.map(|(_, name, _)| name), picked, |option| {
+                WIRES.get(option).map(|(.., id)| *id)
+            });
+            labelled(
+                "API key",
+                Input::new(&form.key, Target::Settings(SettingsEvent::ModelKey))
+                    .placeholder(key_hint)
+                    .submits(Target::Settings(SettingsEvent::ModelSave))
+                    .secure(true),
+            );
+            labelled(
+                "Or read the key from (environment variables)",
+                Input::new(&form.key_env, Target::Settings(SettingsEvent::ModelKeyEnv))
+                    .placeholder("e.g. GATEWAY_API_KEY")
+                    .submits(Target::Settings(SettingsEvent::ModelSave)),
+            );
+            labelled(
+                "Models (separated by commas; blank asks the server)",
+                Input::new(&form.models, Target::Settings(SettingsEvent::ModelList))
+                    .placeholder("e.g. qwen3-coder, gpt-oss-120b")
+                    .submits(Target::Settings(SettingsEvent::ModelSave)),
+            );
+            found_node(form, room);
+            spread(|| {
+                button::small_button(
+                    "Find models",
+                    Target::Settings(SettingsEvent::ModelFind),
+                    Variant::Outline,
+                )
+                .with_icon(phosphor::MAGNIFYING_GLASS)
+                .disabled(form.base_url.text().trim().is_empty() || form.found.asking.is_some())
+                .build();
+                form_buttons(
+                    Modifier::new(),
+                    Target::Settings(SettingsEvent::ModelCancel),
+                    Target::Settings(SettingsEvent::ModelSave),
+                    form.complete(),
+                );
+            });
+        },
+    );
+}
+
+/// How `server` is reached and what it offers, in the words under its name.
+fn detail_of(server: &ModelServer) -> String {
+    let wire = WIRES
+        .iter()
+        .find(|(held, ..)| *held == server.wire)
+        .map_or("", |(_, name, _)| name);
+    let models = match server.models.len() {
+        0 => "models asked of the server".to_owned(),
+        1 => "1 model".to_owned(),
+        many => format!("{many} models"),
+    };
+    format!("{wire} · {} · {models}", server.base_url)
+}
+
+/// How `server` is given its key, as a label beside its name: a key saved, the variables it reads, or nothing.
+fn key_badge(server: &ModelServer) -> Option<String> {
+    if server.has_api_key {
+        Some("Key saved".to_owned())
+    } else {
+        server
+            .api_key_env
+            .first()
+            .map(|variable| format!("Key from {variable}"))
+    }
+}
+
+/// Emits the row of the server at `index`: its name and how its key is given, over how it is reached and its models, with its buttons.
+fn server_row(index: usize, server: &ModelServer) {
+    let name = label_of(server);
+    editable_row(
+        || {
+            rustle::row_arranged(
+                Modifier::new(),
+                Arrangement::SpacedBy(theme::sp(2)),
+                Alignment::Center,
+                || {
+                    rustle::basic_text(
+                        Modifier::new(),
+                        name,
+                        theme::strong(13, Role::Text),
+                        TextOverflow::Ellipsis,
+                    );
+                    if let Some(said) = key_badge(server) {
+                        Badge::new(said).build();
+                    }
+                },
+            );
+            note(&detail_of(server));
+            if !server.models.is_empty() {
+                rustle::basic_text(
+                    Modifier::new().fill_max_width(),
+                    server.models.join(", "),
+                    theme::line(11, Role::Subtle),
+                    TextOverflow::Ellipsis,
+                );
+            }
+        },
+        Some((MODEL_SERVER_EDITS.id(index), MODEL_SERVER_REMOVES.id(index))),
+    );
+}
+
+/// What the page says about itself under its heading.
+pub(crate) const SUMMARY: &str = "OpenAI-compatible servers, such as a company gateway or a local vLLM, LM Studio or llama.cpp server. Each one is offered as an agent, with its models in the model picker.";
+
+/// Emits the body of the model servers page, `room` logical pixels across: `page`, what the caller put first, then what the page is for, then every server with the form while it is open.
+#[track_caller]
+pub(crate) fn body(state: &WorkspaceState, page: impl FnOnce(), room: f32) {
+    let models = &state.settings_page.models;
+    let form = models.form.as_ref();
+    let adding = form.is_some_and(|form| form.index.is_none());
+    page();
+    paragraph(SUMMARY, room);
+    if let Some(reason) = models.error.as_deref() {
+        wrapped_note(&format!("Could not change the servers: {reason}"), room);
+    }
+    add_heading(
+        "Servers",
+        models.servers.len(),
+        None,
+        Target::Settings(SettingsEvent::ModelAdd),
+        adding,
+    );
+    if models.servers.is_empty() && !adding {
+        note("No model servers are declared.");
+        return;
+    }
+    boxed(|| {
+        for (index, server) in models.servers.iter().enumerate() {
+            rustle::key(index, || match form {
+                Some(form) if form.index == Some(index) => form_node(form, room),
+                _ => server_row(index, server),
+            });
+        }
+        if let (Some(form), true) = (form, adding) {
+            form_node(form, room);
+        }
+    });
+}
+
+/// How many servers the page lists, in words, for its card on the Agents overview.
+pub(crate) fn count(state: &WorkspaceState) -> String {
+    format!("{} declared", state.settings_page.models.servers.len())
+}
+
+#[cfg(test)]
+/// Tests for the model servers page: declaring, changing and removing a server, and finding its models.
+mod tests {
+    use super::*;
+    use crate::settings::Section;
+
+    /// A saved server with a key, whose models are asked of it.
+    fn saved() -> ModelServer {
+        ModelServer {
+            id: "gateway".to_owned(),
+            label: Some("Gateway".to_owned()),
+            base_url: "http://localhost:8000/v1".to_owned(),
+            wire: ServerWire::ChatCompletions,
+            api_key_env: Vec::new(),
+            api_key: None,
+            has_api_key: true,
+            headers: Vec::new(),
+            default_model: None,
+            models: Vec::new(),
+            replay_reasoning: false,
+        }
+    }
+
+    /// The state with the settings window open on the model servers page, listing `servers`, and nothing waiting to be sent.
+    fn open_with(servers: Vec<ModelServer>) -> WorkspaceState {
+        let mut state = WorkspaceState::new(&[])
+            .with_settings()
+            .settings_pressed(Section::ModelServers.id())
+            .with_model_servers(servers);
+        state.take_outbox();
+        state
+    }
+
+    /// Writes `text` into the box `id`.
+    fn typed(state: WorkspaceState, id: Target, text: &str) -> WorkspaceState {
+        state.typed(id, text)
+    }
+
+    /// Opening the page asks the server for its model servers.
+    #[test]
+    fn opening_the_page_asks_for_the_servers() {
+        let mut state = WorkspaceState::new(&[]).with_settings();
+        state.take_outbox();
+        let mut state = state.settings_pressed(Section::ModelServers.id());
+        assert!(
+            state
+                .take_outbox()
+                .iter()
+                .any(|outgoing| matches!(outgoing, Outgoing::ModelServers))
+        );
+    }
+
+    /// A server declared with a name, an address, the Responses API and a key is sent to be saved under an id made from its name, with its key, and the form goes away.
+    #[test]
+    fn a_new_server_is_saved_under_an_id_from_its_name() {
+        let state =
+            open_with(Vec::new()).settings_pressed(Target::Settings(SettingsEvent::ModelAdd));
+        let state = typed(
+            state,
+            Target::Settings(SettingsEvent::ModelName),
+            "Lab Box!",
+        );
+        let state = typed(
+            state,
+            Target::Settings(SettingsEvent::ModelUrl),
+            "http://lab:8000/v1",
+        );
+        let state = typed(
+            state,
+            Target::Settings(SettingsEvent::ModelKey),
+            "sk-secret",
+        );
+        let state = typed(
+            state,
+            Target::Settings(SettingsEvent::ModelList),
+            "qwen3-coder, gpt-oss  qwen3-coder",
+        );
+        let mut state = state
+            .settings_pressed(Target::Settings(SettingsEvent::ModelWireResponses))
+            .settings_pressed(Target::Settings(SettingsEvent::ModelSave));
+        assert!(state.settings_page.models.form.is_none());
+        let sent = state.take_outbox();
+        let Some(Outgoing::SaveModelServer(server)) = sent
+            .iter()
+            .find(|outgoing| matches!(outgoing, Outgoing::SaveModelServer(_)))
+        else {
+            panic!("nothing was saved: {sent:?}");
+        };
+        assert_eq!(server.id, "lab-box");
+        assert_eq!(server.label.as_deref(), Some("Lab Box!"));
+        assert_eq!(server.wire, ServerWire::Responses);
+        assert_eq!(server.api_key.as_deref(), Some("sk-secret"));
+        assert_eq!(server.models, ["qwen3-coder", "gpt-oss"]);
+    }
+
+    /// A form missing its address is not saved and stays open.
+    #[test]
+    fn an_incomplete_server_is_not_saved() {
+        let state =
+            open_with(Vec::new()).settings_pressed(Target::Settings(SettingsEvent::ModelAdd));
+        let mut state = typed(state, Target::Settings(SettingsEvent::ModelName), "Box")
+            .settings_pressed(Target::Settings(SettingsEvent::ModelSave));
+        assert!(state.settings_page.models.form.is_some());
+        assert!(
+            !state
+                .take_outbox()
+                .iter()
+                .any(|outgoing| matches!(outgoing, Outgoing::SaveModelServer(_)))
+        );
+    }
+
+    /// Editing a server never shows its saved key, keeps its id, and sends no key when the box is left blank, so the saved one stays.
+    #[test]
+    fn editing_keeps_the_id_and_the_saved_key() {
+        let state = open_with(vec![saved()]).settings_pressed(MODEL_SERVER_EDITS.at(0));
+        assert_eq!(
+            state
+                .text_field(Target::Settings(SettingsEvent::ModelKey))
+                .map(TextFieldState::text)
+                .as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            state
+                .text_field(Target::Settings(SettingsEvent::ModelName))
+                .map(TextFieldState::text)
+                .as_deref(),
+            Some("Gateway")
+        );
+        let mut state = typed(state, Target::Settings(SettingsEvent::ModelName), " Two")
+            .settings_pressed(Target::Settings(SettingsEvent::ModelSave));
+        let sent = state.take_outbox();
+        let Some(Outgoing::SaveModelServer(server)) = sent.first() else {
+            panic!("nothing was saved: {sent:?}");
+        };
+        assert_eq!(server.id, "gateway");
+        assert_eq!(server.label.as_deref(), Some("Gateway Two"));
+        assert_eq!(server.api_key, None);
+    }
+
+    /// Removing a server asks the server to take it out by its id.
+    #[test]
+    fn removing_sends_the_id() {
+        let mut state = open_with(vec![saved()]).settings_pressed(MODEL_SERVER_REMOVES.at(0));
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::RemoveModelServer { id } if id == "gateway"
+        )));
+    }
+
+    /// Finding models asks the server under a ticket with its list left out, the answer to that ticket is shown, and ticking a found model lists it in the form; an answer to another ticket is ignored.
+    #[test]
+    fn found_models_are_picked_into_the_list() {
+        let state = open_with(vec![saved()]).settings_pressed(MODEL_SERVER_EDITS.at(0));
+        let mut state = typed(state, Target::Settings(SettingsEvent::ModelList), "kept")
+            .settings_pressed(Target::Settings(SettingsEvent::ModelFind));
+        let sent = state.take_outbox();
+        let Some(Outgoing::FindModels { ticket, server }) = sent.first() else {
+            panic!("no models were asked for: {sent:?}");
+        };
+        assert!(server.models.is_empty());
+        assert_eq!(server.id, "gateway");
+        let ticket = *ticket;
+        let state = state.with_found_models(ticket + 1, Ok(vec!["stale".to_owned()]));
+        let form = state.settings_page.models.form.as_ref().unwrap();
+        assert_eq!(form.found.asking, Some(ticket));
+        let state = state.with_found_models(ticket, Ok(vec!["a".to_owned(), "b".to_owned()]));
+        let state = state
+            .settings_pressed(FOUND_MODEL_PICKS.at(1))
+            .settings_pressed(FOUND_MODEL_PICKS.at(1))
+            .settings_pressed(FOUND_MODEL_PICKS.at(0));
+        assert_eq!(
+            state
+                .text_field(Target::Settings(SettingsEvent::ModelList))
+                .map(TextFieldState::text)
+                .as_deref(),
+            Some("kept, a")
+        );
+        let state = state.with_found_models(ticket, Err("late".to_owned()));
+        assert!(
+            state
+                .settings_page
+                .models
+                .form
+                .as_ref()
+                .unwrap()
+                .found
+                .error
+                .is_none()
+        );
+    }
+
+    /// A server that could not be asked says why.
+    #[test]
+    fn a_failed_search_says_why() {
+        let state = open_with(vec![saved()])
+            .settings_pressed(MODEL_SERVER_EDITS.at(0))
+            .settings_pressed(Target::Settings(SettingsEvent::ModelFind));
+        let state = state.with_found_models(0, Err("connection refused".to_owned()));
+        let found = &state.settings_page.models.form.as_ref().unwrap().found;
+        assert_eq!(found.error.as_deref(), Some("connection refused"));
+        assert!(found.models.is_empty());
+    }
+
+    /// The declared servers are offered as agents after the built-in ones, named by their labels, and are asked what they offer.
+    #[test]
+    fn declared_servers_become_agents() {
+        let mut state = WorkspaceState::new(&[]).with_model_servers(vec![saved()]);
+        let last = state.settings_servers.agents.last().unwrap().clone();
+        assert_eq!(last.id, "gateway");
+        assert_eq!(last.name, "Gateway");
+        assert!(last.server);
+        let place = state.agent_position("gateway").unwrap();
+        assert!(state.take_outbox().iter().any(|outgoing| matches!(
+            outgoing,
+            Outgoing::Discover { agent, host: None } if *agent == place
+        )));
+        let state = state.with_model_servers(Vec::new());
+        assert!(state.agent_position("gateway").is_none());
+    }
+
+    /// An id made from a name is lowercase with its other letters made dashes, and numbered when taken.
+    #[test]
+    fn ids_are_made_from_names() {
+        assert_eq!(id_from("My  Gateway", &[]), "my-gateway");
+        assert_eq!(id_from("!!", &[]), "server");
+        assert_eq!(id_from("openai", &["openai".to_owned()]), "openai-2");
+    }
+}
