@@ -162,6 +162,13 @@ pub enum Event {
     },
     /// The agent put a visual in front of the reader, a diagram or a prototype, without waiting on them. The harness does not tell it again when the conversation is resumed, so the session's log is what keeps it.
     Show(Exhibit),
+    /// A prompt was rated before its turn started, which happens only while the `routine` slot sets a model: `routine` when it was rated routine and the routine slot's `model` answers it, otherwise the conversation's own `model` does.
+    Routed {
+        /// Whether the prompt was rated routine.
+        routine: bool,
+        /// The model that answers the prompt.
+        model: String,
+    },
 }
 
 /// What an agent says about itself when a conversation is opened.
@@ -321,6 +328,7 @@ impl Event {
                 to,
                 reason,
             }),
+            Wire::Routed { routine, model } => Some(Self::Routed { routine, model }),
         }
     }
 }
@@ -440,7 +448,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Find the parser".to_owned(),
             model: None,
-            category: None,
             background: false,
             state: SubagentState::Running,
             spent: None,

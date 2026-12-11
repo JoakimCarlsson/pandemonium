@@ -34,7 +34,7 @@ use pm_components::pointing::{CodePointer, Press, Stroke};
 use pm_components::theme::{Appearance, ThemeFamily};
 use pm_components::tree_actions::TreeTarget;
 use pm_editor::Edit;
-use pm_pages::{Screen, WorkspaceState};
+use pm_pages::Screen;
 use rustle::{Key, KeyEvent, Modifiers};
 
 mod asides;
@@ -172,8 +172,6 @@ pub struct App {
     /// The field the reader was typing in when the window last closed, which takes the
     /// keyboard back as it appears, until the reader presses or types anything or it has it.
     refocus: Option<Target>,
-    /// What held keyboard focus when the event loop last came to rest, for telling the screen which text field the reader left.
-    focus_before: Option<Target>,
     /// Whether the window's own close button asked it to close and nothing is left to ask first.
     closing: bool,
     /// What the press held in the shell's window took, so dragging marks the same amount.
@@ -370,7 +368,6 @@ impl App {
             saved_choices: Vec::new(),
             saved_editor: editor,
             work,
-            focus_before: None,
             closing: false,
             terminal_hold: None,
             terminal_hover: None,
@@ -1497,24 +1494,6 @@ impl App {
         if id == Target::Editor(EditorEvent::EditorField) && looks(self) != before {
             self.show_editor_caret();
         }
-    }
-
-    /// Tells the screen which text field the reader left, when keyboard focus moved off one since the event loop last came to rest, so a field that saves on leaving does.
-    fn tell_field_left(&mut self) {
-        let focused = self.focus.focused();
-        if focused == self.focus_before {
-            return;
-        }
-        if let Some(left) = self
-            .focus_before
-            .filter(|id| WorkspaceState::saves_on_leaving(*id))
-        {
-            self.model.update(|state| {
-                *state = std::mem::take(state)
-                    .in_workspace(|state| state.handle(Event::Field(FieldEvent::Left(left))))
-            });
-        }
-        self.focus_before = focused;
     }
 
     /// Scrolls the file shown just far enough to show its caret.

@@ -1977,7 +1977,6 @@ impl WorkspaceState {
             Event::Window(event) => self.pressed(Target::Window(event)),
             Event::Field(FieldEvent::Changed(field)) => self.field_typed(field),
             Event::Field(FieldEvent::Typed { field, text }) => self.typed(field, &text),
-            Event::Field(FieldEvent::Left(field)) => self.field_left(field),
             Event::Field(FieldEvent::Edited { field, edit }) => self.edited(field, edit),
         }
     }
@@ -2127,6 +2126,11 @@ impl WorkspaceState {
             }
             Target::Sidebar(SidebarEvent::AddProject) => return self.with_adder(),
             Target::Sidebar(SidebarEvent::Settings) => return self.with_settings(),
+            Target::Composer(ComposerEvent::RoutingPick) => {
+                return self
+                    .with_settings()
+                    .settings_pressed(crate::settings::Section::ModelSlots.id());
+            }
             Target::Window(WindowEvent::Update) => self.open_release(),
             Target::Window(WindowEvent::LanguageUpdate) => return self.with_extensions_page(),
             update if self.press_update(update) => {}
@@ -2188,17 +2192,6 @@ impl WorkspaceState {
         self.debug_revealed().problem_revealed()
     }
 
-    /// Whether the field `id` saves what was written in it when the reader leaves it: the boxes of a category on the models page.
-    pub fn saves_on_leaving(id: Target) -> bool {
-        crate::settings_slots::saves_on_leaving(id)
-    }
-
-    /// The state after the reader left the field named `id`, with what was written in it saved when it is one that saves on leaving.
-    pub(crate) fn field_left(mut self, id: Target) -> Self {
-        self.slot_field_left(id);
-        self
-    }
-
     /// The state after `edit` is made to the code editor's field, which `id` names.
     pub(crate) fn edited(mut self, id: Target, edit: Edit) -> Self {
         if id == Target::Editor(EditorEvent::EditorField) {
@@ -2232,7 +2225,6 @@ impl WorkspaceState {
             Target::Composer(ComposerEvent::MenuFilter) => self.menu_scroll.jump_to(0.0),
             id if crate::settings_drafts::is_draft_field(id) => self.draft_typed(),
             id if crate::settings_pages::is_setting_field(id) => self.setting_typed(id),
-            id if crate::settings_slots::is_slot_field(id) => self.slot_typed(id),
             Target::Settings(SettingsEvent::SettingsFind) => {
                 self.settings_servers.scroll.jump_to(0.0);
                 self.settings_page.picker = None;
@@ -2368,10 +2360,11 @@ impl WorkspaceState {
         self
     }
 
-    /// Takes what the agents have yet to be told off the state.
+    /// Takes what the agents have yet to be told off the state, asking first for what the window must keep current: a shell, problems, and the model slots.
     pub fn take_outbox(&mut self) -> Vec<Outgoing> {
         self.ensure_terminal();
         self.ask_problems_again();
+        self.keep_slots_current();
         std::mem::take(&mut self.outbox)
     }
 
@@ -2388,6 +2381,9 @@ impl WorkspaceState {
             self.plan_scroll.jump_to(0.0);
         }
         let finishing = matches!(&event, HarnessEvent::Finished(_) | HarnessEvent::Failed(_));
+        if finishing {
+            self.slots_unsure();
+        }
         let pictured = matches!(&event, HarnessEvent::Show(_) | HarnessEvent::Inquire(_));
         if let Some(held) = self.sessions.get_mut(session) {
             held.hear(event);
@@ -2914,19 +2910,12 @@ impl WorkspaceState {
     /// the server queues it, or, `now`, stops the turn and hands it over in
     /// its place. A question asked on the side with `/btw` is handed over
     /// as a queued prompt is, shown as nothing until its answer comes. While
-    /// a waiting prompt is being edited, it saves the edit instead, and the
-    /// command that switches orchestrator mode is answered here and not sent. Whatever it does,
+    /// a waiting prompt is being edited, it saves the edit instead. Whatever it does,
     /// a reply being paced shows at once all that has arrived of it.
     fn send(&mut self, now: bool) {
         crate::pacing::catch_up();
         if self.editing_queued.is_some() {
             self.save_queued_edit();
-            return;
-        }
-        if self.orchestrate_typed() {
-            self.prompt = prompt_field("");
-            self.reset_slash();
-            self.toggle_orchestrator();
             return;
         }
         let mut text = self.prompt.text().trim().to_owned();
@@ -3882,7 +3871,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Look".to_owned(),
             model: None,
-            category: None,
             background: false,
             state: pm_harness::SubagentState::Running,
             spent: None,

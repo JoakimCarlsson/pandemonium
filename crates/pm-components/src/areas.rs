@@ -149,6 +149,10 @@ pub enum ComposerEvent {
     Account,
     /// Switches the agent persona on or off.
     AgentToggle,
+    /// Turns routing on or off for the conversation, from the toggle at the top of the model menu.
+    RoutingToggle,
+    /// Opens the models page to pick a routine model, from the model menu.
+    RoutingPick,
     /// The button that attaches files to the prompt.
     Attach,
     /// The chip showing the goal the agent works toward, which opens what can be done with it.
@@ -164,8 +168,6 @@ pub enum ComposerEvent {
     MenuFilter,
     /// Chooses the first value the box of the open menu leaves, as Enter in the box does.
     MenuFilterPick,
-    /// The row of the model menu that switches the conversation in and out of orchestrator mode, in which the agent leads and hands work to subagents by category.
-    Orchestrate,
     /// The prompt field.
     Prompt,
     /// Hands the prompt to the agent.
@@ -872,10 +874,6 @@ pub enum SettingsEvent {
     ModelWireChat,
     /// Has the server spoken to through the Responses API.
     ModelWireResponses,
-    /// Adds the category named in [`Self::CategoryNewName`].
-    CategoryAdd,
-    /// The box a category of the reader's own is named in, on the orchestration page.
-    CategoryNewName,
     /// The box a preset is named in before it is saved.
     PresetName,
     /// Saves the slots as they stand as the preset named in [`Self::PresetName`].
@@ -890,6 +888,8 @@ pub enum SettingsEvent {
     SlotAdd,
     /// The box a slot of the reader's own is named in.
     SlotNewName,
+    /// Opens or folds the helpers on the models page.
+    HelpersToggle,
     /// A switch of the card asking about an extension, granting what it asks, by the request's place.
     PreviewGrant(usize),
     /// The button installing or removing an extension of the extensions page, by its row.

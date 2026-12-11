@@ -380,7 +380,7 @@ impl Screen {
     /// Whether the workspace has something to send to the servers.
     pub fn has_outbox(&self) -> bool {
         match self {
-            Self::Workspace(state) => !state.outbox.is_empty(),
+            Self::Workspace(state) => !state.outbox.is_empty() || state.wants_slots(),
         }
     }
 

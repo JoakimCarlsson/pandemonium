@@ -344,7 +344,7 @@ fn chip_box() -> Modifier {
         .padding_xy(theme::sp(1.5), 0.0)
 }
 
-/// Emits `words` small and muted on a chip: the kind of a subagent, or the category and model it runs as.
+/// Emits `words` small and muted on a chip: the kind of a subagent, or the model it runs as.
 #[track_caller]
 fn quiet_text(words: String) {
     let kind = theme::text_style(12, 1.4).color(theme::color(Role::Muted));

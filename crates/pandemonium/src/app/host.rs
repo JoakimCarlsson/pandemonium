@@ -798,7 +798,6 @@ impl App {
                 .update(|screen| *screen = std::mem::take(screen).with_place_recorded());
         }
         self.preview_sent_files();
-        self.tell_field_left();
         self.sync_asides();
         self.browsing = self.browser_tick();
         self.flush();
@@ -929,7 +928,8 @@ impl App {
 
     /// The window of `aside`, or the main one, took the keyboard (`focused`) or lost it:
     /// taking it leaves any field of another window, and the main window losing it takes it
-    /// from the web pages until it comes back.
+    /// from the web pages until it comes back. The main window taking it reads the model
+    /// slots again, as another window or a hand edit may have changed them meanwhile.
     fn window_focused(&mut self, aside: Option<Aside>, focused: bool) {
         self.window_event(None, |app| {
             if aside.is_none() {
@@ -937,6 +937,10 @@ impl App {
             }
             if !focused {
                 return;
+            }
+            if aside.is_none() {
+                app.model
+                    .change(pm_pages::WorkspaceState::with_slots_unsure);
             }
             let elsewhere = match aside {
                 None => app.focus.focused_where(asides::is_aside),

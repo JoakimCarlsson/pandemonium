@@ -574,22 +574,19 @@ otherwise).
   null) and answers `found_models`, with `error` set and `models` empty when it
   could not be reached.
 - **`model_slots`:** the harness's model slots, the named jobs a conversation
-  asks a model for (`main`, `fast`, `plan`, `subagent`, `review`, `vision` and
-  any the reader adds), and its presets. With `change` it first makes that
+  asks a model for (`main`, `fast`, `plan`, `subagent`, `review`, `vision`,
+  `routine` and any the reader adds), and its presets. With `change` it first makes that
   change, one of `{"set": {name, scope, model, backups, provider}}`,
   `{"clear": {name, scope, provider}}`,
-  `{"describe": {name, scope, description, prompt}}`,
   `{"save_preset": {name, effort}}`,
   `{"apply_preset": {name, scope}}` or `{"delete_preset": {name}}`, where
   `scope` is `User` or `Project` and `model` and each backup is a selector such
   as `claude/haiku:low`. `provider`, optional, names the provider id whose
   assignment changes, such as `codex`; left out or null, the change is to the
-  assignment every provider without its own uses. `describe` sets what the
-  slot says it is for and the text added to the system prompt of a subagent
-  started in it as a work category to exactly `description` and `prompt`,
-  leaving its model and backups alone; either left out or null is cleared.
-  Every slot other than the six job slots above is a category, which the agent
-  picks from when the conversation setting `orchestrator` is `on`. With the `session` of a running agent it goes through
+  assignment every provider without its own uses. Setting a model for
+  `routine` turns routing on: the `fast` model, or the routine one when `fast`
+  sets none, rates each prompt, and a prompt rated routine is answered by the
+  routine model. With the `session` of a running agent it goes through
   that agent's conversation, which also sees the trusted project's file, and the
   agent then sends a `Slots` event; otherwise only the user's file and the
   environment are seen and a `Project` change answers `failed`. Answers
@@ -711,16 +708,14 @@ otherwise).
   time it is written with `write_file`, how many days it keeps it and how many
   megabytes of states one project may take up (30 days and 256 megabytes when
   not set). `agents` is
-  `{default_agent, permission_mode, hidden, effort, memory, checkpoints, cache, cache_warming, plan_model, plan_autosave, orchestrator, subagent_budget}`,
+  `{default_agent, permission_mode, hidden, effort, memory, checkpoints, cache, cache_warming, plan_model, plan_autosave, subagent_budget}`,
   each optional: the agent a client offers
   first for new work, by id, the mode new sessions start in, and the ids of the
   agents a client leaves out when a new session is started; a hidden agent still
   runs its sessions and keeps its accounts. `effort` (`low`, `medium`, `high`,
   `xhigh` or `max`; the harness's own when not set), `memory` (default `true`),
   `checkpoints` (default `true`), `cache` (`5m` or `1h`, default `5m`),
-  `cache_warming` (default `true`), `plan_autosave` (default `false`),
-  `orchestrator` (default `false`; on, the agent leads and hands work to
-  subagents by work category, each on the model slot of that category) and
+  `cache_warming` (default `true`), `plan_autosave` (default `false`) and
   `subagent_budget` (`off`, the default, or a dollar amount such as `5`; a
   subagent whose cost passes it is stopped)
   are the settings every agent's conversation
@@ -1186,7 +1181,7 @@ embedded context, and anything else as a link to the stored file.
 | `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
 | `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
 | `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
-| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, suggested, providers, description, prompt, category}]`, built-in slots first; `description` and `prompt`, left out when unset, are what the slot is for and what it adds to a subagent's system prompt, and `category` is true for every slot other than the six job slots; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider, and `source` is `Environment`, `Project`, `User` or `Main`; `providers`: `[{provider, model, backups, suggested}]`, one per signed-in provider and per provider with an assignment of its own; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
+| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, suggested, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider, and `source` is `Environment`, `Project`, `User` or `Main`; `providers`: `[{provider, model, backups, suggested}]`, one per signed-in provider and per provider with an assignment of its own; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
 | `library`    | `product`, `items`, `withheld`, as described under `library` above |
 | `tool_sets`  | `product`, `sets`, `withheld`, as described under `library` above |
 | `machine_settings` | `settings`: `{git, history, agents, shell, languages, extensions, servers}`, as `save_machine_settings` takes them |
@@ -1366,7 +1361,7 @@ Events use serde's default form, one key naming the type.
 | `{"Thought": "text"}`         | More of the agent's reasoning. Append it.                                                                 |
 | `{"Tool": Tool}`              | A tool the agent is using. Later events with the same `id` update it.                                     |
 | `{"Background": {id, label, running}}` | A command or task went on running beyond its call (`running` true), or ended (false). `id` is the handle the agent knows it by; for a command left running by a turn it is the `id` of its `Tool`. The agent is still at work while any runs, though the turn is over. |
-| `{"Subagent": {id, call, agent, label, model, category, background, state, spent}}` | A subagent started (`state` is `Running`), was answered again while running (`Running` again, with `spent`), or ended (`Finished`, `Failed` or `Stopped`). `id` names it for `stop_subagent`; `call` is the `id` of the `Tool` of the call that started it. When that call started several, `id` ends in `/` and its place, and its own `Tool` is `call`, `:` and that place. A subagent in the background, such as a long-lived one an `agent_spawn` call started, outlives its call: show the call as at work until the subagent ends. `model` is what the model it asks is called, when that is known, and `category`, left out when it has none, is the work category it was started in while the conversation setting `orchestrator` was `on`, whose slot decided that model; show the two on the subagent's row. `spent`, left out until its first answered request, is `{requests, input, output, cache_read, cache_write, cost}` for the subagent, the subagents below it and its follow-ups, with `cost` in millionths of a US dollar and left out when unpriced; keep the latest for each `id`, and never add it to `Spent`, which already counts it. Not kept on disk, so it is not replayed after the server restarts. |
+| `{"Subagent": {id, call, agent, label, model, background, state, spent}}` | A subagent started (`state` is `Running`), was answered again while running (`Running` again, with `spent`), or ended (`Finished`, `Failed` or `Stopped`). `id` names it for `stop_subagent`; `call` is the `id` of the `Tool` of the call that started it. When that call started several, `id` ends in `/` and its place, and its own `Tool` is `call`, `:` and that place. A subagent in the background, such as a long-lived one an `agent_spawn` call started, outlives its call: show the call as at work until the subagent ends. `model` is what the model it asks is called, when that is known; show it on the subagent's row. `spent`, left out until its first answered request, is `{requests, input, output, cache_read, cache_write, cost}` for the subagent, the subagents below it and its follow-ups, with `cost` in millionths of a US dollar and left out when unpriced; keep the latest for each `id`, and never add it to `Spent`, which already counts it. Not kept on disk, so it is not replayed after the server restarts. |
 | `{"Halted": null}`            | The turn was stopped or failed: nothing the agent had running goes on. A `Finished`, `SignedOut` or `Failed` follows.              |
 | `{"Plan": [PlanStep]}`        | The agent's plan, whole. Replaces the earlier one.                                                        |
 | `{"Ask": Permission}`         | The agent waits for an answer: send `choose` with the `ticket` and the `id` of a choice.                  |
@@ -1390,6 +1385,7 @@ Events use serde's default form, one key naming the type.
 | `{"HandedOff": {prompt, turn}}` | The agent handed the work over to a new conversation after a `/handoff` prompt: its conversation started afresh, and the turn that follows, which starts with `prompt`, is the new conversation's first; `turn` is the id the harness saved it under. Show a mark between the two. Part of the turn it came in. |
 | `{"Slots": [slot]}`           | The conversation's model slots as they stand, each as in the `model_slots` answer; sent when the agent starts and after a change made through it. Offer each slot but `main` in the model picker as `@name`. Not kept on disk. |
 | `{"ModelFallback": {slot, from, to, reason}}` | The model `from` of `slot` kept failing in a way another model may not, such as being overloaded, so the rest of the turn asks the slot's backup `to`; `reason` is the provider's first line. Show a small notice in the conversation. Part of the turn it came in. |
+| `{"Routed": {routine, model}}` | A prompt was rated before its turn's first request; sent once per prompt, only while the `routine` slot sets a model. `routine` true means the routine slot's `model` answers the turn; false means the conversation's own `model` does. Show a small notice at the start of the turn. Routing is on while the `routine` slot sets a model and the conversation setting `routing` is not `off`; the window shows it on the model chip of the prompt box and turns it on and off by setting `routing`. Part of the turn it came in. |
 | `{"ToolSignIn": "address"}`   | A tool server the agent uses wants the reader to sign in to it with OAuth. Show the address in the conversation and, when the event is live rather than replayed history, open it in the reader's browser. The server's tools come with the next prompt once signed in. |
 | `{"Show": Exhibit}`          | The agent put a visual in front of the reader with its `show` tool, without waiting on them: show it in the conversation where it came, under its title. The harness does not tell it again when a conversation is resumed, so it is kept on disk, and a log rebuilt from what the harness saved puts it straight after the `Tool` events of the call that showed it (`id`), or drops it when that call's turn is gone. |
 

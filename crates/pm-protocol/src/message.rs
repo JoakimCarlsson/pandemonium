@@ -176,7 +176,7 @@ pub enum ServerMessage {
 mod tests {
     use super::*;
 
-    /// A fallback to a backup model and the slots a conversation told are written as session events and read back as they were.
+    /// A fallback to a backup model, the rating of a routed prompt and the slots a conversation told are written as session events and read back as they were.
     #[test]
     fn slot_events_round_trip() {
         for event in [
@@ -185,6 +185,10 @@ mod tests {
                 from: "claude-opus-4-5".to_owned(),
                 to: "openai/gpt-5".to_owned(),
                 reason: "provider returned 529: overloaded".to_owned(),
+            },
+            Event::Routed {
+                routine: true,
+                model: "claude-sonnet-5-5".to_owned(),
             },
             Event::Slots(vec![pm_harness::SlotInfo {
                 name: "fast".to_owned(),
@@ -195,9 +199,6 @@ mod tests {
                 inherited: false,
                 suggested: None,
                 providers: Vec::new(),
-                description: None,
-                prompt: None,
-                category: false,
             }]),
         ] {
             let message = ServerMessage::Event {

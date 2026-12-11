@@ -46,6 +46,9 @@ impl Session {
                 to,
                 reason,
             } => self.beside(Message::note(Side::Fallback { slot, from, to }, &reason)),
+            Event::Routed { routine, model } => {
+                self.beside(Message::note(Side::Routed { routine, model }, ""))
+            }
             Event::Commands(commands) => self.commands = commands,
             Event::Used(usage) => self.context = Some(usage),
             Event::Spent(spent) => self.spent = Some(spent),
@@ -200,7 +203,7 @@ impl Session {
     ///
     /// A subagent in the background, such as a long-lived one an `agent_spawn` call started, keeps its call at work after the call itself returned, so it stays listed among the subagents until it ends; its ending ends the call and what the call was still doing.
     ///
-    /// The category and the model the subagent says it runs as are kept on the call, for its row to show.
+    /// The model the subagent says it runs as is kept on the call, for its row to show.
     fn subagent(&mut self, subagent: &pm_harness::Subagent) {
         let own = subagent.id.rsplit(':').next().unwrap_or(&subagent.id);
         let shown = match own.rsplit_once('/') {
@@ -611,13 +614,9 @@ fn settle(tool: &mut ToolUse, state: ToolState) {
     tool.seconds = Some(tool.started.elapsed().as_secs());
 }
 
-/// What `subagent` says it runs as, for its row: the work category it was started in and the model it asks, the model alone when it was started without a category, or nothing when it says neither.
+/// What `subagent` says it runs as, for its row: the model it asks, or nothing when it does not say.
 fn runs_as(subagent: &pm_harness::Subagent) -> Option<String> {
-    match (subagent.category.as_deref(), subagent.model.as_deref()) {
-        (Some(category), Some(model)) => Some(format!("{category} · {model}")),
-        (Some(only), None) | (None, Some(only)) => Some(only.to_owned()),
-        (None, None) => None,
-    }
+    subagent.model.clone()
 }
 
 /// How long a turn took, in words: `Worked for 4m 12s`.
@@ -658,7 +657,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Look".to_owned(),
             model: None,
-            category: None,
             background: false,
             state,
             spent: None,
@@ -725,7 +723,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Look".to_owned(),
             model: None,
-            category: None,
             background: true,
             state: pm_harness::SubagentState::Running,
             spent: None,
@@ -815,7 +812,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Look".to_owned(),
             model: None,
-            category: None,
             background: true,
             state: pm_harness::SubagentState::Running,
             spent: None,
@@ -832,7 +828,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Look".to_owned(),
             model: None,
-            category: None,
             background: true,
             state: pm_harness::SubagentState::Finished,
             spent: None,
@@ -840,47 +835,36 @@ mod tests {
         assert!(running(&session).is_empty());
     }
 
-    /// A subagent started in a work category shows the category and the model on its row, one started without a category the model alone, and one saying neither nothing; what it showed stays once it has ended.
+    /// A subagent shows the model it asks on its row, and one that does not say shows nothing; what it showed stays once it has ended.
     #[test]
-    fn a_subagent_shows_its_category_and_model() {
+    fn a_subagent_shows_its_model() {
         use pm_harness::SubagentState::{Finished, Running};
-        let told = |id: &str, category: Option<&str>, model: Option<&str>, state| {
+        let told = |id: &str, model: Option<&str>, state| {
             Event::Subagent(pm_harness::Subagent {
                 id: id.to_owned(),
                 call: id.to_owned(),
                 agent: "task".to_owned(),
                 label: "Look".to_owned(),
                 model: model.map(str::to_owned),
-                category: category.map(str::to_owned),
                 background: false,
                 state,
                 spent: None,
             })
         };
         let mut session = Session::started("Test", 0, "Hello");
-        for id in ["t1", "t2", "t3"] {
+        for id in ["t1", "t2"] {
             session.hear(spawned(id, None, "task"));
         }
-        session.hear(told("t1", Some("quick"), Some("claude-haiku-4-5"), Running));
-        session.hear(told("t2", None, Some("claude-opus-4-5"), Running));
-        session.hear(told("t3", None, None, Running));
-        session.hear(told("t1", None, None, Finished));
+        session.hear(told("t1", Some("claude-haiku-4-5"), Running));
+        session.hear(told("t2", None, Running));
+        session.hear(told("t1", None, Finished));
         let shown: Vec<Option<&str>> = session
             .subagents()
             .into_iter()
             .map(|(_, _, tool)| tool.runs_as.as_deref())
             .collect();
-        assert_eq!(
-            shown,
-            [
-                Some("quick · claude-haiku-4-5"),
-                Some("claude-opus-4-5"),
-                None
-            ]
-        );
+        assert_eq!(shown, [Some("claude-haiku-4-5"), None]);
     }
-
-    /// A subagent's cost shows once its agent priced a request of it, follows each later figure while it runs, stays when an event says nothing of it and stays once it has ended; an unpriced one shows none.
     #[test]
     fn a_subagent_shows_its_running_cost() {
         use pm_harness::SubagentState::{Finished, Running};
@@ -891,7 +875,6 @@ mod tests {
                 agent: "task".to_owned(),
                 label: "Look".to_owned(),
                 model: None,
-                category: None,
                 background: false,
                 state,
                 spent: cost.map(|cost| pm_harness::SubagentSpend {
@@ -974,7 +957,6 @@ mod tests {
             agent: "scout".to_owned(),
             label: "Look".to_owned(),
             model: None,
-            category: None,
             background: true,
             state: pm_harness::SubagentState::Running,
             spent: None,
@@ -1169,7 +1151,6 @@ mod tests {
                 agent: "tester".to_owned(),
                 label: "Test every change".to_owned(),
                 model: None,
-                category: None,
                 background: true,
                 state,
                 spent: None,
@@ -1202,7 +1183,7 @@ mod tests {
         );
     }
 
-    /// A move to a backup model is noted beside the reply being written, which stays whole, and the slots the agent tells are offered in its model picker as `@name`.
+    /// A move to a backup model and the rating of a prompt are noted beside the reply being written, which stays whole, and the slots the agent tells are offered in its model picker as `@name`.
     #[test]
     fn fallbacks_and_slots_are_heard() {
         let mut session = Session::started("Test", 0, "Hello");
@@ -1231,6 +1212,18 @@ mod tests {
                 to: "openai/gpt-5".to_owned(),
             })
         );
+        session.hear(Event::Routed {
+            routine: true,
+            model: "claude-sonnet-5-5".to_owned(),
+        });
+        let routed = session.messages.len() - 2;
+        assert_eq!(
+            session.messages[routed].side,
+            Some(Side::Routed {
+                routine: true,
+                model: "claude-sonnet-5-5".to_owned(),
+            })
+        );
         session.hear(Event::Slots(vec![pm_harness::SlotInfo {
             name: "fast".to_owned(),
             model: Some("claude/haiku".to_owned()),
@@ -1240,9 +1233,6 @@ mod tests {
             inherited: false,
             suggested: None,
             providers: Vec::new(),
-            description: None,
-            prompt: None,
-            category: false,
         }]));
         assert_eq!(session.settings[0].picks[0].value, "@fast");
         assert_eq!(

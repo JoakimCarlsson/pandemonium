@@ -115,8 +115,6 @@ pub struct AgentPreferences {
     pub plan_model: String,
     /// Whether each plan an agent submits is also saved as markdown in the project.
     pub plan_autosave: bool,
-    /// Whether the agent leads and hands work to subagents by category, each on the model slot of that category.
-    pub orchestrator: bool,
     /// What one subagent may cost before it is stopped, in US dollars as the harness reads it, such as `5`, or `off` for no limit.
     pub subagent_budget: String,
 }
@@ -128,7 +126,7 @@ pub const BUDGET_OFF: &str = "off";
 pub const CACHE_SHORT: &str = "5m";
 
 impl Default for AgentPreferences {
-    /// No default agent or mode, memory, checkpoints and cache warming on, the short cache, plans kept with the conversation only, orchestrator mode off, and no subagent budget.
+    /// No default agent or mode, memory, checkpoints and cache warming on, the short cache, plans kept with the conversation only, and no subagent budget.
     fn default() -> Self {
         Self {
             default_agent: None,
@@ -141,7 +139,6 @@ impl Default for AgentPreferences {
             cache_warming: true,
             plan_model: String::new(),
             plan_autosave: false,
-            orchestrator: false,
             subagent_budget: BUDGET_OFF.to_owned(),
         }
     }
@@ -157,7 +154,6 @@ impl AgentPreferences {
             ("cache".to_owned(), self.cache.clone()),
             ("cache_warming".to_owned(), switch(self.cache_warming)),
             ("plan_autosave".to_owned(), switch(self.plan_autosave)),
-            ("orchestrator".to_owned(), switch(self.orchestrator)),
             ("subagent_budget".to_owned(), self.subagent_budget.clone()),
         ];
         if let Some(effort) = &self.effort {
@@ -327,10 +323,11 @@ impl MachineSettings {
 mod tests {
     use super::*;
 
-    /// Settings saved before the conversation defaults existed read with memory, checkpoints and warming on, the short cache, no effort, orchestrator mode off and no subagent budget, and say so to the harness.
+    /// Settings saved before the conversation defaults existed read with memory, checkpoints and warming on, the short cache, no effort and no subagent budget, and say so to the harness; an `orchestrator` key such files may still hold is ignored.
     #[test]
     fn older_agent_settings_keep_the_defaults() {
-        let read: AgentPreferences = serde_json::from_str(r#"{"permission_mode":"plan"}"#).unwrap();
+        let read: AgentPreferences =
+            serde_json::from_str(r#"{"permission_mode":"plan","orchestrator":true}"#).unwrap();
         assert_eq!(read.permission_mode.as_deref(), Some("plan"));
         assert_eq!(
             read.conversation_defaults(),
@@ -340,7 +337,6 @@ mod tests {
                 ("cache", "5m"),
                 ("cache_warming", "on"),
                 ("plan_autosave", "off"),
-                ("orchestrator", "off"),
                 ("subagent_budget", "off"),
             ]
             .map(|(id, value)| (id.to_owned(), value.to_owned()))
@@ -348,14 +344,12 @@ mod tests {
         let chosen = AgentPreferences {
             effort: Some("high".to_owned()),
             memory: false,
-            orchestrator: true,
             subagent_budget: "5".to_owned(),
             plan_model: " anthropic/claude-opus-5-5 ".to_owned(),
             ..read
         };
         let defaults = chosen.conversation_defaults();
         assert!(defaults.contains(&("memory".to_owned(), "off".to_owned())));
-        assert!(defaults.contains(&("orchestrator".to_owned(), "on".to_owned())));
         assert!(defaults.contains(&("subagent_budget".to_owned(), "5".to_owned())));
         assert!(defaults.contains(&("effort".to_owned(), "high".to_owned())));
         assert!(defaults.iter().all(|(id, _)| id != "plan_model"));

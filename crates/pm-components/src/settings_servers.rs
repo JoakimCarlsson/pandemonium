@@ -556,7 +556,6 @@ fn summary(section: Section) -> &'static str {
         }
         Section::ModelServers => crate::settings_models::SUMMARY,
         Section::ModelSlots => crate::settings_slots::SUMMARY,
-        Section::Orchestration => crate::settings_orchestration::SUMMARY,
         Section::Usage => crate::settings_usage::SUMMARY,
         Section::Servers => {
             "The servers the window works with: the one on this machine, and ones reached at their address, over ssh, inside WSL or a dev container, or through a tunnel."
@@ -649,7 +648,6 @@ fn section_content(state: &WorkspaceState, section: Section, room: f32) {
         Section::McpServers => list(state, room),
         Section::ModelServers => crate::settings_models::body(state, || {}, room),
         Section::ModelSlots => crate::settings_slots::body(state, || {}, room),
-        Section::Orchestration => crate::settings_orchestration::body(state, || {}, room),
         Section::Usage => crate::settings_usage::body(state, || {}, room),
         _ if crate::settings_library::lists(section) => {
             crate::settings_library::body(state, section, || {}, room)
@@ -742,7 +740,6 @@ fn count_of(state: &WorkspaceState, section: Section) -> String {
         Section::McpServers => format!("{} installed", state.settings_servers.tools.len()),
         Section::ModelServers => crate::settings_models::count(state),
         Section::ModelSlots => crate::settings_slots::count(state),
-        Section::Orchestration => crate::settings_orchestration::count(state),
         Section::Usage => crate::settings_usage::count(state),
         _ => String::new(),
     }
@@ -784,7 +781,6 @@ pub(crate) fn card(section: Section, count: String) {
         Section::McpServers => "Tool servers every agent is started with.",
         Section::ModelServers => "OpenAI-compatible servers offered as agents.",
         Section::ModelSlots => "The model each kind of work asks, with backups.",
-        Section::Orchestration => "The work categories a lead agent hands work to.",
         Section::Usage => "Tokens and spend across every session.",
         other if crate::settings_library::lists(other) => crate::settings_library::blurb(other),
         other => crate::settings_editor::summary(other),
@@ -998,6 +994,12 @@ fn heading(title: &str, count: usize, fold: Option<(bool, Target)>) {
 #[track_caller]
 pub(crate) fn heading_only(title: &str, count: usize) {
     heading(title, count, None);
+}
+
+/// Emits the name of a list that folds, with how many rows it holds, after a chevron saying whether it is `open`; the name answers to `toggle`.
+#[track_caller]
+pub(crate) fn folding_heading(title: &str, count: usize, open: bool, toggle: Target) {
+    heading(title, count, Some((open, toggle)));
 }
 
 /// Emits the name of a list as [`heading`] does, and at the other end the button `add` that opens the form adding a server, turned off while one is being added.

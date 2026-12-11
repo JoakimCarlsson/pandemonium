@@ -92,8 +92,6 @@ pub enum FieldEvent {
         /// What was typed.
         text: String,
     },
-    /// The reader left the field.
-    Left(Target),
     /// `edit` was made to the code editor's field.
     Edited {
         /// The field edited.

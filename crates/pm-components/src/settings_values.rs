@@ -435,7 +435,6 @@ impl Setting {
             Self::GitWordDiff => &mut window.git.word_diff,
             Self::Memory => &mut machine.agents.memory,
             Self::Checkpoints => &mut machine.agents.checkpoints,
-            Self::Orchestrator => &mut machine.agents.orchestrator,
             Self::CacheWarming => &mut machine.agents.cache_warming,
             Self::PlanAutosave => &mut machine.agents.plan_autosave,
             _ => return None,

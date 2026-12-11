@@ -243,8 +243,6 @@ settings! {
     Memory,
     /// Whether agents have the checkpoint and rewind tools.
     Checkpoints,
-    /// Whether the agent of a new conversation leads and hands work to subagents by category; shown on the orchestration page.
-    Orchestrator,
     /// What one subagent may cost before it is stopped.
     SubagentBudget,
     /// How long the prompt cache lives.
@@ -423,7 +421,6 @@ impl Setting {
             | Self::PlanAutosave
             | Self::OnFinish
             | Self::Notification => Section::Agents,
-            Self::Orchestrator => Section::Orchestration,
             Self::DefaultServer => Section::Servers,
             Self::VimMode
             | Self::VimClipboard
@@ -462,7 +459,6 @@ impl Setting {
             | Self::Effort
             | Self::Memory
             | Self::Checkpoints
-            | Self::Orchestrator
             | Self::SubagentBudget
             | Self::PromptCache
             | Self::CacheWarming
@@ -875,10 +871,6 @@ impl Setting {
             Self::Checkpoints => (
                 "Checkpoints",
                 "Let agents mark a checkpoint and later replace the exploration since it with a report, to keep long conversations short. Files are never restored.",
-            ),
-            Self::Orchestrator => (
-                "Orchestrator mode",
-                "New conversations start with the agent as lead, which delegates each piece of work to a subagent of one of the categories below, on that category's model.",
             ),
             Self::SubagentBudget => (
                 "Subagent budget",

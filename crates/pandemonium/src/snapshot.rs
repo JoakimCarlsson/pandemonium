@@ -89,7 +89,7 @@ const MOCKUPS_NARROW_WIDTH: u32 = 760;
 const MOCKUPS_NARROW_HEIGHT: u32 = 1500;
 
 /// The name of the shot of each section of the settings window, after `settings-`.
-pub const SETTINGS_SHOTS: [(&str, Section); 29] = [
+pub const SETTINGS_SHOTS: [(&str, Section); 28] = [
     ("general", Section::General),
     ("appearance", Section::Appearance),
     ("editor", Section::Editor),
@@ -110,7 +110,6 @@ pub const SETTINGS_SHOTS: [(&str, Section); 29] = [
     ("mcp-servers", Section::McpServers),
     ("model-servers", Section::ModelServers),
     ("models", Section::ModelSlots),
-    ("orchestration", Section::Orchestration),
     ("usage", Section::Usage),
     ("customizations", Section::Customizations),
     ("skills", Section::Skills),
@@ -482,14 +481,20 @@ pub enum Shot {
     SettingsMcp,
     /// The settings panel on the model servers inside Agents, with two declared, the form of the second open and the models it was found to offer listed, two of them ticked, at its narrowest when the flag is set.
     SettingsModelServers(bool),
-    /// The settings panel on the model slots inside Agents, with slots set, inherited and suggested, backups and one preset, scrolled down to the suggestion, the slot of the reader's own and the preset; at its narrowest when the flag is set, from the top.
+    /// The settings panel on the models page inside Agents: the line saying which model answers what, the main model `claude-opus-5-5`, routing on to `claude-sonnet-5-5`, and the helpers folded; at its narrowest when the flag is set.
     SettingsModelSlots(bool),
-    /// The settings panel on orchestration inside Agents with orchestrator mode off, so the lead and the closed cards are dimmed, and the card of a category with a model, a description and a prompt addition opened into its editor; at its narrowest when the flag is set.
-    SettingsOrchestrationOpen(bool),
-    /// The page for starting work with orchestrator mode switched on in the prompt box: the chip in the accent and the model named as the lead.
-    Orchestrating,
+    /// The models page as [`Self::SettingsModelSlots`] shows it with the helpers opened and scrolled to them: slots set, inherited and suggested, backups, the slot of the reader's own and the preset; at its narrowest when the flag is set.
+    SettingsModelHelpers(bool),
     /// A conversation whose turn moved to a backup model when its own was overloaded, with the notice in the chat.
     ModelFallback,
+    /// A conversation with two turns routed by a small model: the first rated routine and answered by the routine slot's model, the second rated harder and answered by the conversation's own, each with its notice at the start of the turn; the header names the model of the latest.
+    Routed,
+    /// A conversation on Opus whose latest turn was routed to the routine model, with routing as the flag says: the model chip reads only `Auto` in amber while it is on, and the model alone while it is off.
+    RoutedRoutine(bool),
+    /// The same conversation with the model menu open and its toggle on, off, or turned off for want of a routine model.
+    RoutingMenu(RoutingLook),
+    /// The page that starts work with routing on and no session open: the model chip names the routine model, read without the settings being opened.
+    NewWorkRouting,
     /// A finished conversation in the project's own folder while another session's agent is working in the same folder, with the notice above the prompt box naming it.
     SharedCheckout,
     /// The page for starting work on a declared model server, with the menu of the models it offers open.
@@ -3089,7 +3094,7 @@ impl Shot {
                 | Self::SettingsMcp
                 | Self::SettingsModelServers(_)
                 | Self::SettingsModelSlots(_)
-                | Self::SettingsOrchestrationOpen(_)
+                | Self::SettingsModelHelpers(_)
                 | Self::SettingsDraft(_)
                 | Self::SettingsForm
                 | Self::SettingsAccounts(_)
@@ -3112,7 +3117,7 @@ impl Shot {
                 | Self::SettingsDraft(true)
                 | Self::SettingsModelServers(true)
                 | Self::SettingsModelSlots(true)
-                | Self::SettingsOrchestrationOpen(true)
+                | Self::SettingsModelHelpers(true)
                 | Self::SettingsCompact(true)
                 | Self::SettingsAccounts(true)
                 | Self::SettingsAccountsCloud(true)
@@ -3143,7 +3148,7 @@ impl Shot {
             "mcp" => Some(Self::SettingsMcp),
             "model-servers-found" => Some(Self::SettingsModelServers(narrow)),
             "model-slots" => Some(Self::SettingsModelSlots(narrow)),
-            "orchestration-open" => Some(Self::SettingsOrchestrationOpen(narrow)),
+            "model-helpers" => Some(Self::SettingsModelHelpers(narrow)),
             "skills-new" => Some(Self::SettingsDraft(narrow)),
             slug => SETTINGS_SHOTS
                 .iter()
@@ -4180,7 +4185,6 @@ impl Shot {
                             agent: "scout".to_owned(),
                             label: "Look".to_owned(),
                             model: Some("claude-haiku-4-5".to_owned()),
-                            category: Some("quick".to_owned()),
                             background: true,
                             state: pm_harness::SubagentState::Running,
                             spent: Some(pm_harness::SubagentSpend {
@@ -4441,9 +4445,6 @@ impl Shot {
                 let state = browser_settings_sample(Section::Browser);
                 Screen::Workspace(state.scrolled_settings(if narrow { 900.0 } else { 420.0 }, 2000.0))
             }
-            Self::SettingsPage(Section::Orchestration, _) => {
-                Screen::Workspace(orchestration_sample(true))
-            }
             Self::SettingsPage(Section::Usage, _) => Screen::Workspace(usage_sample()),
             Self::SettingsPage(section, _) => Screen::Workspace(browser_settings_sample(section)),
             Self::SettingsSearch(_) => Screen::Workspace(
@@ -4515,17 +4516,27 @@ impl Shot {
                     .handle(Event::Sidebar(SidebarEvent::Settings))
                     .handle(Event::pressing(Section::ModelSlots.id()))
                     .with_model_slots(model_slots())
-                    .scrolled_settings(0.0, 2000.0),
+                    .scrolled_settings(0.0, 3000.0),
             ),
-            Self::SettingsOrchestrationOpen(narrow) => Screen::Workspace(
-                orchestration_sample(false)
-                    .handle(Event::pressing(pm_components::settings_slots::card_id(7).unwrap_or(Target::Settings(SettingsEvent::SettingsFind))))
-                    .scrolled_settings(if narrow { 400.0 } else { 150.0 }, 4000.0),
+            Self::SettingsModelHelpers(narrow) => Screen::Workspace(
+                welcome()
+                    .handle(Event::Sidebar(SidebarEvent::Settings))
+                    .handle(Event::pressing(Section::ModelSlots.id()))
+                    .with_model_slots(model_slots())
+                    .handle(Event::pressing(Target::Settings(SettingsEvent::HelpersToggle)))
+                    .scrolled_settings(if narrow { 900.0 } else { 700.0 }, 4000.0),
             ),
-            Self::Orchestrating => {
-                Screen::Workspace(welcome().handle(Event::Composer(ComposerEvent::Orchestrate)))
-            }
             Self::ModelFallback => Screen::Workspace(model_fallback()),
+            Self::Routed => Screen::Workspace(routed()),
+            Self::RoutedRoutine(on) => Screen::Workspace(routed_routine(if on {
+                RoutingLook::On
+            } else {
+                RoutingLook::Off
+            })),
+            Self::NewWorkRouting => Screen::Workspace(welcome().with_model_slots(model_slots())),
+            Self::RoutingMenu(look) => Screen::Workspace(
+                routed_routine(look).handle(Event::Composer(ComposerEvent::SettingChip(0))),
+            ),
             Self::SharedCheckout => Screen::Workspace(shared_checkout()),
             Self::ServerModels => Screen::Workspace(server_models().handle(Event::Composer(ComposerEvent::SettingChip(0)))),
             Self::SettingsMcp => Screen::Workspace(
@@ -4983,7 +4994,7 @@ fn claude_discovery() -> Discovery {
     }
 }
 
-/// What the agent lets the reader change, as it reports it: its mode, model and effort, and orchestrator mode, off.
+/// What the agent lets the reader change, as it reports it: its mode, model and effort.
 fn claude_settings() -> Vec<Setting> {
     let pick = |value: &str, name: &str, description: &str| Pick {
         value: value.to_owned(),
@@ -5035,16 +5046,6 @@ fn claude_settings() -> Vec<Setting> {
                 pick("default", "Default", ""),
                 pick("low", "Low", ""),
                 pick("high", "High", ""),
-            ],
-        ),
-        setting(
-            "orchestrator",
-            "orchestrator",
-            "Orchestrator mode",
-            "off",
-            vec![
-                pick("off", "Off", "The agent does the work itself"),
-                pick("on", "On", "The agent leads and hands work to subagents"),
             ],
         ),
     ]
@@ -5133,18 +5134,7 @@ fn usage_sample() -> WorkspaceState {
     )
 }
 
-/// The settings window on the orchestration page with the slots of [`model_slots`] told, and orchestrator mode for new conversations `on` or off.
-fn orchestration_sample(on: bool) -> WorkspaceState {
-    let state = welcome().handle(Event::Sidebar(SidebarEvent::Settings));
-    let mut machine = state.machine.clone();
-    machine.agents.orchestrator = on;
-    state
-        .with_machine_settings(machine)
-        .handle(Event::pressing(Section::Orchestration.id()))
-        .with_model_slots(model_slots())
-}
-
-/// The model slots and presets the models and orchestration pages show: `main` inheriting with a backup, `fast` set from the user's file with backups, `plan` set by the project, `vision` inheriting with a suggestion, `subagent` and `review` inheriting, then the categories: `quick` with only its description, `deep` with a model and effort of one provider's own, a description and a prompt addition, `docs` set by the environment and not described, `frontend` with only a long description, and `research` with a model, an effort and a description; and one preset.
+/// The model slots and presets the models page shows: `main` on `claude-opus-5-5` with a backup, `fast` set from the user's file with backups, `plan` set by the project, `vision` inheriting with a suggestion, `subagent` and `review` inheriting, `routine` on `claude-sonnet-5-5`, then `docs`, a slot of the reader's own set by the environment with a model and effort of one provider's own; and one preset.
 fn model_slots() -> pm_harness::SlotBook {
     use pm_harness::SlotSource::{Environment, Main, Project, User};
     let slot = |name: &str,
@@ -5160,19 +5150,6 @@ fn model_slots() -> pm_harness::SlotBook {
         inherited: model.is_none(),
         suggested: suggested.map(str::to_owned),
         providers: Vec::new(),
-        description: None,
-        prompt: None,
-        category: false,
-    };
-    let category = |name: &str,
-                    model: Option<&str>,
-                    source: pm_harness::SlotSource,
-                    description: Option<&str>,
-                    prompt: Option<&str>| pm_harness::SlotInfo {
-        description: description.map(str::to_owned),
-        prompt: prompt.map(str::to_owned),
-        category: true,
-        ..slot(name, model, &[], source, None)
     };
     let assigned =
         |provider: &str, model: Option<&str>, backups: &[&str], suggested: Option<&str>| {
@@ -5184,7 +5161,13 @@ fn model_slots() -> pm_harness::SlotBook {
             }
         };
     let mut slots = vec![
-        slot("main", None, &["openai/gpt-5"], Main, None),
+        slot(
+            "main",
+            Some("claude/claude-opus-5-5:high"),
+            &["openai/gpt-5"],
+            User,
+            None,
+        ),
         slot(
             "fast",
             Some("claude/haiku-4-5:low"),
@@ -5196,39 +5179,8 @@ fn model_slots() -> pm_harness::SlotBook {
         slot("subagent", None, &[], Main, None),
         slot("review", None, &[], Main, None),
         slot("vision", None, &[], Main, Some("openai/gpt-5-mini")),
-        category(
-            "quick",
-            None,
-            Main,
-            Some("Small, well-defined changes: a typo, a rename, a one-file fix."),
-            None,
-        ),
-        category(
-            "deep",
-            Some("claude/opus-4-5:high"),
-            User,
-            Some("Hard problems that need a thorough look across many files before changing any."),
-            Some(
-                "Read every caller before you change a signature.\nSay what you checked and what you left alone.",
-            ),
-        ),
-        category("docs", Some("claude/sonnet-4-5"), Environment, None, None),
-        category(
-            "frontend",
-            None,
-            Main,
-            Some(
-                "Interface work: components, layout and styling, checked in the browser at more than one width before it is called done.",
-            ),
-            None,
-        ),
-        category(
-            "research",
-            Some("openai/gpt-5:medium"),
-            User,
-            Some("Reading documentation and comparing libraries; changes no files."),
-            None,
-        ),
+        slot("routine", Some("claude/claude-sonnet-5-5"), &[], User, None),
+        slot("docs", Some("claude/sonnet-4-5"), &[], Environment, None),
     ];
     slots[7].providers = vec![assigned(
         "claude",
@@ -5250,6 +5202,18 @@ fn model_slots() -> pm_harness::SlotBook {
             None,
         ),
     ];
+    slots[6].providers = vec![assigned(
+        "claude",
+        Some("claude/claude-sonnet-5-5"),
+        &[],
+        None,
+    )];
+    slots[0].providers = vec![assigned(
+        "claude",
+        Some("claude/claude-opus-5-5:high"),
+        &["openai/gpt-5"],
+        None,
+    )];
     slots[2].providers = vec![
         assigned("claude", Some("claude/opus-4-5:high"), &[], None),
         assigned("codex", None, &[], None),
@@ -5279,6 +5243,105 @@ fn model_slots() -> pm_harness::SlotBook {
             effort: Some("low".to_owned()),
         }],
     }
+}
+
+/// A finished conversation on Opus followed by two routed turns: a rename rated routine and answered by `claude-sonnet-5-5`, then a redesign rated harder and answered by `claude-opus-5-5`, and before it the header naming the routine model.
+fn routed() -> WorkspaceState {
+    let turns = [
+        (
+            "Rename clamp_offset to clamp_scroll",
+            true,
+            "claude-sonnet-5-5",
+            "Renamed it in the sidebar and its two callers.",
+        ),
+        (
+            "Rework the sidebar so long lists scroll smoothly",
+            false,
+            "claude-opus-5-5",
+            "I'll start by measuring where the list spends its frames.",
+        ),
+    ];
+    turns.into_iter().fold(
+        live(Turn::Finished),
+        |state, (prompt, routine, model, reply)| {
+            let state = state
+                .handle(Event::Field(FieldEvent::Typed {
+                    field: Target::Composer(ComposerEvent::Prompt),
+                    text: prompt.to_owned(),
+                }))
+                .handle(Event::Composer(ComposerEvent::Send));
+            let last = state.sessions.len() - 1;
+            [
+                HarnessEvent::Routed {
+                    routine,
+                    model: model.to_owned(),
+                },
+                HarnessEvent::Said(reply.to_owned()),
+                HarnessEvent::Finished(None),
+            ]
+            .into_iter()
+            .fold(state, |state, event| state.heard(last, event))
+        },
+    )
+}
+
+/// How routing stands in the routing shots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutingLook {
+    /// A routine model is set and the conversation's `routing` setting is on.
+    On,
+    /// A routine model is set and the conversation's `routing` setting is off.
+    Off,
+    /// No routine model is set, so routing cannot be turned on.
+    Unset,
+}
+
+/// A conversation on Opus whose first turn was routed to `claude-sonnet-5-5`, with the slots and the `routing` setting told as `look` says.
+fn routed_routine(look: RoutingLook) -> WorkspaceState {
+    let state = live(Turn::Finished)
+        .handle(Event::Field(FieldEvent::Typed {
+            field: Target::Composer(ComposerEvent::Prompt),
+            text: String::from("Rename clamp_offset to clamp_scroll"),
+        }))
+        .handle(Event::Composer(ComposerEvent::Send));
+    let last = state.sessions.len() - 1;
+    let mut state = state;
+    if let Some(model) = state.sessions[last]
+        .settings
+        .iter_mut()
+        .find(|setting| setting.category == "model")
+    {
+        model.current = "opus".to_owned();
+    }
+    let mut slots = model_slots().slots;
+    if look == RoutingLook::Unset {
+        slots.retain(|slot| slot.name != "routine");
+    }
+    if look != RoutingLook::Unset {
+        let pick = |value: &str, name: &str| Pick {
+            value: value.to_owned(),
+            name: name.to_owned(),
+            description: String::new(),
+        };
+        state.sessions[last].settings.push(Setting {
+            id: "routing".to_owned(),
+            category: "routing".to_owned(),
+            name: "Routing".to_owned(),
+            current: if look == RoutingLook::On { "on" } else { "off" }.to_owned(),
+            picks: vec![pick("on", "On"), pick("off", "Off")],
+        });
+    }
+    let state = state.heard(last, HarnessEvent::Slots(slots));
+    [
+        HarnessEvent::Routed {
+            routine: true,
+            model: "claude-sonnet-5-5".to_owned(),
+        },
+        HarnessEvent::Said("Renamed it in the sidebar and its two callers.".to_owned()),
+        HarnessEvent::Finished(None),
+    ]
+    .into_iter()
+    .fold(state, |state, event| state.heard(last, event))
 }
 
 /// A conversation whose agent was answering when its model was overloaded, so the rest of the turn asked the `main` slot's backup, with the notice of the switch beside the reply.
@@ -5872,7 +5935,6 @@ fn live(turn: Turn) -> WorkspaceState {
                 agent: "explore".to_owned(),
                 label: "Look".to_owned(),
                 model: None,
-                category: None,
                 background: true,
                 state: pm_harness::SubagentState::Running,
                 spent: None,

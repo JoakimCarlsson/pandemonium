@@ -35,12 +35,11 @@ const NARROW_NAVIGATION: f32 = 184.0;
 const NARROW_WINDOW: f32 = 760.0;
 
 /// The pages inside Agents that are not lists of what agents are given, in the order the list and the overview show them.
-pub(crate) const AGENT_PAGES: [Section; 6] = [
+pub(crate) const AGENT_PAGES: [Section; 5] = [
     Section::AgentServers,
     Section::McpServers,
     Section::ModelServers,
     Section::ModelSlots,
-    Section::Orchestration,
     Section::Usage,
 ];
 
@@ -88,8 +87,6 @@ pub enum Section {
     ModelServers,
     /// The model slots: which model each kind of work asks, with backups, and the presets that set them all.
     ModelSlots,
-    /// Orchestrator mode: whether the agent leads, and the work categories it hands work to, each with its model.
-    Orchestration,
     /// What the sessions used: tokens, requests and spend for each day, each model and each session.
     Usage,
     /// How many of each kind of customization agents are given in the project.
@@ -112,7 +109,7 @@ pub enum Section {
 
 impl Section {
     /// Every section, in the order the list shows them, each followed by the ones inside it.
-    pub const ALL: [Section; 29] = [
+    pub const ALL: [Section; 28] = [
         Section::General,
         Section::Appearance,
         Section::Editor,
@@ -133,7 +130,6 @@ impl Section {
         Section::McpServers,
         Section::ModelServers,
         Section::ModelSlots,
-        Section::Orchestration,
         Section::Usage,
         Section::Customizations,
         Section::Skills,
@@ -168,7 +164,6 @@ impl Section {
             Self::McpServers => "MCP Servers",
             Self::ModelServers => "Model Servers",
             Self::ModelSlots => "Models",
-            Self::Orchestration => "Orchestration",
             Self::Usage => "Usage",
             Self::Customizations => "Overview",
             Self::Skills => "Skills",
@@ -191,7 +186,6 @@ impl Section {
             Self::Keymap => phosphor::COMMAND,
             Self::AgentServers => phosphor::FOLDER,
             Self::ModelServers => phosphor::LIGHTNING,
-            Self::Orchestration => phosphor::SLIDERS_HORIZONTAL,
             Self::Usage => phosphor::TIMER,
             _ if self == Self::Editor || PAGES.contains(&self) => phosphor::CODE,
             _ => phosphor::SPARKLE,
@@ -356,7 +350,7 @@ impl WorkspaceState {
         if section == Section::Usage {
             self.ask_usage();
         }
-        if matches!(section, Section::ModelSlots | Section::Orchestration) {
+        if section == Section::ModelSlots {
             self.ask_model_slots();
         }
         if section == Section::AgentServers {

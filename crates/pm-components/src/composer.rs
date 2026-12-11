@@ -118,7 +118,10 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         return;
     };
     let (title, hint) = match setting.category.as_str() {
-        "model" => ("Select a model", None),
+        "model" => (
+            crate::routing_chip::menu_title(crate::routing_chip::routing_on(state)),
+            None,
+        ),
         "mode" => ("Modes", Some(("shift+tab", "to switch"))),
         _ => (setting.name.as_str(), None),
     };
@@ -133,6 +136,10 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         .heading(title, hint)
         .modifier(menu_body())
         .build_with(|| {
+            if setting.category == "model" {
+                crate::routing_chip::routing_row(state, setting);
+                rustle::horizontal_divider(Modifier::new(), 1.0, theme::color(Role::Border));
+            }
             if filters {
                 rustle::column_arranged(
                     Modifier::new().fill_max_width().padding_each(
@@ -200,16 +207,6 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
                 && let Some(agent) = settings.iter().find(|held| held.id == "agent")
             {
                 agent_row(agent);
-            }
-            if setting.category == "model"
-                && let Some(on) = state.orchestrating()
-            {
-                ruled_row(
-                    "Orchestrate",
-                    "Lead, and hand work to subagents by category",
-                    on,
-                    Target::Composer(ComposerEvent::Orchestrate),
-                );
             }
         });
 }
@@ -735,12 +732,33 @@ fn chip_menu(
     end: bool,
     menu: impl FnOnce(),
 ) {
+    toned_chip_menu(label, icon, (None, None), id, (open, end), menu);
+}
+
+/// Emits a chip as [`chip_menu`] does; with a `tone` it is outlined and its words and icon are in that tone, to make it stand out, and with a `tip` hovering it shows those words. `(open, end)` say whether its menu is open and whether the menu hangs against its end.
+#[track_caller]
+fn toned_chip_menu(
+    label: &str,
+    icon: impl Into<Option<Icon>>,
+    (tone, tip): (Option<Role>, Option<&str>),
+    id: Target,
+    (open, end): (bool, bool),
+    menu: impl FnOnce(),
+) {
     let chip = Button::new(label, id)
         .variant(button::Variant::Ghost)
         .size(Size::Xs)
         .selected(open);
     let chip = match icon.into() {
         Some(icon) => chip.with_icon(icon),
+        None => chip,
+    };
+    let chip = match tone {
+        Some(tone) => chip.tone(tone).variant(button::Variant::Outline),
+        None => chip,
+    };
+    let chip = match tip {
+        Some(tip) => chip.tooltip(tip),
         None => chip,
     };
     if end {
@@ -828,17 +846,23 @@ fn strip(state: &WorkspaceState, session: Option<&Session>, rows: u32, above: f3
                 let setting = &settings[index];
                 let icon = (setting.category == "mode").then_some(phosphor::LIGHTNING);
                 let open = state.picker == Some(Picker::Setting(index));
-                let words = setting
+                let current = setting
                     .current_name()
                     .unwrap_or(&setting.current)
                     .replace(" (recommended)", "");
+                let routine = (setting.category == "model")
+                    .then(|| crate::routing_chip::chip_routine(state, setting))
+                    .flatten();
+                let words = crate::routing_chip::chip_words(&current, routine.as_deref());
+                let tip = crate::routing_chip::chip_tip(&current, routine.as_deref());
+                let tone = routine.is_some().then_some(Role::Warning);
                 rustle::key(index, || {
-                    chip_menu(
+                    toned_chip_menu(
                         &words,
                         icon,
+                        (tone, tip.as_deref()),
                         Target::Composer(ComposerEvent::SettingChip(position)),
-                        open,
-                        false,
+                        (open, false),
                         || setting_menu(state, index, rows, above),
                     );
                 });

@@ -337,6 +337,13 @@ pub enum Side {
         /// The backup asked instead.
         to: String,
     },
+    /// A small model rated the prompt of the turn, and the message's text is empty: `routine` when it was rated routine, with `model` the one that answers it.
+    Routed {
+        /// Whether the prompt was rated routine.
+        routine: bool,
+        /// The model that answers the prompt.
+        model: String,
+    },
 }
 
 /// A question of a form the reader answered, with the answer, or nothing when it was skipped.
@@ -394,7 +401,7 @@ pub struct ToolUse {
     pub worktree: Option<Box<Worktree>>,
     /// How the subagent it starts is stopped, while that subagent is at work on a running agent.
     pub stop: Option<Stop>,
-    /// What the subagent it starts runs as, once its agent announced it: the work category it was started in and the model it asks, or the model alone.
+    /// What the subagent it starts runs as, once its agent announced it: the model it asks.
     pub runs_as: Option<String>,
     /// What the subagent it starts has cost so far, in millionths of a US dollar, once its agent priced an answered request of it.
     pub cost: Option<u64>,
