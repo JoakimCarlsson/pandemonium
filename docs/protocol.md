@@ -574,7 +574,7 @@ otherwise).
   null) and answers `found_models`, with `error` set and `models` empty when it
   could not be reached.
 - **`model_slots`:** the harness's model slots, the named jobs a conversation
-  asks a model for (`main`, `fast`, `plan`, `subagent`, `review`, `vision`,
+  asks a model for (`main`, `fast`, `review`, `vision`,
   `routine` and any the reader adds), and its presets. With `change` it first makes that
   change, one of `{"set": {name, scope, model, backups, provider}}`,
   `{"clear": {name, scope, provider}}`,
@@ -1182,7 +1182,7 @@ embedded context, and anything else as a link to the stored file.
 | `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
 | `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
 | `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
-| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, suggested, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider, and `source` is `Environment`, `Project`, `User` or `Main`; `providers`: `[{provider, model, backups, suggested}]`, one per signed-in provider and per provider with an assignment of its own; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
+| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, recommended, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider (for no provider before a conversation is open), and `source` is `Environment`, `Project`, `User`, `Recommended` or `Main`; `recommended` is the model the harness recommends for the slot; `providers`: `[{provider, model, backups, resolved, source, recommended}]`, one per signed-in provider and per provider with an assignment of its own, where `resolved` and `source` say what a conversation of that provider uses and where it comes from (`Main` when it falls to the conversation's model), filled with no conversation open too; a page showing one provider reads its entry; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
 | `library`    | `product`, `items`, `withheld`, as described under `library` above |
 | `tool_sets`  | `product`, `sets`, `withheld`, as described under `library` above |
 | `machine_settings` | `settings`: `{git, history, agents, shell, languages, extensions, servers}`, as `save_machine_settings` takes them |

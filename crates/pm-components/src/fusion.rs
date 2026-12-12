@@ -1,4 +1,4 @@
-//! Fusion where it shows: the selector at the top of the model menu that sets a conversation's `fusion` setting, the model chip of the prompt box while fusion is on, and the line at the start of each turn that follows the plan fusion made for it, leg by leg.
+//! Fusion where it shows: its entry at the top of the model menu and the level slider at its bottom, which set a conversation's `fusion` setting, the model chip of the prompt box while fusion is on, and the line at the start of each turn that follows the plan fusion made for it, leg by leg.
 
 use crate::areas::ComposerEvent;
 use crate::parts::glyph;
@@ -16,16 +16,16 @@ pub const FUSION: &str = "fusion";
 /// The values of the `fusion` setting, from off to the most thorough.
 pub const LEVELS: [&str; 4] = ["off", "standard", "high", "max"];
 
-/// What the selector calls each of [`LEVELS`].
+/// What each of [`LEVELS`] is called.
 pub const LEVEL_NAMES: [&str; 4] = ["Off", "Standard", "High", "Max"];
 
-/// What the line under the selector says while fusion is off.
-pub const OFF_NOTE: &str = "Every message goes to the model you pick below.";
+/// What the Fusion entry of the model menu is called.
+pub const ENTRY_NAME: &str = "Fusion";
 
-/// What the line under the selector says while fusion is on.
-pub const ON_NOTE: &str = "Each message gets a plan: one model, a cheaper draft checked by a judge, or a draft reviewed by critics. Standard is cheapest, Max most thorough.";
+/// What the model menu says under its Fusion entry.
+pub const ENTRY_DESCRIPTION: &str = "Picks the models for each message";
 
-/// The name of `level`, a value of the `fusion` setting, as the selector shows it; the value itself when it is not one of [`LEVELS`].
+/// The name of `level`, a value of the `fusion` setting; the value itself when it is not one of [`LEVELS`].
 pub fn level_name(level: &str) -> &str {
     LEVELS
         .iter()
@@ -40,6 +40,20 @@ pub(crate) fn fusion_level(state: &WorkspaceState) -> String {
         .iter()
         .find(|setting| setting.id == FUSION)
         .map_or_else(|| LEVELS[0].to_owned(), |setting| setting.current.clone())
+}
+
+/// Whether the model menu offers Fusion: while the conversation's agent offers the `fusion` setting, and always for new work, which starts with it.
+pub(crate) fn fusion_offered(state: &WorkspaceState) -> bool {
+    state.open_index().is_none()
+        || state
+            .settings_now()
+            .iter()
+            .any(|setting| setting.id == FUSION)
+}
+
+/// Whether the model menu shows the effort row: only while fusion is off, since fusion sets the effort of each step itself.
+pub(crate) fn shows_effort(state: &WorkspaceState) -> bool {
+    fusion_level(state) == LEVELS[0]
 }
 
 /// What the model chip says: `main`, the model picked, while `level` is off; `Fusion` at the standard level and `Fusion` with the level's name above it.
@@ -61,9 +75,105 @@ pub fn chip_tip(level: &str) -> Option<String> {
     })
 }
 
-/// What the line under the selector says for `level`.
-pub fn fusion_note(level: &str) -> &'static str {
-    if level == "off" { OFF_NOTE } else { ON_NOTE }
+/// A line of the model menu, in the order the menu shows them.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MenuEntry {
+    /// Turns fusion on at the level it was last set to.
+    Fusion,
+    /// The model at this place among the model setting's values.
+    Model(usize),
+}
+
+/// Whether the Fusion entry holds every word of `typed`, in any case.
+fn entry_matches(typed: &str) -> bool {
+    let said = format!("{ENTRY_NAME} {ENTRY_DESCRIPTION}").to_lowercase();
+    typed
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| said.contains(word))
+}
+
+/// The lines of the model menu for the models at the places `shown`, those the box leaves: the Fusion entry first while the menu offers it and the box leaves it, then the models.
+pub(crate) fn model_entries(state: &WorkspaceState, shown: &[usize]) -> Vec<MenuEntry> {
+    let typed = if state.menu_filters() {
+        state.menu_filter.text().to_owned()
+    } else {
+        String::new()
+    };
+    let fusion = fusion_offered(state) && entry_matches(&typed);
+    fusion
+        .then_some(MenuEntry::Fusion)
+        .into_iter()
+        .chain(shown.iter().map(|place| MenuEntry::Model(*place)))
+        .collect()
+}
+
+/// Whether `entry` of the model menu carries the check mark for `setting`, the model setting, while fusion stands at `level`: the Fusion entry while fusion is on, else the model in use.
+pub(crate) fn entry_checked(entry: MenuEntry, setting: &Setting, level: &str) -> bool {
+    match entry {
+        MenuEntry::Fusion => level != LEVELS[0],
+        MenuEntry::Model(place) => {
+            level == LEVELS[0]
+                && setting
+                    .picks
+                    .get(place)
+                    .is_some_and(|pick| pick.value == setting.current)
+        }
+    }
+}
+
+/// Emits the lines of the model menu for `setting`, the model setting, whose models at the places `shown` the box leaves: the Fusion entry and the models, the one in use checked.
+#[track_caller]
+pub(crate) fn model_rows(state: &WorkspaceState, setting: &Setting, shown: &[usize]) {
+    let level = fusion_level(state);
+    for entry in model_entries(state, shown) {
+        rustle::key(entry, || {
+            let on = entry_checked(entry, setting, &level);
+            match entry {
+                MenuEntry::Fusion => crate::popover::row(
+                    ENTRY_NAME,
+                    ENTRY_DESCRIPTION,
+                    on,
+                    Target::Composer(ComposerEvent::FusionEntry),
+                ),
+                MenuEntry::Model(place) => {
+                    if let Some(pick) = setting.picks.get(place) {
+                        crate::popover::row(
+                            &pick.name,
+                            &pick.description,
+                            on,
+                            Target::Composer(ComposerEvent::MenuPick(place)),
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The place among [`LEVELS`] of the stop of the level slider at `stop`: the slider's stops are the levels above off.
+pub fn slider_level(stop: usize) -> usize {
+    stop + 1
+}
+
+/// Emits the line at the bottom of the model menu that sets fusion's level while fusion is on: its name with the level in use, and a track with a stop for Standard, High and Max.
+#[track_caller]
+pub(crate) fn level_row(state: &WorkspaceState) {
+    let level = fusion_level(state);
+    let current = LEVELS[1..].iter().position(|known| *known == level);
+    crate::composer::labelled(
+        "Fusion level",
+        level_name(&level),
+        || {
+            crate::Stepper::new(
+                LEVELS.len() - 1,
+                Target::Composer(ComposerEvent::Fusion(slider_level(0))),
+            )
+            .current(current)
+            .build()
+        },
+        true,
+    );
 }
 
 /// The `fusion` setting as an agent offers it, standing at `current`, for a conversation whose agent has not told it yet.
@@ -86,7 +196,7 @@ fn fusion_setting(current: &str) -> Setting {
 }
 
 impl WorkspaceState {
-    /// Sets fusion to the level at `index` of [`LEVELS`] for the conversation the prompt is for: at once for an open session, and for new work when it starts, remembered for the agent's next conversations as other choices are.
+    /// Sets fusion to the level at `index` of [`LEVELS`] for the conversation the prompt is for: at once for an open session, and for new work when it starts, remembered for the agent's next conversations as other choices are. A level above off is also kept as the one picking Fusion turns it on at.
     pub(crate) fn pick_fusion(&mut self, index: usize) {
         let Some(value) = LEVELS.get(index) else {
             return;
@@ -103,51 +213,43 @@ impl WorkspaceState {
         {
             held.push(fusion_setting(LEVELS[0]));
         }
+        if index > 0 {
+            self.fusion_last = Some((*value).to_owned());
+        }
         self.change(FUSION, value);
     }
-}
 
-/// Emits the selector at the top of the model menu: its name, the four levels side by side with the one in use marked, and the line under them saying what the level does.
-#[track_caller]
-pub(crate) fn fusion_row(state: &WorkspaceState) {
-    let level = fusion_level(state);
-    let picked = LEVELS.iter().position(|known| *known == level).unwrap_or(0);
-    rustle::column_arranged(
-        Modifier::new()
-            .fill_max_width()
-            .padding_xy(theme::sp(2.5), theme::sp(1.5)),
-        Arrangement::SpacedBy(theme::sp(1.5)),
-        Alignment::Start,
-        || {
-            rustle::row_arranged(
-                Modifier::new().fill_max_width(),
-                Arrangement::SpacedBy(theme::sp(3)),
-                Alignment::Center,
-                || {
-                    rustle::column_arranged(
-                        Modifier::new().weight(1.0),
-                        Arrangement::Start,
-                        Alignment::Start,
-                        || crate::parts::line("Fusion", 13, 1.4, Role::Text),
-                    );
-                    crate::settings_row::choices(&LEVEL_NAMES, picked, |index| {
-                        Some(Target::Composer(ComposerEvent::Fusion(index)))
-                    });
-                },
-            );
-            crate::parts::wrapping(
-                Modifier::new().fill_max_width(),
-                fusion_note(&level),
-                12,
-                1.4,
-                if picked == 0 {
-                    Role::Muted
-                } else {
-                    Role::Warning
-                },
-            );
-        },
-    );
+    /// Turns fusion on from the Fusion entry of the model menu, at the level it stands at or was last set to, standard when it never was, and closes the menu.
+    pub(crate) fn pick_fusion_entry(&mut self) {
+        let level = fusion_level(self);
+        let wanted = if level == LEVELS[0] {
+            self.fusion_last
+                .clone()
+                .unwrap_or_else(|| LEVELS[1].to_owned())
+        } else {
+            level
+        };
+        let index = LEVELS
+            .iter()
+            .position(|known| *known == wanted)
+            .unwrap_or(1);
+        self.pick_fusion(index);
+        self.picker = None;
+    }
+
+    /// Turns fusion off for the conversation the prompt is for when it is on, as picking a model does, keeping its level as the one picking Fusion turns it on at.
+    pub(crate) fn fusion_off(&mut self) {
+        let level = fusion_level(self);
+        if level != LEVELS[0] {
+            self.fusion_last = Some(level);
+            self.change(FUSION, LEVELS[0]);
+        }
+    }
+
+    /// The first line of the open model menu, among the models at the places `shown`, as Enter in its box picks it.
+    pub(crate) fn first_model_entry(&self, shown: &[usize]) -> Option<MenuEntry> {
+        model_entries(self, shown).into_iter().next()
+    }
 }
 
 /// How a leg of a fusion plan stands, as the progress line marks it.
@@ -319,7 +421,7 @@ pub fn fusion_progress(pattern: &str, legs: &[FusionLeg]) {
 }
 
 #[cfg(test)]
-/// Tests for what the chip, the selector and the progress line say, and what the selector sends.
+/// Tests for what the chip, the model menu and the progress line say, and what the menu sends.
 mod tests {
     use super::*;
     use crate::events::Event;
@@ -335,8 +437,8 @@ mod tests {
         }
     }
 
-    /// The `fusion` settings sent since the last look, by session and value.
-    fn sets(state: &mut WorkspaceState) -> Vec<(usize, String)> {
+    /// Every setting sent since the last look, by session, setting and value.
+    fn sent(state: &mut WorkspaceState) -> Vec<(usize, String, String)> {
         state
             .take_outbox()
             .into_iter()
@@ -345,13 +447,102 @@ mod tests {
                     session,
                     setting,
                     value,
-                } if setting == FUSION => Some((session, value)),
+                } => Some((session, setting, value)),
                 _ => None,
             })
             .collect()
     }
 
-    /// The chip names the model while fusion is off, and only `Fusion` with any level above standard while it is on; its hover and the line under the selector say what fusion does.
+    /// The `fusion` settings sent since the last look, by session and value.
+    fn sets(state: &mut WorkspaceState) -> Vec<(usize, String)> {
+        sent(state)
+            .into_iter()
+            .filter(|(_, setting, _)| setting == FUSION)
+            .map(|(session, _, value)| (session, value))
+            .collect()
+    }
+
+    /// The model setting of the conversation the prompt is for, with its place among the settings.
+    fn model(state: &WorkspaceState) -> (usize, Setting) {
+        state
+            .settings_now()
+            .iter()
+            .enumerate()
+            .find(|(_, setting)| setting.category == "model")
+            .map(|(place, setting)| (place, setting.clone()))
+            .expect("a model setting")
+    }
+
+    /// `state` with its model menu open.
+    fn opened(state: WorkspaceState) -> WorkspaceState {
+        let (place, _) = model(&state);
+        let chip = WorkspaceState::chips(state.settings_now())
+            .iter()
+            .position(|held| *held == place)
+            .expect("a model chip");
+        state.handle(Event::pressing(Target::Composer(
+            ComposerEvent::SettingChip(chip),
+        )))
+    }
+
+    /// The model setting of the tests: three models, the second in use.
+    fn models() -> Setting {
+        Setting {
+            id: "model".to_owned(),
+            category: "model".to_owned(),
+            name: "Model".to_owned(),
+            current: "opus".to_owned(),
+            picks: ["sonnet", "opus", "haiku"]
+                .into_iter()
+                .map(|value| Pick {
+                    value: value.to_owned(),
+                    name: value.to_owned(),
+                    description: String::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The sample's first conversation, open, with its agent offering the models of [`models`] and `fusion` at `level` when there is one, and nothing sent yet.
+    fn offering(level: Option<&str>) -> WorkspaceState {
+        let mut state = WorkspaceState::sample();
+        state.page = Page::Session(0);
+        if let Some(session) = state.sessions.get_mut(0) {
+            session.settings = std::iter::once(models())
+                .chain(level.map(fusion_setting))
+                .collect();
+        }
+        state.take_outbox();
+        state
+    }
+
+    /// The sample's first conversation, open, with its agent offering `fusion` at `level`, and nothing sent yet.
+    fn conversation(level: &str) -> WorkspaceState {
+        offering(Some(level))
+    }
+
+    /// The model menu's lines, by what they say, with the checked one marked.
+    fn lines(state: &WorkspaceState) -> Vec<String> {
+        let (_, setting) = model(state);
+        let level = fusion_level(state);
+        let shown: Vec<usize> = (0..setting.picks.len()).collect();
+        model_entries(state, &shown)
+            .into_iter()
+            .map(|entry| {
+                let words = match entry {
+                    MenuEntry::Fusion => ENTRY_NAME.to_owned(),
+                    MenuEntry::Model(place) => setting.picks[place].value.clone(),
+                };
+                if entry_checked(entry, &setting, &level) {
+                    format!("{words} ✓")
+                } else {
+                    words
+                }
+            })
+            .collect()
+    }
+
+    /// The chip names the model while fusion is off, and only `Fusion` with any level above standard while it is on; its hover says what fusion does.
     #[test]
     fn the_words_say_what_fusion_does() {
         assert_eq!(chip_words("Opus 5.5", "off"), "Opus 5.5");
@@ -365,25 +556,79 @@ mod tests {
                 "Fusion High: each message gets a plan; the models used are shown on each answer."
             )
         );
-        assert_eq!(fusion_note("off"), OFF_NOTE);
-        assert_eq!(fusion_note("max"), ON_NOTE);
     }
 
-    /// In an open conversation the selector sends the `fusion` setting at once.
+    /// The model menu lists the Fusion entry first, then the models, and checks the model in use and shows the effort row while fusion is off.
     #[test]
-    fn the_selector_sets_fusion_for_the_conversation() {
-        let mut state = WorkspaceState::sample();
-        state.page = Page::Session(0);
-        state.take_outbox();
-        assert_eq!(fusion_level(&state), "off");
-        let mut state = state.handle(Event::Composer(ComposerEvent::Fusion(2)));
-        assert_eq!(sets(&mut state), [(0, "high".to_owned())]);
-        assert_eq!(fusion_level(&state), "high");
-        let mut state = state.handle(Event::Composer(ComposerEvent::Fusion(0)));
-        assert_eq!(sets(&mut state), [(0, "off".to_owned())]);
+    fn the_menu_lists_fusion_first() {
+        let state = opened(conversation("off"));
+        assert_eq!(lines(&state), ["Fusion", "sonnet", "opus ✓", "haiku"]);
+        assert!(shows_effort(&state));
     }
 
-    /// For new work the selector sends nothing, but the choice is kept and started with.
+    /// While fusion is on the Fusion entry alone is checked, and the bottom row is the level slider instead of the effort.
+    #[test]
+    fn fusion_is_checked_while_it_is_on() {
+        let state = opened(conversation("high"));
+        assert_eq!(lines(&state), ["Fusion ✓", "sonnet", "opus", "haiku"]);
+        assert!(!shows_effort(&state));
+    }
+
+    /// A conversation whose agent does not offer fusion lists its models alone.
+    #[test]
+    fn no_fusion_without_the_setting() {
+        let state = opened(offering(None));
+        assert_eq!(lines(&state), ["sonnet", "opus ✓", "haiku"]);
+    }
+
+    /// Picking Fusion turns it on at Standard the first time, closes the menu and checks the entry.
+    #[test]
+    fn picking_fusion_turns_it_on_at_standard() {
+        let mut state = opened(conversation("off")).handle(Event::pressing(Target::Composer(
+            ComposerEvent::FusionEntry,
+        )));
+        assert_eq!(sets(&mut state), [(0, "standard".to_owned())]);
+        assert_eq!(state.picker, None);
+        let state = opened(state);
+        assert_eq!(lines(&state)[0], "Fusion ✓");
+    }
+
+    /// The level slider's stops are Standard, High and Max, each sending its level at once and keeping the menu open.
+    #[test]
+    fn the_slider_sets_the_level() {
+        let mut state = opened(conversation("standard"));
+        for (stop, level) in ["standard", "high", "max"].into_iter().enumerate() {
+            state = state.handle(Event::pressing(Target::Composer(ComposerEvent::Fusion(
+                slider_level(stop),
+            ))));
+            assert_eq!(sets(&mut state), [(0, level.to_owned())]);
+            assert_eq!(fusion_level(&state), level);
+        }
+        assert!(state.picker.is_some());
+    }
+
+    /// Picking a model while fusion is on turns fusion off and sets the model, which is then the one checked; picking Fusion again comes back at the level it had.
+    #[test]
+    fn picking_a_model_turns_fusion_off() {
+        let mut state = opened(conversation("max")).handle(Event::pressing(Target::Composer(
+            ComposerEvent::MenuPick(2),
+        )));
+        assert_eq!(
+            sent(&mut state),
+            [
+                (0, FUSION.to_owned(), "off".to_owned()),
+                (0, "model".to_owned(), "haiku".to_owned())
+            ]
+        );
+        let state = opened(state);
+        assert_eq!(lines(&state), ["Fusion", "sonnet", "opus", "haiku ✓"]);
+        let mut state = state.handle(Event::pressing(Target::Composer(
+            ComposerEvent::FusionEntry,
+        )));
+        assert_eq!(sets(&mut state), [(0, "max".to_owned())]);
+    }
+
+    /// For new work a Fusion entry sends nothing, but the choice is kept and started with.
     #[test]
     fn new_work_remembers_the_choice() {
         let mut state = WorkspaceState::sample();

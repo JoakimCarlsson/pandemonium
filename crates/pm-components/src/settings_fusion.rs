@@ -4,11 +4,11 @@
 
 use crate::parts::wrapping;
 use crate::settings_servers::{boxed, wrapped_note};
-use crate::settings_slots::{MAIN, SlotRow, slot_controls, slot_row};
+use crate::settings_slots::{MAIN, SlotRow, slot_row};
 use crate::state::WorkspaceState;
 use crate::theme;
 use crate::theme::Role;
-use pm_harness::SlotInfo;
+use pm_harness::{SlotInfo, SlotSource};
 use rustle::{Alignment, Arrangement, Modifier, TextOverflow};
 
 /// The slot whose model writes the cheap drafts fusion has checked.
@@ -23,11 +23,8 @@ pub(crate) const FAST: &str = "fast";
 /// The slots fusion gives roles to, in the order the page shows them.
 pub(crate) const FUSION_SLOTS: [&str; 3] = [ROUTINE, REVIEW, FAST];
 
-/// What the main group says it is for.
-const MAIN_NOTE: &str = "The model you talk to; it answers every message, and with Fusion on it takes the hardest work and repairs drafts that fall short.";
-
 /// What the group of fusion roles says it is for.
-const ROLES_NOTE: &str = "With Fusion on, each message is planned first: a cheap model drafts, a judge or critics check the draft, and the main model repairs it when needed. A slot left unset uses the main model.";
+const ROLES_NOTE: &str = "With Fusion on, each message is planned first: a cheap model drafts, a judge or critics check the draft, and the main model repairs it when needed. A role you leave unset uses the recommended model.";
 
 /// The name a model is shown by in a sentence: `selector` without its provider and its effort.
 pub fn short_name(selector: &str) -> &str {
@@ -35,11 +32,11 @@ pub fn short_name(selector: &str) -> &str {
     bare.rsplit_once('/').map_or(bare, |(_, name)| name)
 }
 
-/// The model `slot` sets of its own, as the harness resolved it, when it does not inherit one.
-pub(crate) fn own_model(slot: &SlotInfo) -> Option<&str> {
-    (!slot.inherited)
-        .then_some(slot.resolved.as_deref().or(slot.model.as_deref()))
-        .flatten()
+/// The model in use for the slot of `row` when it is its own, set or recommended, rather than main's; nothing when it falls to main or the harness did not say.
+pub(crate) fn own_model(row: &SlotRow) -> Option<&str> {
+    row.source
+        .filter(|source| *source != SlotSource::Main)
+        .and(row.resolved.as_deref().or(row.model.as_deref()))
 }
 
 /// The role the slot named `name` plays under fusion, as the page titles its row, and what that role does; nothing for a slot fusion does not use.
@@ -51,7 +48,7 @@ pub fn fusion_role(name: &str) -> Option<(&'static str, &'static str)> {
         )),
         REVIEW => Some((
             "Judge & critics",
-            "Scores drafts and reports blocking issues; best a model of another provider.",
+            "Scores drafts and reports blocking issues.",
         )),
         FAST => Some((
             "Planner",
@@ -61,13 +58,16 @@ pub fn fusion_role(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The line at the top of the page, from the slots `slots` as the harness told them: the main model, and the models fusion drafts, judges and plans with, each the main one when its slot sets none; nothing while the main model is not known.
-pub fn summary(slots: &[SlotInfo]) -> Option<String> {
-    let named = |name: &str| slots.iter().find(|slot| slot.name == name);
-    let main = named(MAIN)?;
-    let main = short_name(main.resolved.as_deref().or(main.model.as_deref())?);
+/// The line at the top of the page, from `rows`, the slots as the page shows them for the provider viewed, and `slots`, as the harness told them: the main model, and the models fusion drafts, judges and plans with, each the main one when its slot falls to main; nothing while the main model is not known.
+pub fn summary(slots: &[SlotInfo], rows: &[SlotRow]) -> Option<String> {
+    let row = |name: &str| rows.iter().find(|row| row.name == name);
+    let told = slots.iter().find(|slot| slot.name == MAIN);
+    let main = row(MAIN)
+        .and_then(|main| main.resolved.as_deref().or(main.model.as_deref()))
+        .or_else(|| told.and_then(|main| main.resolved.as_deref().or(main.model.as_deref())))?;
+    let main = short_name(main);
     let role = |name: &str| {
-        named(name)
+        row(name)
             .and_then(own_model)
             .map_or(main, short_name)
             .to_owned()
@@ -102,7 +102,7 @@ fn group_title(title: &str, note: &str, room: f32) {
 /// Emits the line at the top of the page saying which model answers what, `room` logical pixels across, once the main model is known.
 #[track_caller]
 pub(crate) fn summary_line(state: &WorkspaceState, room: f32) {
-    if let Some(said) = summary(&state.settings_page.slots.slots) {
+    if let Some(said) = summary(&state.settings_page.slots.slots, &state.slot_rows()) {
         wrapping(
             Modifier::new().width_in(0.0, room),
             said,
@@ -111,20 +111,6 @@ pub(crate) fn summary_line(state: &WorkspaceState, room: f32) {
             Role::Text,
         );
     }
-}
-
-/// Emits the main group: the `main` slot at `row`, with its model, effort and backups, `room` logical pixels across.
-#[track_caller]
-pub(crate) fn main_section(state: &WorkspaceState, row: usize, slot: &SlotRow, room: f32) {
-    group_title("Main", MAIN_NOTE, room);
-    boxed(|| {
-        rustle::column_arranged(
-            Modifier::new().padding(theme::sp(3)),
-            Arrangement::SpacedBy(theme::sp(2)),
-            Alignment::Start,
-            || slot_controls(state, row, slot, room - 26.0),
-        );
-    });
 }
 
 /// Emits the group of fusion roles: each of `rows`, the slots fusion uses with their places, as its row titled by its role, `room` logical pixels across; nothing when there are none.
@@ -146,37 +132,90 @@ pub(crate) fn fusion_section(state: &WorkspaceState, rows: &[&(usize, SlotRow)],
 mod tests {
     use super::*;
 
-    /// A slot as the harness tells it: set to `model`, or inheriting the main model when there is none.
-    fn slot(name: &str, model: Option<&str>) -> SlotInfo {
-        SlotInfo {
+    /// A row as the page shows it: `model` in use from `source`, set of its own when `own`.
+    fn row(name: &str, model: &str, source: SlotSource, own: bool) -> SlotRow {
+        SlotRow {
             name: name.to_owned(),
-            model: model.map(str::to_owned),
-            backups: Vec::new(),
-            resolved: Some(model.unwrap_or("claude/claude-opus-5-5").to_owned()),
-            source: pm_harness::SlotSource::User,
-            inherited: model.is_none(),
-            suggested: None,
-            providers: Vec::new(),
+            model: own.then(|| model.to_owned()),
+            source: Some(source),
+            resolved: Some(model.to_owned()),
+            ..SlotRow::default()
         }
     }
 
-    /// The line names the main model and the model of each role, the main one for a role whose slot sets none.
+    /// The line names the main model and the model of each role, the main one for a role that falls to main.
     #[test]
     fn the_summary_names_the_roles() {
-        let main = slot("main", Some("claude/claude-opus-5-5:high"));
         assert_eq!(
-            summary(&[
-                main,
-                slot("routine", Some("claude/claude-sonnet-5-5")),
-                slot("review", Some("codex/gpt-6.2-sol")),
-                slot("fast", None),
-            ])
+            summary(
+                &[],
+                &[
+                    row(
+                        "main",
+                        "claude/claude-opus-5-5:high",
+                        SlotSource::User,
+                        true
+                    ),
+                    row(
+                        "routine",
+                        "claude/claude-sonnet-5-5",
+                        SlotSource::User,
+                        true
+                    ),
+                    row("review", "codex/gpt-6.2-sol", SlotSource::Project, true),
+                    row("fast", "claude/claude-opus-5-5", SlotSource::Main, false),
+                ]
+            )
             .as_deref(),
             Some(
                 "claude-opus-5-5 answers your messages. With Fusion on, claude-sonnet-5-5 drafts, gpt-6.2-sol judges and critiques, and claude-opus-5-5 plans each message."
             )
         );
-        assert_eq!(summary(&[]), None);
+        assert_eq!(summary(&[], &[]), None);
+    }
+
+    /// With no conversation open the line names the models recommended for the provider viewed, which are in use, and takes the main model from the any-provider slot when the provider's row does not say it.
+    #[test]
+    fn the_summary_names_recommended_models() {
+        let main = SlotInfo {
+            name: "main".to_owned(),
+            model: Some("claude/claude-fable-5-2".to_owned()),
+            backups: Vec::new(),
+            resolved: None,
+            source: SlotSource::User,
+            inherited: false,
+            recommended: None,
+            providers: Vec::new(),
+        };
+        let unsaid = SlotRow {
+            name: "main".to_owned(),
+            ..SlotRow::default()
+        };
+        assert_eq!(
+            summary(
+                &[main],
+                &[
+                    unsaid,
+                    row(
+                        "routine",
+                        "claude/claude-sonnet-5-5",
+                        SlotSource::Recommended,
+                        false
+                    ),
+                    row(
+                        "review",
+                        "codex/gpt-6.2-sol",
+                        SlotSource::Recommended,
+                        false
+                    ),
+                    row("fast", "claude/claude-haiku-5-5", SlotSource::User, true),
+                ]
+            )
+            .as_deref(),
+            Some(
+                "claude-fable-5-2 answers your messages. With Fusion on, claude-sonnet-5-5 drafts, gpt-6.2-sol judges and critiques, and claude-haiku-5-5 plans each message."
+            )
+        );
     }
 
     /// The slots fusion uses are titled by their roles, and no other slot is.
@@ -191,6 +230,6 @@ mod tests {
             Some("Judge & critics")
         );
         assert_eq!(fusion_role("fast").map(|role| role.0), Some("Planner"));
-        assert_eq!(fusion_role("plan"), None);
+        assert_eq!(fusion_role("vision"), None);
     }
 }

@@ -812,13 +812,13 @@ impl WorkspaceState {
         {
             self.pick(index);
         } else if id == Target::Composer(ComposerEvent::MenuFilterPick) {
-            if let Some(first) = self.menu_matches().first().copied() {
-                self.pick(first);
-            }
+            self.pick_first_match();
         } else if let Target::Composer(ComposerEvent::SettingPick(index)) = id {
             self.pick(index);
         } else if let Target::Composer(ComposerEvent::Fusion(index)) = id {
             self.pick_fusion(index);
+        } else if id == Target::Composer(ComposerEvent::FusionEntry) {
+            self.pick_fusion_entry();
         } else if id == Target::Composer(ComposerEvent::AgentToggle) {
             self.toggle_agent();
         } else if let Target::Composer(ComposerEvent::Effort(index)) = id {
@@ -1164,7 +1164,7 @@ impl WorkspaceState {
         }
     }
 
-    /// How far to scroll the open menu so that the value it holds now shows.
+    /// How far to scroll the open menu so that the value it holds now shows: the top while fusion is on, whose entry leads the model menu, and to the model in use while it is off, with the line above it in view.
     fn scroll_to_current(&self) -> f32 {
         let Some(Picker::Setting(at)) = self.picker else {
             return 0.0;
@@ -1172,6 +1172,10 @@ impl WorkspaceState {
         let Some(setting) = self.settings_now().get(at) else {
             return 0.0;
         };
+        let model = setting.category == "model";
+        if model && crate::fusion::fusion_level(self) != crate::fusion::LEVELS[0] {
+            return 0.0;
+        }
         let place = setting
             .picks
             .iter()
@@ -1225,7 +1229,24 @@ impl WorkspaceState {
             .collect()
     }
 
-    /// Chooses the value at `index` of the menu that is open.
+    /// Chooses the first value the box of the open menu leaves, as Enter in the box does: in the model menu the first of its lines that can be picked, a Fusion entry or a model.
+    fn pick_first_match(&mut self) {
+        let shown = self.menu_matches();
+        let model = matches!(self.picker, Some(Picker::Setting(at)) if self.settings_now().get(at).is_some_and(|setting| setting.category == "model"));
+        if !model {
+            if let Some(first) = shown.first().copied() {
+                self.pick(first);
+            }
+            return;
+        }
+        match self.first_model_entry(&shown) {
+            Some(crate::fusion::MenuEntry::Fusion) => self.pick_fusion_entry(),
+            Some(crate::fusion::MenuEntry::Model(place)) => self.pick(place),
+            None => {}
+        }
+    }
+
+    /// Chooses the value at `index` of the menu that is open; a model also turns fusion off, so the model answers every message.
     fn pick(&mut self, index: usize) {
         let Some(Picker::Setting(at)) = self.picker else {
             return;
@@ -1235,6 +1256,9 @@ impl WorkspaceState {
         };
         if let Some(pick) = setting.picks.get(index) {
             let (id, value) = (setting.id.clone(), pick.value.clone());
+            if setting.category == "model" {
+                self.fusion_off();
+            }
             self.change(&id, &value);
         }
         self.picker = None;

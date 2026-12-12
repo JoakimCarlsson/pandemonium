@@ -1764,6 +1764,8 @@ pub struct WorkspaceState {
     pub menu_scroll: rustle::ScrollState,
     /// What the values of the open menu are narrowed to, when it has many.
     pub menu_filter: TextFieldState,
+    /// The level fusion was last set to above off, which picking Fusion in the model menu turns it on at; standard while it was never set.
+    pub fusion_last: Option<String>,
     /// The command highlighted in the list offered behind a slash, by position.
     pub slash: usize,
     /// The steps whose detail is open, by session, reply and position.

@@ -133,10 +133,6 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         .heading(title, hint)
         .modifier(menu_body())
         .build_with(|| {
-            if setting.category == "model" {
-                crate::fusion::fusion_row(state);
-                rustle::horizontal_divider(Modifier::new(), 1.0, theme::color(Role::Border));
-            }
             if filters {
                 rustle::column_arranged(
                     Modifier::new().fill_max_width().padding_each(
@@ -177,23 +173,29 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
                 Arrangement::Start,
                 Alignment::Start,
                 || {
-                    for position in &shown {
-                        let Some(pick) = setting.picks.get(*position) else {
-                            continue;
-                        };
-                        crate::popover::row(
-                            &pick.name,
-                            &pick.description,
-                            pick.value == setting.current,
-                            Target::Composer(ComposerEvent::MenuPick(*position)),
-                        );
+                    if setting.category == "model" {
+                        crate::fusion::model_rows(state, setting, &shown);
+                    } else {
+                        for position in &shown {
+                            let Some(pick) = setting.picks.get(*position) else {
+                                continue;
+                            };
+                            crate::popover::row(
+                                &pick.name,
+                                &pick.description,
+                                pick.value == setting.current,
+                                Target::Composer(ComposerEvent::MenuPick(*position)),
+                            );
+                        }
                     }
                     if shown.is_empty() {
                         parts::note(2, 2, "Nothing matches", 13, Role::Muted);
                     }
                 },
             );
-            if setting.category == "model"
+            if setting.category == "model" && !crate::fusion::shows_effort(state) {
+                crate::fusion::level_row(state);
+            } else if setting.category == "model"
                 && let Some(effort) = settings
                     .iter()
                     .find(|held| held.category == "thought_level")
@@ -404,7 +406,7 @@ fn attaches_pasted() -> impl Fn() -> bool + 'static {
 
 /// Emits a line of a menu's footer: `name` with how it is set, `value`, in brackets, then what `control` emits to set it, under a rule when `rule`.
 #[track_caller]
-fn labelled(name: &str, value: &str, control: impl FnOnce(), rule: bool) {
+pub(crate) fn labelled(name: &str, value: &str, control: impl FnOnce(), rule: bool) {
     rustle::column_arranged(
         Modifier::new().fill_max_width().height(theme::sp(9)),
         Arrangement::Start,

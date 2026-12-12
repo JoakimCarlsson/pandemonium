@@ -206,7 +206,7 @@ mod tests {
                 resolved: Some("claude/haiku:low".to_owned()),
                 source: pm_harness::SlotSource::User,
                 inherited: false,
-                suggested: None,
+                recommended: None,
                 providers: Vec::new(),
             }]),
         ] {
@@ -222,7 +222,7 @@ mod tests {
             );
         }
         let text = serde_json::to_value(Event::ModelFallback {
-            slot: "plan".to_owned(),
+            slot: "main".to_owned(),
             from: "a".to_owned(),
             to: "b".to_owned(),
             reason: "overloaded".to_owned(),

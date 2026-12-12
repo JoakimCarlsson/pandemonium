@@ -159,7 +159,7 @@ mod tests {
                 resolved: Some("claude/claude-sonnet-5-5".to_owned()),
                 source: SlotSource::User,
                 inherited: false,
-                suggested: None,
+                recommended: None,
                 providers: Vec::new(),
             }],
             presets: Vec::new(),

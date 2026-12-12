@@ -312,6 +312,7 @@ fn main() {
             Some("fusion-cascade-done") => Shot::FusionCascade(true),
             Some("fusion-single") => Shot::FusionSingle,
             Some("fusion-menu") => Shot::FusionMenu,
+            Some("fusion-menu-off") => Shot::FusionMenuOff,
             Some("shared-checkout") => Shot::SharedCheckout,
             Some("allowances") => Shot::Allowances,
             Some("kept") => Shot::Kept,

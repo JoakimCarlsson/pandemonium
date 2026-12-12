@@ -1259,7 +1259,7 @@ mod tests {
             resolved: Some("claude/haiku".to_owned()),
             source: pm_harness::SlotSource::User,
             inherited: false,
-            suggested: None,
+            recommended: None,
             providers: Vec::new(),
         }]));
         assert_eq!(session.settings[0].picks[0].value, "@fast");

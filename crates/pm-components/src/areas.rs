@@ -149,8 +149,10 @@ pub enum ComposerEvent {
     Account,
     /// Switches the agent persona on or off.
     AgentToggle,
-    /// Sets fusion for the conversation to the level at this place of `fusion::LEVELS`, from the selector at the top of the model menu.
+    /// Sets fusion for the conversation to the level at this place of `fusion::LEVELS`, from the level slider at the bottom of the model menu.
     Fusion(usize),
+    /// The Fusion entry of the model menu, which turns fusion on at the level it was last set to.
+    FusionEntry,
     /// The button that attaches files to the prompt.
     Attach,
     /// The chip showing the goal the agent works toward, which opens what can be done with it.

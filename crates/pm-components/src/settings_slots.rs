@@ -1,4 +1,4 @@
-//! The models page of the settings window: a line saying which model answers what, the main model, which is the `main` slot, the fusion roles, which are the `routine`, `review` and `fast` slots, and folded under Helpers the other job slots the harness asks a model for, such as `plan` for plan mode, and the slots of the reader's own, each with its model, effort and backups; then the file a change is saved to, and the presets that set every slot at once.
+//! The models page of the settings window: a line saying which model answers what, the main model, which is the `main` slot, the fusion roles, which are the `routine`, `review` and `fast` slots, and folded under Helpers the other job slots the harness asks a model for, such as `vision` for describing images, and the slots of the reader's own, each with its model, effort and backups; then the file a change is saved to, and the presets that set every slot at once.
 
 use crate::areas::SettingsEvent;
 use crate::button;
@@ -28,23 +28,20 @@ const ALL_PROVIDERS: &str = "All providers";
 /// How wide the provider picker is, in logical pixels.
 const PROVIDER_PICKER_WIDTH: f32 = 160.0;
 
-/// How many controls each slot has in [`SLOT_CONTROLS`]: its model picker, its suggestion, its clear button, its backup picker, then one for each effort.
+/// How many controls each slot has in [`SLOT_CONTROLS`]: its model picker, its clear button, its backup picker, then one for each effort.
 pub const SLOT_COLUMNS: usize = EFFORT_COLUMN + EFFORT_NAMES.len();
 
 /// The column of a slot's model picker.
 const MODEL_COLUMN: usize = 0;
 
-/// The column of a slot's button that takes the suggested model.
-const SUGGEST_COLUMN: usize = 1;
-
 /// The column of a slot's button that clears it.
-const CLEAR_COLUMN: usize = 2;
+const CLEAR_COLUMN: usize = 1;
 
 /// The column of a slot's picker that adds a backup.
-const BACKUP_COLUMN: usize = 3;
+const BACKUP_COLUMN: usize = 2;
 
 /// The column of a slot's first effort choice.
-const EFFORT_COLUMN: usize = 4;
+const EFFORT_COLUMN: usize = 3;
 
 /// How much narrower than the page the boxes of a row are, in logical pixels: the row's padding and the outline around the rows.
 const ROW_INSET: f32 = 26.0;
@@ -99,12 +96,14 @@ pub struct SlotRow {
     pub model: Option<String>,
     /// The assignment's backups, in order.
     pub backups: Vec<String>,
-    /// A model suggested when it sets none.
-    pub suggested: Option<String>,
-    /// Where its model comes from, when the harness said so for this provider.
+    /// Where the model in use comes from, when the harness resolved the slot for the provider viewed.
     pub source: Option<SlotSource>,
-    /// What its model picker says when the assignment sets no model: what applies instead.
+    /// The model in use for the provider viewed, when the harness said what it is.
+    pub resolved: Option<String>,
+    /// What its model picker says when the assignment sets no model: the model recommended for it, or what applies instead.
     pub unset: String,
+    /// The model the harness recommends for the slot, which clearing its own model returns it to; nothing when it recommends none.
+    pub recommended: Option<String>,
 }
 
 /// What the models page keeps: the slots and presets as the harness told them, the slots added here and not saved yet, whether the helpers are open, where changes go, the list open, the boxes, and why the last change failed.
@@ -150,13 +149,45 @@ impl ModelSlots {
     }
 }
 
-/// What applies to `slot` when the assignment shown sets no model, for `provider` when it is one, with the conversation of `session`'s provider open: the any-provider model, the conversation's model when it is known, or main.
-fn unset_of(slot: &SlotInfo, provider: Option<&str>, session: Option<&str>) -> String {
-    let resolved = slot
-        .resolved
-        .as_deref()
-        .filter(|_| slot.inherited && (provider.is_none() || provider == session));
-    match (provider.and(slot.model.as_deref()), resolved) {
+/// Whether the slot as the harness resolved it applies to the rows shown for `provider`, or for any provider when it is nothing, with the conversation of `session`'s provider open: for any provider, and for the conversation's provider; with no conversation open the slot is resolved for no provider, so a provider viewed reads its own entry.
+fn resolved_here(provider: Option<&str>, session: Option<&str>) -> bool {
+    provider.is_none() || provider == session
+}
+
+/// Where the model `slot` uses for `provider`, or for any provider when it is nothing, comes from and what that model is, with the conversation of `session`'s provider open: the provider's own entry when the harness resolved it, which it does with no conversation open too, else the slot as resolved for the conversation when that is the provider viewed; nothing when the harness did not say.
+fn in_use(
+    slot: &SlotInfo,
+    provider: Option<&str>,
+    session: Option<&str>,
+) -> (Option<SlotSource>, Option<String>) {
+    let entry =
+        provider.and_then(|provider| slot.providers.iter().find(|held| held.provider == provider));
+    if let Some(held) = entry
+        && let Some(source) = held.source
+    {
+        return (Some(source), held.resolved.clone());
+    }
+    let told = slot.resolved.is_some() || slot.source == SlotSource::Main;
+    if resolved_here(provider, session) && told {
+        return (Some(slot.source), slot.resolved.clone());
+    }
+    (None, None)
+}
+
+/// What the picker of `slot` says when the assignment shown, for `provider` or for any provider when it is nothing, sets no model, given where the model in use comes from, `source`, and what it is, `resolved`: the recommended model, the any-provider model, the conversation's model when it is known, or main.
+fn unset_of(
+    slot: &SlotInfo,
+    provider: Option<&str>,
+    source: Option<SlotSource>,
+    resolved: Option<&str>,
+) -> String {
+    if source == Some(SlotSource::Recommended)
+        && let Some(resolved) = resolved
+    {
+        return split_effort(resolved).0.to_owned();
+    }
+    let main = resolved.filter(|_| source == Some(SlotSource::Main));
+    match (provider.and(slot.model.as_deref()), main) {
         (Some(any), _) => format!("{ALL_PROVIDERS} ({})", split_effort(any).0),
         (None, Some(resolved)) if slot.name == MAIN => format!("Conversation's model ({resolved})"),
         (None, Some(resolved)) => format!("Same as main ({resolved})"),
@@ -166,7 +197,7 @@ fn unset_of(slot: &SlotInfo, provider: Option<&str>, session: Option<&str>) -> S
 
 /// The row of `slot` for `provider`, or for any provider when it is nothing, with the conversation of `session`'s provider open.
 fn slot_row_of(slot: &SlotInfo, provider: Option<&str>, session: Option<&str>) -> SlotRow {
-    let (model, backups, suggested) = match provider {
+    let (model, backups, recommended) = match provider {
         Some(provider) => slot
             .providers
             .iter()
@@ -175,27 +206,25 @@ fn slot_row_of(slot: &SlotInfo, provider: Option<&str>, session: Option<&str>) -
                 (
                     held.model.clone(),
                     held.backups.clone(),
-                    held.suggested.clone(),
+                    held.recommended.clone(),
                 )
             })
             .unwrap_or_default(),
         None => (
             slot.model.clone(),
             slot.backups.clone(),
-            slot.suggested.clone().filter(|_| slot.model.is_none()),
+            slot.recommended.clone(),
         ),
     };
-    let applies = model.is_some()
-        && !slot.inherited
-        && slot.resolved == model
-        && (provider.is_none() || provider == session);
+    let (source, resolved) = in_use(slot, provider, session);
     SlotRow {
         name: slot.name.clone(),
-        source: applies.then_some(slot.source),
-        unset: unset_of(slot, provider, session),
+        source,
+        unset: unset_of(slot, provider, source, resolved.as_deref()),
+        resolved,
+        recommended,
         model,
         backups,
-        suggested,
     }
 }
 
@@ -367,6 +396,20 @@ impl WorkspaceState {
         self.model_choices(self.slot_provider().as_deref())
     }
 
+    /// The name the page shows the provider of id `provider` by: the name of its agent when one is offered, else the id with its first letter capitalised.
+    pub fn provider_name(&self, provider: &str) -> String {
+        self.slot_providers()
+            .into_iter()
+            .find(|(held, _)| held == provider)
+            .map(|(_, name)| name)
+            .unwrap_or_else(|| {
+                let mut letters = provider.chars();
+                letters.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(letters).collect()
+                })
+            })
+    }
+
     /// The models of the agents of `viewed`, or of every agent signed in and every declared server when it is nothing, as `provider/model`, each once.
     pub(crate) fn model_choices(&self, viewed: Option<&str>) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
@@ -447,12 +490,11 @@ impl WorkspaceState {
         match column {
             MODEL_COLUMN => self.toggle_list(SlotPicking::Model(row)),
             BACKUP_COLUMN => self.toggle_list(SlotPicking::Backup(row)),
-            SUGGEST_COLUMN => {
-                if let Some(suggested) = slot.suggested.clone() {
-                    self.set_slot(&slot, Some(suggested), slot.backups.clone());
-                }
-            }
             CLEAR_COLUMN => {
+                if clearing(&slot) == Clearing::Environment {
+                    return;
+                }
+                let scope = set_in(&slot).unwrap_or(scope);
                 let page = &mut self.settings_page.slots;
                 page.plain.retain(|name| *name != slot.name);
                 if page.slots.iter().any(|held| held.name == slot.name) {
@@ -524,12 +566,12 @@ impl WorkspaceState {
 
     /// Takes the model at `row` of the open list, as narrowed, for what `picking` is: the slot's model, keeping its effort, or a backup added after the others.
     fn pick_slot_model(&mut self, picking: SlotPicking, row: usize) {
+        let (SlotPicking::Model(index) | SlotPicking::Backup(index)) = picking else {
+            return;
+        };
         let options = self.slot_model_choices();
         let place = self.close_list(&options, row);
         let Some(chosen) = place.and_then(|place| options.get(place)).cloned() else {
-            return;
-        };
-        let (SlotPicking::Model(index) | SlotPicking::Backup(index)) = picking else {
             return;
         };
         let Some(slot) = self.slot_rows().get(index).cloned() else {
@@ -646,12 +688,60 @@ impl WorkspaceState {
 }
 
 /// What the page calls where a slot's model comes from.
-fn source_name(source: SlotSource) -> &'static str {
+/// What the tag of a slot calls where its model in use comes from.
+pub fn source_name(source: SlotSource) -> &'static str {
     match source {
         SlotSource::Environment => "Environment",
         SlotSource::Project => "Project",
-        SlotSource::User => "User",
+        SlotSource::User => "Yours",
+        SlotSource::Recommended => "Recommended",
         SlotSource::Main => "Same as main",
+    }
+}
+
+/// What taking a slot's own model out of its file does, as its row offers it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Clearing {
+    /// It goes back to this model, the harness's recommendation.
+    Reset(String),
+    /// It is set by an environment variable, which the page cannot change.
+    Environment,
+    /// It goes back to what applies when it sets none.
+    Clear,
+    /// Its own model is the recommended one, so taking it out changes nothing and nothing is offered.
+    Nothing,
+}
+
+/// What taking `slot`'s own model out of its file does: nothing the page can do while the environment sets it, nothing worth offering when its own model is the recommended one, back to the recommendation when it is another, else a plain clear.
+pub fn clearing(slot: &SlotRow) -> Clearing {
+    match (&slot.source, &slot.recommended) {
+        (Some(SlotSource::Environment), _) => Clearing::Environment,
+        (_, Some(recommended))
+            if slot
+                .model
+                .as_deref()
+                .is_some_and(|own| split_effort(own).0 != split_effort(recommended).0) =>
+        {
+            Clearing::Reset(recommended.clone())
+        }
+        (_, Some(recommended))
+            if slot
+                .model
+                .as_deref()
+                .is_some_and(|own| split_effort(own).0 == split_effort(recommended).0) =>
+        {
+            Clearing::Nothing
+        }
+        _ => Clearing::Clear,
+    }
+}
+
+/// The file `slot`'s model is set in, which clearing it takes it out of; nothing when the harness did not say it comes from a file.
+fn set_in(slot: &SlotRow) -> Option<SlotScope> {
+    match slot.source {
+        Some(SlotSource::Project) => Some(SlotScope::Project),
+        Some(SlotSource::User) => Some(SlotScope::User),
+        _ => None,
     }
 }
 
@@ -768,14 +858,9 @@ fn backups_node(state: &WorkspaceState, row: usize, slot: &SlotRow) {
     );
 }
 
-/// Emits the buttons of the slot at `row`, side by side, each only when it applies: one that takes its suggested model and one that clears it.
+/// Emits the button of the slot at `row` when it applies: one that resets it to its recommendation or clears it, or a note in its place while the environment sets it.
 pub(crate) fn slot_actions(state: &WorkspaceState, row: usize, slot: &SlotRow) {
     let id = |column: usize| SLOT_CONTROLS.cell(row, column, SLOT_COLUMNS);
-    let suggest = slot
-        .suggested
-        .as_ref()
-        .filter(|_| slot.model.is_none())
-        .and_then(|suggested| id(SUGGEST_COLUMN).map(|button| (suggested.clone(), button)));
     let page = &state.settings_page.slots;
     let clear =
         (slot.model.is_some() || !slot.backups.is_empty() || page.plain.contains(&slot.name))
@@ -786,15 +871,18 @@ pub(crate) fn slot_actions(state: &WorkspaceState, row: usize, slot: &SlotRow) {
         Arrangement::SpacedBy(theme::sp(1)),
         Alignment::Center,
         || {
-            if let Some((suggested, button)) = suggest {
-                button::action(
-                    format!("Use suggested: {suggested}"),
-                    button,
-                    Variant::Outline,
-                );
-            }
-            if let Some(button) = clear {
-                button::action("Clear", button, Variant::Ghost);
+            let Some(button) = clear else {
+                return;
+            };
+            match clearing(slot) {
+                Clearing::Environment => line("Set by the environment", 12, 1.4, Role::Muted),
+                Clearing::Reset(to) => {
+                    button::small_button("Reset to recommended", button, Variant::Ghost)
+                        .tooltip(format!("Back to {to}"))
+                        .build();
+                }
+                Clearing::Clear => button::action("Clear", button, Variant::Ghost),
+                Clearing::Nothing => {}
             }
         },
     );
@@ -835,7 +923,7 @@ pub(crate) fn slot_controls(state: &WorkspaceState, row: usize, slot: &SlotRow, 
     );
 }
 
-/// Emits the row of the slot at `row` on the models page, `room` logical pixels across: its name, where its model comes from and what it is for, its suggestion and clear buttons, then its controls.
+/// Emits the row of the slot at `row` on the models page, `room` logical pixels across: its name, where its model comes from and what it is for, its clear button, then its controls.
 #[track_caller]
 pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room: f32) {
     rustle::column_arranged(
@@ -872,8 +960,9 @@ pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room:
                                     TextOverflow::Ellipsis,
                                 );
                             }
-                            if let Some(source) =
-                                slot.source.filter(|source| *source != SlotSource::Main)
+                            if let Some(source) = slot
+                                .source
+                                .filter(|source| slot.name != MAIN || *source != SlotSource::Main)
                             {
                                 Badge::new(source_name(source)).build();
                             }
@@ -882,16 +971,16 @@ pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room:
                     slot_actions(state, row, slot);
                 },
             );
-            line(
-                crate::settings_fusion::fusion_role(&slot.name)
-                    .map_or_else(|| pm_harness::slot_purpose(&slot.name), |role| role.1),
-                12,
-                1.4,
-                Role::Muted,
-            );
+            wrapped_note(role_note(slot), room - ROW_INSET);
             slot_controls(state, row, slot, room - ROW_INSET);
         },
     );
+}
+
+/// What the row of `slot` says it is for: the Fusion role's purpose, or the slot's.
+fn role_note(slot: &SlotRow) -> &'static str {
+    crate::settings_fusion::fusion_role(&slot.name)
+        .map_or_else(|| pm_harness::slot_purpose(&slot.name), |role| role.1)
 }
 
 /// What `preset` sets, in a line: each slot's model, and the effort.
@@ -1023,7 +1112,7 @@ pub(crate) fn provider_choice(state: &WorkspaceState) {
         Modifier::new(),
         rustle::FlowOptions::new(theme::sp(2), theme::sp(2)).item_alignment(Alignment::Center),
         || {
-            line("Provider", 12, 1.4, Role::Muted);
+            line("Settings for conversations on", 12, 1.4, Role::Muted);
             let id = Target::Settings(SettingsEvent::SlotsProvider);
             picker(&state.provider_shown(), PROVIDER_PICKER_WIDTH, id, open);
         },
@@ -1049,10 +1138,10 @@ pub(crate) fn error_note(state: &WorkspaceState, room: f32) {
     }
 }
 
-/// Emits the body of the models page, `room` logical pixels across, after what `page` emits, into the box the caller holds it in: which model answers what, the provider and where changes go, the main model, the slots fusion gives roles to, the helpers folded until opened with the box that adds a slot, and the presets.
+/// Emits the body of the models page, `room` logical pixels across, after what `page` emits, into the box the caller holds it in: which model answers what, the provider and where changes go, the slots fusion gives roles to, the helpers folded until opened with the box that adds a slot, and the presets.
 #[track_caller]
 pub(crate) fn body(state: &WorkspaceState, page: impl FnOnce(), room: f32) {
-    use crate::settings_fusion::{FUSION_SLOTS, fusion_section, main_section, summary_line};
+    use crate::settings_fusion::{FUSION_SLOTS, fusion_section, summary_line};
     let slots = &state.settings_page.slots;
     let rows = state.model_rows();
     let row_of = |name: &str| rows.iter().find(|(_, slot)| slot.name == name);
@@ -1077,9 +1166,8 @@ pub(crate) fn body(state: &WorkspaceState, page: impl FnOnce(), room: f32) {
         },
     );
     error_note(state, room);
-    match row_of(MAIN) {
-        Some((row, slot)) => main_section(state, *row, slot, room),
-        None => note("The agent has not told its slots yet."),
+    if rows.is_empty() {
+        note("The agent has not told its slots yet.");
     }
     fusion_section(state, &roles, room);
     folding_heading(
@@ -1135,13 +1223,13 @@ pub(crate) fn count(state: &WorkspaceState) -> String {
 }
 
 #[cfg(test)]
-/// Tests for the models page: setting and clearing a slot, its effort and backups, its suggestion, slots of the reader's own, and presets.
+/// Tests for the models page: setting and clearing a slot, its effort and backups, what each provider uses, slots of the reader's own, and presets.
 mod tests {
     use super::*;
     use crate::settings::Section;
 
-    /// A slot as the harness tells it: set to `model` from the user's file, or inheriting with `suggested` when there is none.
-    fn slot(name: &str, model: Option<&str>, suggested: Option<&str>) -> SlotInfo {
+    /// A slot as the harness tells it: set to `model` from the user's file, or left to main when there is none.
+    fn slot(name: &str, model: Option<&str>) -> SlotInfo {
         SlotInfo {
             name: name.to_owned(),
             model: model.map(str::to_owned),
@@ -1153,21 +1241,17 @@ mod tests {
                 SlotSource::Main
             },
             inherited: model.is_none(),
-            suggested: suggested.map(str::to_owned),
+            recommended: None,
             providers: Vec::new(),
         }
     }
 
-    /// The state with the settings window open on the models page, holding a set `fast` slot with two backups, an inheriting `vision` slot with a suggestion, and one preset, with nothing waiting to be sent.
+    /// The state with the settings window open on the models page, holding a set `fast` slot with two backups, an inheriting `vision` slot, and one preset, with nothing waiting to be sent.
     fn open() -> WorkspaceState {
-        let mut fast = slot("fast", Some("claude/haiku:low"), None);
+        let mut fast = slot("fast", Some("claude/haiku:low"));
         fast.backups = vec!["openai/gpt-5-mini".to_owned(), "ollama/llama3".to_owned()];
         let book = pm_harness::SlotBook {
-            slots: vec![
-                slot("main", None, None),
-                fast,
-                slot("vision", None, Some("openai/gpt-5-mini")),
-            ],
+            slots: vec![slot("main", None), fast, slot("vision", None)],
             presets: vec![PresetInfo {
                 name: "cheap".to_owned(),
                 slots: Vec::new(),
@@ -1250,21 +1334,184 @@ mod tests {
         );
     }
 
-    /// Taking the suggestion sets the slot to the suggested model.
+    /// A slot as the harness tells it with `resolved` coming from `source`, and `model` set in a file when it is one.
+    fn told(name: &str, model: Option<&str>, resolved: &str, source: SlotSource) -> SlotInfo {
+        SlotInfo {
+            name: name.to_owned(),
+            model: model.map(str::to_owned),
+            backups: Vec::new(),
+            resolved: Some(resolved.to_owned()),
+            source,
+            inherited: source == SlotSource::Main,
+            recommended: None,
+            providers: Vec::new(),
+        }
+    }
+
+    /// A slot as the harness tells it before any conversation is open: resolved for no provider, so left to main, with Claude's entry setting `model` and saying a Claude conversation uses `resolved` from `source`, recommending `recommended`.
+    fn unopened(
+        name: &str,
+        model: Option<&str>,
+        resolved: Option<&str>,
+        source: SlotSource,
+        recommended: Option<&str>,
+    ) -> SlotInfo {
+        SlotInfo {
+            name: name.to_owned(),
+            model: None,
+            backups: Vec::new(),
+            resolved: None,
+            source: SlotSource::Main,
+            inherited: true,
+            recommended: None,
+            providers: vec![pm_harness::SlotProvider {
+                provider: "claude".to_owned(),
+                model: model.map(str::to_owned),
+                backups: Vec::new(),
+                resolved: resolved.map(str::to_owned),
+                source: Some(source),
+                recommended: recommended.map(str::to_owned),
+            }],
+        }
+    }
+
+    /// With no conversation open and Claude viewed, as the installed app showed it: the drafts and the judge are tagged Recommended with their recommended models in the picker, the planner the user set for Claude is tagged Yours with its model and a reset to the recommendation, and only a slot that truly falls to main reads Same as main.
     #[test]
-    fn the_suggestion_is_taken() {
+    fn rows_show_what_the_provider_viewed_uses_with_no_conversation_open() {
+        let routine = slot_row_of(
+            &unopened(
+                "routine",
+                None,
+                Some("claude/claude-sonnet-5-5"),
+                SlotSource::Recommended,
+                Some("claude/claude-sonnet-5-5"),
+            ),
+            Some("claude"),
+            None,
+        );
+        assert_eq!(routine.source, Some(SlotSource::Recommended));
+        assert_eq!(model_shown(&routine), "claude/claude-sonnet-5-5");
+        assert_eq!(clearing(&routine), Clearing::Clear);
+        for judge in ["codex/gpt-6.2-sol", "claude/claude-opus-5-5"] {
+            let review = slot_row_of(
+                &unopened(
+                    "review",
+                    None,
+                    Some(judge),
+                    SlotSource::Recommended,
+                    Some(judge),
+                ),
+                Some("claude"),
+                None,
+            );
+            assert_eq!(review.source, Some(SlotSource::Recommended));
+            assert_eq!(model_shown(&review), judge);
+        }
+        let fast = slot_row_of(
+            &unopened(
+                "fast",
+                Some("claude/claude-haiku-5-5"),
+                Some("claude/claude-haiku-5-5"),
+                SlotSource::User,
+                Some("claude/claude-haiku-5-5"),
+            ),
+            Some("claude"),
+            None,
+        );
+        assert_eq!(fast.source, Some(SlotSource::User));
+        assert_eq!(source_name(SlotSource::User), "Yours");
+        assert_eq!(model_shown(&fast), "claude/claude-haiku-5-5");
+        assert_eq!(clearing(&fast), Clearing::Nothing);
+        let vision = slot_row_of(
+            &unopened("vision", None, None, SlotSource::Main, None),
+            Some("claude"),
+            None,
+        );
+        assert_eq!(vision.source, Some(SlotSource::Main));
+        assert_eq!(model_shown(&vision), "Same as main");
+    }
+
+    /// Each source is tagged by where the model in use comes from, and a recommended slot's picker shows the recommended model rather than main.
+    #[test]
+    fn rows_are_tagged_by_source() {
+        assert_eq!(source_name(SlotSource::Recommended), "Recommended");
+        assert_eq!(source_name(SlotSource::User), "Yours");
+        assert_eq!(source_name(SlotSource::Project), "Project");
+        assert_eq!(source_name(SlotSource::Environment), "Environment");
+        assert_eq!(source_name(SlotSource::Main), "Same as main");
+        let row = slot_row_of(
+            &told(
+                "fast",
+                None,
+                "claude/claude-haiku-5-5",
+                SlotSource::Recommended,
+            ),
+            None,
+            Some("claude"),
+        );
+        assert_eq!(row.source, Some(SlotSource::Recommended));
+        assert_eq!(model_shown(&row), "claude/claude-haiku-5-5");
+        let row = slot_row_of(
+            &told("vision", None, "claude/claude-fable-5-2", SlotSource::Main),
+            None,
+            Some("claude"),
+        );
+        assert_eq!(row.source, Some(SlotSource::Main));
+        assert_eq!(model_shown(&row), "Same as main (claude/claude-fable-5-2)");
+    }
+
+    /// A slot set in a file with a recommendation behind it offers to reset to that model and clears the file it is set in; one without keeps a plain clear, and one set by the environment cannot be cleared.
+    #[test]
+    fn an_overridden_slot_resets_to_the_recommendation() {
+        let routine = SlotInfo {
+            recommended: Some("claude/claude-haiku-5-5".to_owned()),
+            ..told(
+                "routine",
+                Some("claude/claude-opus-5-5"),
+                "claude/claude-opus-5-5",
+                SlotSource::Project,
+            )
+        };
+        let row = slot_row_of(&routine, None, Some("claude"));
+        assert_eq!(row.source, Some(SlotSource::Project));
+        assert_eq!(
+            clearing(&row),
+            Clearing::Reset("claude/claude-haiku-5-5".to_owned())
+        );
+        let vision = told("vision", Some("claude/x"), "claude/x", SlotSource::User);
+        assert_eq!(
+            clearing(&slot_row_of(&vision, None, Some("claude"))),
+            Clearing::Clear
+        );
+        let docs = SlotInfo {
+            recommended: Some("claude/y".to_owned()),
+            ..told(
+                "docs",
+                Some("claude/x"),
+                "claude/x",
+                SlotSource::Environment,
+            )
+        };
+        assert_eq!(
+            clearing(&slot_row_of(&docs, None, Some("claude"))),
+            Clearing::Environment
+        );
+        let mut state = open();
+        state.settings_page.slots.slots.insert(0, routine);
+        state.settings_page.slots.slots.insert(1, docs);
         let mut state =
-            open().settings_pressed(SLOT_CONTROLS.cell(2, SUGGEST_COLUMN, SLOT_COLUMNS).unwrap());
+            state.settings_pressed(SLOT_CONTROLS.cell(0, CLEAR_COLUMN, SLOT_COLUMNS).unwrap());
         assert_eq!(
             sent(&mut state),
-            SlotChange::Set {
-                name: "vision".to_owned(),
-                scope: SlotScope::User,
-                model: Some("openai/gpt-5-mini".to_owned()),
-                backups: Vec::new(),
+            SlotChange::Clear {
+                name: "routine".to_owned(),
+                scope: SlotScope::Project,
                 provider: None,
             }
         );
+        let mut state =
+            state.settings_pressed(SLOT_CONTROLS.cell(1, CLEAR_COLUMN, SLOT_COLUMNS).unwrap());
+        assert!(state.take_outbox().is_empty());
     }
 
     /// A backup moves down, and another is removed, each keeping the slot's model.
@@ -1387,7 +1634,7 @@ mod tests {
             slots: state.settings_page.slots.slots.clone(),
             presets: Vec::new(),
         };
-        book.slots.push(slot("docs", Some("claude/sonnet"), None));
+        book.slots.push(slot("docs", Some("claude/sonnet")));
         let state = state.with_model_slots(book);
         assert!(state.settings_page.slots.plain.is_empty());
         assert_eq!(state.slot_rows().len(), 4);
@@ -1437,6 +1684,21 @@ mod tests {
         assert!(state.settings_page.slots.error.is_none());
     }
 
+    /// A slot set to the very model recommended for it offers a plain clear, not a reset to the same model.
+    #[test]
+    fn the_recommended_model_chosen_offers_no_reset() {
+        let mut row = slot_row_of(&slot("fast", Some("claude/claude-haiku-5-5")), None, None);
+        row.recommended = Some("claude/claude-haiku-5-5".to_owned());
+        assert_eq!(clearing(&row), Clearing::Nothing);
+        row.model = Some("claude/claude-haiku-5-5:low".to_owned());
+        assert_eq!(clearing(&row), Clearing::Nothing);
+        row.model = Some("claude/claude-sonnet-5-5".to_owned());
+        assert_eq!(
+            clearing(&row),
+            Clearing::Reset("claude/claude-haiku-5-5".to_owned())
+        );
+    }
+
     /// A selector's effort is read only when it is one, so an id with a colon stays whole.
     #[test]
     fn efforts_are_split_off_selectors() {
@@ -1458,13 +1720,17 @@ mod tests {
                 provider: "gateway".to_owned(),
                 model: Some("gateway/qwen3-coder:high".to_owned()),
                 backups: vec!["gateway/qwen3-small".to_owned()],
-                suggested: None,
+                resolved: None,
+                source: None,
+                recommended: None,
             },
             pm_harness::SlotProvider {
                 provider: "box".to_owned(),
                 model: None,
                 backups: Vec::new(),
-                suggested: Some("box/llama3".to_owned()),
+                resolved: None,
+                source: None,
+                recommended: None,
             },
         ];
         let state = with_servers(state, &[("gateway", "qwen3-coder"), ("box", "llama3")]);
@@ -1486,21 +1752,8 @@ mod tests {
         assert_eq!(rows[1].model, None);
         assert!(rows[1].backups.is_empty());
         assert_eq!(rows[1].unset, "All providers (claude/haiku)");
-        assert_eq!(rows[1].suggested.as_deref(), Some("box/llama3"));
         assert_eq!(model_shown(&rows[0]), "Same as main");
         assert_eq!(state.slot_model_choices(), ["box/llama3"]);
-        let mut state =
-            state.settings_pressed(SLOT_CONTROLS.cell(1, SUGGEST_COLUMN, SLOT_COLUMNS).unwrap());
-        assert_eq!(
-            sent(&mut state),
-            SlotChange::Set {
-                name: "fast".to_owned(),
-                scope: SlotScope::User,
-                model: Some("box/llama3".to_owned()),
-                backups: Vec::new(),
-                provider: Some("box".to_owned()),
-            }
-        );
 
         let state = viewing(state, 0);
         assert_eq!(state.slot_provider(), None);

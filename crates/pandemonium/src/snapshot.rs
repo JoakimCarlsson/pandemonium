@@ -483,7 +483,7 @@ pub enum Shot {
     SettingsModelServers(bool),
     /// The settings panel on the models page inside Agents: the line saying which model answers what, the main model `claude-opus-5-5`, the fusion roles, and the helpers folded; at its narrowest when the flag is set.
     SettingsModelSlots(bool),
-    /// The models page as [`Self::SettingsModelSlots`] shows it with the helpers opened and scrolled to them: slots set, inherited and suggested, backups, the slot of the reader's own and the preset; at its narrowest when the flag is set.
+    /// The models page as [`Self::SettingsModelSlots`] shows it with the helpers opened and scrolled to them: slots set, recommended and left to main, backups, the slot of the reader's own and the preset; at its narrowest when the flag is set.
     SettingsModelHelpers(bool),
     /// A conversation whose turn moved to a backup model when its own was overloaded, with the notice in the chat.
     ModelFallback,
@@ -491,8 +491,10 @@ pub enum Shot {
     FusionCascade(bool),
     /// A conversation with fusion at Standard whose latest turn fusion gave to one model, finished.
     FusionSingle,
-    /// The conversation of [`Self::FusionCascade`] with the model menu open, its Fusion selector at High.
+    /// The conversation of [`Self::FusionCascade`] with the model menu open: the Fusion entry first and checked, then the models, and the Fusion level slider at High in place of the effort row.
     FusionMenu,
+    /// The same conversation with fusion off and the model menu open: the Fusion entry first, then the models with Opus checked, and the effort row.
+    FusionMenuOff,
     /// A finished conversation in the project's own folder while another session's agent is working in the same folder, with the notice above the prompt box naming it.
     SharedCheckout,
     /// The page for starting work on a declared model server, with the menu of the models it offers open.
@@ -4513,20 +4515,24 @@ impl Shot {
                 welcome()
                     .handle(Event::Sidebar(SidebarEvent::Settings))
                     .handle(Event::pressing(Section::ModelSlots.id()))
-                    .with_model_slots(model_slots())
+                    .with_model_slots(unopened_slots())
                     .scrolled_settings(0.0, 3000.0),
             ),
             Self::SettingsModelHelpers(narrow) => Screen::Workspace(
                 welcome()
                     .handle(Event::Sidebar(SidebarEvent::Settings))
                     .handle(Event::pressing(Section::ModelSlots.id()))
-                    .with_model_slots(model_slots())
+                    .with_model_slots(unopened_slots())
                     .handle(Event::pressing(Target::Settings(SettingsEvent::HelpersToggle)))
                     .scrolled_settings(if narrow { 900.0 } else { 700.0 }, 4000.0),
             ),
             Self::ModelFallback => Screen::Workspace(model_fallback()),
             Self::FusionCascade(done) => Screen::Workspace(fusion_cascade(done)),
             Self::FusionSingle => Screen::Workspace(fusion_single()),
+            Self::FusionMenuOff => Screen::Workspace(
+                fusion_turn("off", "Debounce the search box in the sidebar", vec![HarnessEvent::Finished(None)])
+                    .handle(Event::Composer(ComposerEvent::SettingChip(0))),
+            ),
             Self::FusionMenu => Screen::Workspace(
                 fusion_cascade(false).handle(Event::Composer(ComposerEvent::SettingChip(0))),
             ),
@@ -5127,30 +5133,20 @@ fn usage_sample() -> WorkspaceState {
     )
 }
 
-/// The model slots and presets the models page shows: `main` on `claude-opus-5-5` with a backup, `fast` set from the user's file with backups, `plan` set by the project, `vision` inheriting with a suggestion, `subagent` and `review` inheriting, `routine` on `claude-sonnet-5-5`, then `docs`, a slot of the reader's own set by the environment with a model and effort of one provider's own; and one preset.
+/// The model slots and presets a conversation's harness tells: `main` on `claude-opus-5-5` with a backup, `fast` set from the user's file with backups, `review` on the recommended `claude-opus-5-5`, `vision` inheriting, `routine` on `claude-sonnet-5-5` from the user's file, then `docs`, a slot of the reader's own set by the environment with a model and effort of one provider's own; and one preset.
 fn model_slots() -> pm_harness::SlotBook {
-    use pm_harness::SlotSource::{Environment, Main, Project, User};
-    let slot = |name: &str,
-                model: Option<&str>,
-                backups: &[&str],
-                source: pm_harness::SlotSource,
-                suggested: Option<&str>| pm_harness::SlotInfo {
-        name: name.to_owned(),
-        model: model.map(str::to_owned),
-        backups: backups.iter().map(|backup| (*backup).to_owned()).collect(),
-        resolved: Some(model.unwrap_or("claude-opus-4-5").to_owned()),
-        source,
-        inherited: model.is_none(),
-        suggested: suggested.map(str::to_owned),
-        providers: Vec::new(),
-    };
-    let assigned =
-        |provider: &str, model: Option<&str>, backups: &[&str], suggested: Option<&str>| {
-            pm_harness::SlotProvider {
-                provider: provider.to_owned(),
+    use pm_harness::SlotSource::{Environment, Main, User};
+    let slot =
+        |name: &str, model: Option<&str>, backups: &[&str], source: pm_harness::SlotSource| {
+            pm_harness::SlotInfo {
+                name: name.to_owned(),
                 model: model.map(str::to_owned),
                 backups: backups.iter().map(|backup| (*backup).to_owned()).collect(),
-                suggested: suggested.map(str::to_owned),
+                resolved: Some(model.unwrap_or("claude-opus-4-5").to_owned()),
+                source,
+                inherited: model.is_none(),
+                recommended: None,
+                providers: Vec::new(),
             }
         };
     let mut slots = vec![
@@ -5159,83 +5155,173 @@ fn model_slots() -> pm_harness::SlotBook {
             Some("claude/claude-opus-5-5:high"),
             &["openai/gpt-5"],
             User,
-            None,
         ),
         slot(
             "fast",
             Some("claude/haiku-4-5:low"),
             &["openai/gpt-5-mini", "ollama/qwen3-coder:30b"],
             User,
-            None,
         ),
-        slot("plan", Some("claude/opus-4-5:high"), &[], Project, None),
-        slot("subagent", None, &[], Main, None),
-        slot("review", None, &[], Main, None),
-        slot("vision", None, &[], Main, Some("openai/gpt-5-mini")),
-        slot("routine", Some("claude/claude-sonnet-5-5"), &[], User, None),
-        slot("docs", Some("claude/sonnet-4-5"), &[], Environment, None),
+        slot("review", None, &[], Main),
+        slot("vision", None, &[], Main),
+        slot("routine", Some("claude/claude-sonnet-5-5"), &[], User),
+        slot("docs", Some("claude/sonnet-4-5"), &[], Environment),
     ];
-    slots[7].providers = vec![assigned(
-        "claude",
-        Some("claude/opus-4-5:high"),
-        &["claude/sonnet-4-5"],
-        None,
-    )];
-    slots[1].providers = vec![
-        assigned(
-            "claude",
-            Some("claude/haiku-4-5:low"),
-            &["claude/sonnet-4-5"],
-            None,
+    let recommended = "claude/claude-opus-5-5";
+    let review = &mut slots[2];
+    review.resolved = Some(recommended.to_owned());
+    review.source = pm_harness::SlotSource::Recommended;
+    review.inherited = false;
+    review.recommended = Some(recommended.to_owned());
+    pm_harness::SlotBook {
+        slots,
+        presets: sample_presets(),
+    }
+}
+
+/// The model slots as the harness tells the models page before any conversation is open, signed in to Claude and Codex, viewed for Claude as the installed app showed them: the any-provider view resolves every job slot to main, while Claude's own entries say what a Claude conversation uses: the user's `main`, `routine` drafting on the recommended `claude-sonnet-5-5`, `review` judging on the recommended `claude-opus-5-5`, the planner `fast` on `claude-haiku-5-5` the user set for Claude alone, `vision` left to main, and `docs` of the reader's own set by the environment; and one preset.
+fn unopened_slots() -> pm_harness::SlotBook {
+    use pm_harness::SlotSource::{Environment, Main, Recommended, User};
+    let entry = |provider: &str,
+                 model: Option<&str>,
+                 backups: &[&str],
+                 resolved: Option<&str>,
+                 source: pm_harness::SlotSource,
+                 recommended: Option<&str>| pm_harness::SlotProvider {
+        provider: provider.to_owned(),
+        model: model.map(str::to_owned),
+        backups: backups.iter().map(|backup| (*backup).to_owned()).collect(),
+        resolved: resolved.map(str::to_owned),
+        source: Some(source),
+        recommended: recommended.map(str::to_owned),
+    };
+    let recommending = |provider: &str, model: &str| {
+        entry(provider, None, &[], Some(model), Recommended, Some(model))
+    };
+    let slot = |name: &str,
+                model: Option<&str>,
+                backups: &[&str],
+                source: pm_harness::SlotSource,
+                providers: Vec<pm_harness::SlotProvider>| pm_harness::SlotInfo {
+        name: name.to_owned(),
+        model: model.map(str::to_owned),
+        backups: backups.iter().map(|backup| (*backup).to_owned()).collect(),
+        resolved: model.filter(|_| name != "main").map(str::to_owned),
+        source,
+        inherited: model.is_none() || name == "main",
+        recommended: None,
+        providers,
+    };
+    let main = "claude/claude-opus-5-5:high";
+    let slots = vec![
+        slot(
+            "main",
+            Some(main),
+            &["openai/gpt-5"],
+            Main,
+            vec![
+                entry("claude", None, &[], Some(main), User, None),
+                entry("codex", None, &[], Some(main), User, None),
+            ],
         ),
-        assigned(
-            "codex",
-            Some("codex/gpt-5-mini:low"),
-            &["codex/gpt-5-nano"],
+        slot(
+            "fast",
             None,
+            &[],
+            Main,
+            vec![
+                entry(
+                    "claude",
+                    Some("claude/claude-haiku-5-5"),
+                    &["claude/claude-sonnet-5-5"],
+                    Some("claude/claude-haiku-5-5"),
+                    User,
+                    Some("claude/claude-haiku-5-5"),
+                ),
+                recommending("codex", "codex/gpt-6-luna"),
+            ],
         ),
-    ];
-    slots[6].providers = vec![assigned(
-        "claude",
-        Some("claude/claude-sonnet-5-5"),
-        &[],
-        None,
-    )];
-    slots[0].providers = vec![assigned(
-        "claude",
-        Some("claude/claude-opus-5-5:high"),
-        &["openai/gpt-5"],
-        None,
-    )];
-    slots[2].providers = vec![
-        assigned("claude", Some("claude/opus-4-5:high"), &[], None),
-        assigned("codex", None, &[], None),
-    ];
-    slots[5].providers = vec![
-        assigned("claude", None, &[], Some("claude/haiku-4-5")),
-        assigned("codex", None, &[], Some("codex/gpt-5-mini")),
+        slot(
+            "review",
+            None,
+            &[],
+            Main,
+            vec![
+                recommending("claude", "claude/claude-opus-5-5"),
+                recommending("codex", "codex/gpt-6.2-sol"),
+            ],
+        ),
+        slot(
+            "vision",
+            None,
+            &[],
+            Main,
+            vec![
+                entry("claude", None, &[], None, Main, None),
+                entry("codex", None, &[], None, Main, None),
+            ],
+        ),
+        slot(
+            "routine",
+            None,
+            &[],
+            Main,
+            vec![
+                recommending("claude", "claude/claude-sonnet-5-5"),
+                recommending("codex", "codex/gpt-6.1-terra"),
+            ],
+        ),
+        slot(
+            "docs",
+            Some("claude/sonnet-4-5"),
+            &[],
+            Environment,
+            vec![
+                entry(
+                    "claude",
+                    None,
+                    &[],
+                    Some("claude/sonnet-4-5"),
+                    Environment,
+                    None,
+                ),
+                entry(
+                    "codex",
+                    None,
+                    &[],
+                    Some("claude/sonnet-4-5"),
+                    Environment,
+                    None,
+                ),
+            ],
+        ),
     ];
     pm_harness::SlotBook {
         slots,
-        presets: vec![pm_harness::PresetInfo {
-            name: "cheap".to_owned(),
-            slots: vec![
-                pm_harness::PresetSlot {
-                    name: "fast".to_owned(),
-                    model: Some("claude/haiku-4-5".to_owned()),
-                    backups: Vec::new(),
-                    providers: Vec::new(),
-                },
-                pm_harness::PresetSlot {
-                    name: "plan".to_owned(),
-                    model: Some("claude/sonnet-4-5".to_owned()),
-                    backups: Vec::new(),
-                    providers: Vec::new(),
-                },
-            ],
-            effort: Some("low".to_owned()),
-        }],
+        presets: sample_presets(),
     }
+}
+
+/// The one preset the models page shows: `cheap`, setting `fast` and `review` and the effort `low`.
+fn sample_presets() -> Vec<pm_harness::PresetInfo> {
+    vec![pm_harness::PresetInfo {
+        name: "cheap".to_owned(),
+        slots: vec![
+            pm_harness::PresetSlot {
+                name: "fast".to_owned(),
+                model: Some("claude/haiku-4-5".to_owned()),
+                backups: Vec::new(),
+                providers: Vec::new(),
+            },
+            pm_harness::PresetSlot {
+                name: "review".to_owned(),
+                model: Some("claude/sonnet-4-5".to_owned()),
+                backups: Vec::new(),
+                providers: Vec::new(),
+            },
+        ],
+        effort: Some("low".to_owned()),
+    }]
 }
 
 /// A leg of a fusion plan playing `role` on `model`, standing at `state`, with `note` when it has one.
