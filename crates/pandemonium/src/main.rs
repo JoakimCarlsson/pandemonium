@@ -16,7 +16,7 @@ mod work;
 use std::path::Path;
 
 use app::App;
-use snapshot::{RoutingLook, Shot, Trigger};
+use snapshot::{Shot, Trigger};
 
 /// The allocator of the whole program: mimalloc, whose thread-local free lists make the
 /// small, short-lived allocations of composing, measuring and painting each frame several
@@ -308,13 +308,10 @@ fn main() {
             Some("goal-menu") => Shot::GoalMenu,
             Some("aside") => Shot::Aside,
             Some("model-fallback") => Shot::ModelFallback,
-            Some("routed") => Shot::Routed,
-            Some("routed-routine") => Shot::RoutedRoutine(true),
-            Some("routing-chip-off") => Shot::RoutedRoutine(false),
-            Some("routing-menu") => Shot::RoutingMenu(RoutingLook::On),
-            Some("routing-menu-off") => Shot::RoutingMenu(RoutingLook::Off),
-            Some("routing-menu-unset") => Shot::RoutingMenu(RoutingLook::Unset),
-            Some("new-work-routing") => Shot::NewWorkRouting,
+            Some("fusion-cascade") => Shot::FusionCascade(false),
+            Some("fusion-cascade-done") => Shot::FusionCascade(true),
+            Some("fusion-single") => Shot::FusionSingle,
+            Some("fusion-menu") => Shot::FusionMenu,
             Some("shared-checkout") => Shot::SharedCheckout,
             Some("allowances") => Shot::Allowances,
             Some("kept") => Shot::Kept,

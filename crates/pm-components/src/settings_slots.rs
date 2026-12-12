@@ -1,4 +1,4 @@
-//! The models page of the settings window: a line saying which model answers what, the main model, which is the `main` slot, routing, which is the `routine` slot, and folded under Helpers the other job slots the harness asks a model for, such as `fast` for summaries and `plan` for plan mode, and the slots of the reader's own, each with its model, effort and backups; then the file a change is saved to, and the presets that set every slot at once.
+//! The models page of the settings window: a line saying which model answers what, the main model, which is the `main` slot, the fusion roles, which are the `routine`, `review` and `fast` slots, and folded under Helpers the other job slots the harness asks a model for, such as `plan` for plan mode, and the slots of the reader's own, each with its model, effort and backups; then the file a change is saved to, and the presets that set every slot at once.
 
 use crate::areas::SettingsEvent;
 use crate::button;
@@ -854,12 +854,24 @@ pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room:
                         Arrangement::SpacedBy(theme::sp(2)),
                         Alignment::Center,
                         || {
+                            let role = crate::settings_fusion::fusion_role(&slot.name);
                             rustle::basic_text(
                                 Modifier::new(),
-                                format!("@{}", slot.name),
+                                role.map_or_else(
+                                    || format!("@{}", slot.name),
+                                    |role| role.0.to_owned(),
+                                ),
                                 theme::strong(13, Role::Text),
                                 TextOverflow::Ellipsis,
                             );
+                            if role.is_some() {
+                                rustle::basic_text(
+                                    Modifier::new(),
+                                    format!("@{}", slot.name),
+                                    theme::code(12, Role::Muted),
+                                    TextOverflow::Ellipsis,
+                                );
+                            }
                             if let Some(source) =
                                 slot.source.filter(|source| *source != SlotSource::Main)
                             {
@@ -870,7 +882,13 @@ pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room:
                     slot_actions(state, row, slot);
                 },
             );
-            line(pm_harness::slot_purpose(&slot.name), 12, 1.4, Role::Muted);
+            line(
+                crate::settings_fusion::fusion_role(&slot.name)
+                    .map_or_else(|| pm_harness::slot_purpose(&slot.name), |role| role.1),
+                12,
+                1.4,
+                Role::Muted,
+            );
             slot_controls(state, row, slot, room - ROW_INSET);
         },
     );
@@ -970,7 +988,7 @@ pub(crate) fn entry(field: &TextFieldState, id: Target, placeholder: &str, butto
 }
 
 /// What the page says about itself under its heading.
-pub(crate) const SUMMARY: &str = "Which model answers your requests, when a cheaper one answers routine ones, and the models asked for other jobs.";
+pub(crate) const SUMMARY: &str = "Which model answers your requests, the models Fusion drafts, judges and plans with, and the models asked for other jobs.";
 
 /// What the helpers say about themselves once opened.
 const HELPERS_NOTE: &str = "The models asked for other jobs, for each provider: a provider's slot left unset uses the one set for all providers, else the lead's model. Name a slot as @name wherever a model is named, such as @fast in an agent definition.";
@@ -1031,16 +1049,20 @@ pub(crate) fn error_note(state: &WorkspaceState, room: f32) {
     }
 }
 
-/// Emits the body of the models page, `room` logical pixels across, after what `page` emits, into the box the caller holds it in: which model answers what, the provider and where changes go, the main model, routing, the helpers folded until opened with the box that adds a slot, and the presets.
+/// Emits the body of the models page, `room` logical pixels across, after what `page` emits, into the box the caller holds it in: which model answers what, the provider and where changes go, the main model, the slots fusion gives roles to, the helpers folded until opened with the box that adds a slot, and the presets.
 #[track_caller]
 pub(crate) fn body(state: &WorkspaceState, page: impl FnOnce(), room: f32) {
-    use crate::settings_routing::{ROUTINE, main_section, routing_section, summary_line};
+    use crate::settings_fusion::{FUSION_SLOTS, fusion_section, main_section, summary_line};
     let slots = &state.settings_page.slots;
     let rows = state.model_rows();
     let row_of = |name: &str| rows.iter().find(|(_, slot)| slot.name == name);
+    let roles: Vec<_> = FUSION_SLOTS
+        .iter()
+        .filter_map(|name| row_of(name))
+        .collect();
     let helpers: Vec<_> = rows
         .iter()
-        .filter(|(_, slot)| slot.name != MAIN && slot.name != ROUTINE)
+        .filter(|(_, slot)| slot.name != MAIN && !FUSION_SLOTS.contains(&slot.name.as_str()))
         .collect();
     page();
     summary_line(state, room);
@@ -1059,9 +1081,7 @@ pub(crate) fn body(state: &WorkspaceState, page: impl FnOnce(), room: f32) {
         Some((row, slot)) => main_section(state, *row, slot, room),
         None => note("The agent has not told its slots yet."),
     }
-    if let Some((row, slot)) = row_of(ROUTINE) {
-        routing_section(state, *row, slot, room);
-    }
+    fusion_section(state, &roles, room);
     folding_heading(
         "Helpers",
         helpers.len(),

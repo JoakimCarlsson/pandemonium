@@ -149,10 +149,8 @@ pub enum ComposerEvent {
     Account,
     /// Switches the agent persona on or off.
     AgentToggle,
-    /// Turns routing on or off for the conversation, from the toggle at the top of the model menu.
-    RoutingToggle,
-    /// Opens the models page to pick a routine model, from the model menu.
-    RoutingPick,
+    /// Sets fusion for the conversation to the level at this place of `fusion::LEVELS`, from the selector at the top of the model menu.
+    Fusion(usize),
     /// The button that attaches files to the prompt.
     Attach,
     /// The chip showing the goal the agent works toward, which opens what can be done with it.

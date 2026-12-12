@@ -337,12 +337,12 @@ pub enum Side {
         /// The backup asked instead.
         to: String,
     },
-    /// A small model rated the prompt of the turn, and the message's text is empty: `routine` when it was rated routine, with `model` the one that answers it.
-    Routed {
-        /// Whether the prompt was rated routine.
-        routine: bool,
-        /// The model that answers the prompt.
-        model: String,
+    /// Fusion planned how the turn's prompt is answered, and the message's text is empty: the plan's `pattern` and its `legs` as they stand now.
+    Fusion {
+        /// How the models work together: `single`, `cascade` or `critique`.
+        pattern: String,
+        /// The legs of the plan, in the order they run, each as it stands now.
+        legs: Vec<pm_harness::FusionLeg>,
     },
 }
 

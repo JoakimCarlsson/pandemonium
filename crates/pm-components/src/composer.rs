@@ -118,10 +118,7 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         return;
     };
     let (title, hint) = match setting.category.as_str() {
-        "model" => (
-            crate::routing_chip::menu_title(crate::routing_chip::routing_on(state)),
-            None,
-        ),
+        "model" => ("Select a model", None),
         "mode" => ("Modes", Some(("shift+tab", "to switch"))),
         _ => (setting.name.as_str(), None),
     };
@@ -137,7 +134,7 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         .modifier(menu_body())
         .build_with(|| {
             if setting.category == "model" {
-                crate::routing_chip::routing_row(state, setting);
+                crate::fusion::fusion_row(state);
                 rustle::horizontal_divider(Modifier::new(), 1.0, theme::color(Role::Border));
             }
             if filters {
@@ -850,12 +847,14 @@ fn strip(state: &WorkspaceState, session: Option<&Session>, rows: u32, above: f3
                     .current_name()
                     .unwrap_or(&setting.current)
                     .replace(" (recommended)", "");
-                let routine = (setting.category == "model")
-                    .then(|| crate::routing_chip::chip_routine(state, setting))
-                    .flatten();
-                let words = crate::routing_chip::chip_words(&current, routine.as_deref());
-                let tip = crate::routing_chip::chip_tip(&current, routine.as_deref());
-                let tone = routine.is_some().then_some(Role::Warning);
+                let level = if setting.category == "model" {
+                    crate::fusion::fusion_level(state)
+                } else {
+                    crate::fusion::LEVELS[0].to_owned()
+                };
+                let words = crate::fusion::chip_words(&current, &level);
+                let tip = crate::fusion::chip_tip(&level);
+                let tone = tip.is_some().then_some(Role::Warning);
                 rustle::key(index, || {
                     toned_chip_menu(
                         &words,

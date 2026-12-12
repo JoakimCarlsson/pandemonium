@@ -217,7 +217,7 @@ fn side_note(side: &Side, content: &str, index: usize, width: f32) {
             "Handed over to a new conversation, which starts with",
             None,
         ),
-        Side::Fallback { .. } | Side::Routed { .. } => {
+        Side::Fallback { .. } | Side::Fusion { .. } => {
             (phosphor::LIGHTNING, "Switched to a backup model", None)
         }
     };
@@ -247,7 +247,7 @@ fn side_note(side: &Side, content: &str, index: usize, width: f32) {
             match side {
                 Side::Aside { failed: true, .. } => paragraph(content, Role::Danger, inner),
                 Side::Aside { .. } => Markdown::new(content, inner).build(),
-                Side::HandedOff | Side::Fallback { .. } | Side::Routed { .. } => {
+                Side::HandedOff | Side::Fallback { .. } | Side::Fusion { .. } => {
                     paragraph(content, Role::Muted, inner)
                 }
             }
@@ -286,8 +286,8 @@ fn exhibit_card(
 /// Emits a reply from the agent: the steps it took, what it says, the points it lists and how long it took; a note beside the conversation shows as one.
 fn agent_message(state: &WorkspaceState, session: &Session, index: usize, width: f32) {
     let message = &session.messages[index];
-    if let Some(Side::Routed { routine, model }) = &message.side {
-        crate::fallback::routed_notice(*routine, model);
+    if let Some(Side::Fusion { pattern, legs }) = &message.side {
+        crate::fusion::fusion_progress(pattern, legs);
         return;
     }
     if let Some(Side::Fallback { from, to, .. }) = &message.side {

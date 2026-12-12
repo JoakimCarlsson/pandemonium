@@ -2126,11 +2126,6 @@ impl WorkspaceState {
             }
             Target::Sidebar(SidebarEvent::AddProject) => return self.with_adder(),
             Target::Sidebar(SidebarEvent::Settings) => return self.with_settings(),
-            Target::Composer(ComposerEvent::RoutingPick) => {
-                return self
-                    .with_settings()
-                    .settings_pressed(crate::settings::Section::ModelSlots.id());
-            }
             Target::Window(WindowEvent::Update) => self.open_release(),
             Target::Window(WindowEvent::LanguageUpdate) => return self.with_extensions_page(),
             update if self.press_update(update) => {}

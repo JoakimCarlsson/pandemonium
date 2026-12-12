@@ -481,20 +481,18 @@ pub enum Shot {
     SettingsMcp,
     /// The settings panel on the model servers inside Agents, with two declared, the form of the second open and the models it was found to offer listed, two of them ticked, at its narrowest when the flag is set.
     SettingsModelServers(bool),
-    /// The settings panel on the models page inside Agents: the line saying which model answers what, the main model `claude-opus-5-5`, routing on to `claude-sonnet-5-5`, and the helpers folded; at its narrowest when the flag is set.
+    /// The settings panel on the models page inside Agents: the line saying which model answers what, the main model `claude-opus-5-5`, the fusion roles, and the helpers folded; at its narrowest when the flag is set.
     SettingsModelSlots(bool),
     /// The models page as [`Self::SettingsModelSlots`] shows it with the helpers opened and scrolled to them: slots set, inherited and suggested, backups, the slot of the reader's own and the preset; at its narrowest when the flag is set.
     SettingsModelHelpers(bool),
     /// A conversation whose turn moved to a backup model when its own was overloaded, with the notice in the chat.
     ModelFallback,
-    /// A conversation with two turns routed by a small model: the first rated routine and answered by the routine slot's model, the second rated harder and answered by the conversation's own, each with its notice at the start of the turn; the header names the model of the latest.
-    Routed,
-    /// A conversation on Opus whose latest turn was routed to the routine model, with routing as the flag says: the model chip reads only `Auto` in amber while it is on, and the model alone while it is off.
-    RoutedRoutine(bool),
-    /// The same conversation with the model menu open and its toggle on, off, or turned off for want of a routine model.
-    RoutingMenu(RoutingLook),
-    /// The page that starts work with routing on and no session open: the model chip names the routine model, read without the settings being opened.
-    NewWorkRouting,
+    /// A conversation with fusion at High whose latest turn fusion cascaded: the draft done, the judge's score 2/5 and the repair running, or every leg done when the flag is set; the model chip reads `Fusion High` in amber.
+    FusionCascade(bool),
+    /// A conversation with fusion at Standard whose latest turn fusion gave to one model, finished.
+    FusionSingle,
+    /// The conversation of [`Self::FusionCascade`] with the model menu open, its Fusion selector at High.
+    FusionMenu,
     /// A finished conversation in the project's own folder while another session's agent is working in the same folder, with the notice above the prompt box naming it.
     SharedCheckout,
     /// The page for starting work on a declared model server, with the menu of the models it offers open.
@@ -4527,15 +4525,10 @@ impl Shot {
                     .scrolled_settings(if narrow { 900.0 } else { 700.0 }, 4000.0),
             ),
             Self::ModelFallback => Screen::Workspace(model_fallback()),
-            Self::Routed => Screen::Workspace(routed()),
-            Self::RoutedRoutine(on) => Screen::Workspace(routed_routine(if on {
-                RoutingLook::On
-            } else {
-                RoutingLook::Off
-            })),
-            Self::NewWorkRouting => Screen::Workspace(welcome().with_model_slots(model_slots())),
-            Self::RoutingMenu(look) => Screen::Workspace(
-                routed_routine(look).handle(Event::Composer(ComposerEvent::SettingChip(0))),
+            Self::FusionCascade(done) => Screen::Workspace(fusion_cascade(done)),
+            Self::FusionSingle => Screen::Workspace(fusion_single()),
+            Self::FusionMenu => Screen::Workspace(
+                fusion_cascade(false).handle(Event::Composer(ComposerEvent::SettingChip(0))),
             ),
             Self::SharedCheckout => Screen::Workspace(shared_checkout()),
             Self::ServerModels => Screen::Workspace(server_models().handle(Event::Composer(ComposerEvent::SettingChip(0)))),
@@ -5245,63 +5238,22 @@ fn model_slots() -> pm_harness::SlotBook {
     }
 }
 
-/// A finished conversation on Opus followed by two routed turns: a rename rated routine and answered by `claude-sonnet-5-5`, then a redesign rated harder and answered by `claude-opus-5-5`, and before it the header naming the routine model.
-fn routed() -> WorkspaceState {
-    let turns = [
-        (
-            "Rename clamp_offset to clamp_scroll",
-            true,
-            "claude-sonnet-5-5",
-            "Renamed it in the sidebar and its two callers.",
-        ),
-        (
-            "Rework the sidebar so long lists scroll smoothly",
-            false,
-            "claude-opus-5-5",
-            "I'll start by measuring where the list spends its frames.",
-        ),
-    ];
-    turns.into_iter().fold(
-        live(Turn::Finished),
-        |state, (prompt, routine, model, reply)| {
-            let state = state
-                .handle(Event::Field(FieldEvent::Typed {
-                    field: Target::Composer(ComposerEvent::Prompt),
-                    text: prompt.to_owned(),
-                }))
-                .handle(Event::Composer(ComposerEvent::Send));
-            let last = state.sessions.len() - 1;
-            [
-                HarnessEvent::Routed {
-                    routine,
-                    model: model.to_owned(),
-                },
-                HarnessEvent::Said(reply.to_owned()),
-                HarnessEvent::Finished(None),
-            ]
-            .into_iter()
-            .fold(state, |state, event| state.heard(last, event))
-        },
-    )
+/// A leg of a fusion plan playing `role` on `model`, standing at `state`, with `note` when it has one.
+fn fusion_leg(role: &str, model: &str, state: &str, note: Option<&str>) -> pm_harness::FusionLeg {
+    pm_harness::FusionLeg {
+        role: role.to_owned(),
+        model: model.to_owned(),
+        state: state.to_owned(),
+        note: note.map(str::to_owned),
+    }
 }
 
-/// How routing stands in the routing shots.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RoutingLook {
-    /// A routine model is set and the conversation's `routing` setting is on.
-    On,
-    /// A routine model is set and the conversation's `routing` setting is off.
-    Off,
-    /// No routine model is set, so routing cannot be turned on.
-    Unset,
-}
-
-/// A conversation on Opus whose first turn was routed to `claude-sonnet-5-5`, with the slots and the `routing` setting told as `look` says.
-fn routed_routine(look: RoutingLook) -> WorkspaceState {
+/// A finished conversation on Opus with fusion at `level` and the slots of [`model_slots`], to which `prompt` was sent and whose agent then told `events`.
+fn fusion_turn(level: &str, prompt: &str, events: Vec<HarnessEvent>) -> WorkspaceState {
     let state = live(Turn::Finished)
         .handle(Event::Field(FieldEvent::Typed {
             field: Target::Composer(ComposerEvent::Prompt),
-            text: String::from("Rename clamp_offset to clamp_scroll"),
+            text: prompt.to_owned(),
         }))
         .handle(Event::Composer(ComposerEvent::Send));
     let last = state.sessions.len() - 1;
@@ -5313,35 +5265,79 @@ fn routed_routine(look: RoutingLook) -> WorkspaceState {
     {
         model.current = "opus".to_owned();
     }
-    let mut slots = model_slots().slots;
-    if look == RoutingLook::Unset {
-        slots.retain(|slot| slot.name != "routine");
+    let pick = |value: &str, name: &str| Pick {
+        value: value.to_owned(),
+        name: name.to_owned(),
+        description: String::new(),
+    };
+    state.sessions[last].settings.push(Setting {
+        id: "fusion".to_owned(),
+        category: "fusion".to_owned(),
+        name: "Fusion".to_owned(),
+        current: level.to_owned(),
+        picks: vec![
+            pick("off", "Off"),
+            pick("standard", "Standard"),
+            pick("high", "High"),
+            pick("max", "Max"),
+        ],
+    });
+    let state = state.heard(last, HarnessEvent::Slots(model_slots().slots));
+    events
+        .into_iter()
+        .fold(state, |state, event| state.heard(last, event))
+}
+
+/// A conversation with fusion at High whose latest turn was cascaded: `claude-sonnet-5-5` drafted, `gpt-6.2-sol` scored the draft 2/5, and `claude-opus-5-5` repairs it, still running unless `done`.
+fn fusion_cascade(done: bool) -> WorkspaceState {
+    let plan = |draft: &str, judge: &str, score: Option<&str>, repair: &str| HarnessEvent::Fusion {
+        pattern: "cascade".to_owned(),
+        legs: vec![
+            fusion_leg("drafter", "claude/claude-sonnet-5-5", draft, None),
+            fusion_leg("judge", "codex/gpt-6.2-sol", judge, score),
+            fusion_leg("repairer", "claude/claude-opus-5-5", repair, None),
+        ],
+    };
+    let mut events = vec![
+        plan("running", "pending", None, "pending"),
+        HarnessEvent::Said(
+            "Added a debounce to the search box so it waits for typing to pause.".to_owned(),
+        ),
+        plan("done", "running", None, "pending"),
+        plan("done", "done", Some("score 2/5"), "running"),
+        HarnessEvent::Said(
+            " The judge found the timer was never cleared on unmount, so I am fixing that."
+                .to_owned(),
+        ),
+    ];
+    if done {
+        events.push(plan("done", "done", Some("score 2/5"), "done"));
+        events.push(HarnessEvent::Finished(None));
     }
-    if look != RoutingLook::Unset {
-        let pick = |value: &str, name: &str| Pick {
-            value: value.to_owned(),
-            name: name.to_owned(),
-            description: String::new(),
-        };
-        state.sessions[last].settings.push(Setting {
-            id: "routing".to_owned(),
-            category: "routing".to_owned(),
-            name: "Routing".to_owned(),
-            current: if look == RoutingLook::On { "on" } else { "off" }.to_owned(),
-            picks: vec![pick("on", "On"), pick("off", "Off")],
-        });
-    }
-    let state = state.heard(last, HarnessEvent::Slots(slots));
-    [
-        HarnessEvent::Routed {
-            routine: true,
-            model: "claude-sonnet-5-5".to_owned(),
-        },
-        HarnessEvent::Said("Renamed it in the sidebar and its two callers.".to_owned()),
-        HarnessEvent::Finished(None),
-    ]
-    .into_iter()
-    .fold(state, |state, event| state.heard(last, event))
+    fusion_turn("high", "Debounce the search box in the sidebar", events)
+}
+
+/// A conversation with fusion at Standard whose latest turn was given to `claude-sonnet-5-5` alone, finished.
+fn fusion_single() -> WorkspaceState {
+    let plan = |state: &str| HarnessEvent::Fusion {
+        pattern: "single".to_owned(),
+        legs: vec![fusion_leg(
+            "solver",
+            "claude/claude-sonnet-5-5",
+            state,
+            None,
+        )],
+    };
+    fusion_turn(
+        "standard",
+        "Rename clamp_offset to clamp_scroll",
+        vec![
+            plan("running"),
+            HarnessEvent::Said("Renamed it in the sidebar and its two callers.".to_owned()),
+            plan("done"),
+            HarnessEvent::Finished(None),
+        ],
+    )
 }
 
 /// A conversation whose agent was answering when its model was overloaded, so the rest of the turn asked the `main` slot's backup, with the notice of the switch beside the reply.

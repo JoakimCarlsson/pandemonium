@@ -174,7 +174,7 @@ mod tests {
         state
     }
 
-    /// New work reads the slots once without the settings being opened, not again while the read waits or once it came, and knows routing from the answer.
+    /// New work reads the slots once without the settings being opened, not again while the read waits or once it came, and keeps the answer.
     #[test]
     fn new_work_reads_the_slots_once() {
         let mut state = starting();
@@ -182,7 +182,7 @@ mod tests {
         assert!(reads(&state.take_outbox()).is_empty());
         let mut state = state.with_model_slots(routed());
         assert!(reads(&state.take_outbox()).is_empty());
-        assert!(crate::routing_chip::routine_model(&state).is_some());
+        assert!(!state.settings_page.slots.slots.is_empty());
     }
 
     /// A change made with no session open leaves an open conversation's slots to be read again through its agent once it is shown, and only once.

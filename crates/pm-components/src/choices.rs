@@ -817,8 +817,8 @@ impl WorkspaceState {
             }
         } else if let Target::Composer(ComposerEvent::SettingPick(index)) = id {
             self.pick(index);
-        } else if id == Target::Composer(ComposerEvent::RoutingToggle) {
-            self.toggle_routing();
+        } else if let Target::Composer(ComposerEvent::Fusion(index)) = id {
+            self.pick_fusion(index);
         } else if id == Target::Composer(ComposerEvent::AgentToggle) {
             self.toggle_agent();
         } else if let Target::Composer(ComposerEvent::Effort(index)) = id {
