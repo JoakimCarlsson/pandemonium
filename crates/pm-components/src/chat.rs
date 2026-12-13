@@ -286,8 +286,15 @@ fn exhibit_card(
 /// Emits a reply from the agent: the steps it took, what it says, the points it lists and how long it took; a note beside the conversation shows as one.
 fn agent_message(state: &WorkspaceState, session: &Session, index: usize, width: f32) {
     let message = &session.messages[index];
-    if let Some(Side::Fusion { pattern, legs }) = &message.side {
-        crate::fusion::fusion_progress(pattern, legs);
+    if let Some(Side::Fusion {
+        pattern,
+        legs,
+        rule,
+        sticky,
+        ..
+    }) = &message.side
+    {
+        crate::fusion::fusion_progress(pattern, legs, rule.as_deref(), *sticky);
         return;
     }
     if let Some(Side::Fallback { from, to, .. }) = &message.side {

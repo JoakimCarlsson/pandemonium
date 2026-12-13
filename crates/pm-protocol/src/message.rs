@@ -197,7 +197,11 @@ mod tests {
                     model: "codex/gpt-6.2-sol".to_owned(),
                     state: "done".to_owned(),
                     note: Some("score 2/5".to_owned()),
+                    effort: Some("high".to_owned()),
                 }],
+                rule: Some("high.codegen-cascade".to_owned()),
+                level: Some("high".to_owned()),
+                sticky: true,
             },
             Event::Slots(vec![pm_harness::SlotInfo {
                 name: "fast".to_owned(),

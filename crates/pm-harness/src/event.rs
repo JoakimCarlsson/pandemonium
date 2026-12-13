@@ -175,6 +175,15 @@ pub enum Event {
         pattern: String,
         /// The legs of the plan, in the order they run.
         legs: Vec<omc_wire::FusionLeg>,
+        /// The id of the policy rule the plan came from, such as `high.codegen-cascade`; nothing from a harness that predates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
+        /// The level the plan was made at: `standard`, `high` or `max`; nothing from a harness that predates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+        /// Whether the plan is the previous prompt's, kept because the task did not change.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sticky: bool,
     },
 }
 
@@ -335,7 +344,19 @@ impl Event {
                 to,
                 reason,
             }),
-            Wire::Fusion { pattern, legs } => Some(Self::Fusion { pattern, legs }),
+            Wire::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            } => Some(Self::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            }),
         }
     }
 }

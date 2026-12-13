@@ -47,7 +47,19 @@ impl Session {
                 reason,
             } => self.beside(Message::note(Side::Fallback { slot, from, to }, &reason)),
             Event::Routed { .. } => {}
-            Event::Fusion { pattern, legs } => self.fusion(pattern, legs),
+            Event::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            } => self.fusion(Side::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            }),
             Event::Commands(commands) => self.commands = commands,
             Event::Used(usage) => self.context = Some(usage),
             Event::Spent(spent) => self.spent = Some(spent),
@@ -139,8 +151,8 @@ impl Session {
         }
     }
 
-    /// Shows fusion's plan of the turn under way as `pattern` with `legs`: in place of the plan the turn showed already, since its prompt, else as a new note beside the conversation.
-    fn fusion(&mut self, pattern: String, legs: Vec<pm_harness::FusionLeg>) {
+    /// Shows fusion's plan of the turn under way, `plan`, a [`Side::Fusion`]: in place of the plan the turn showed already, since its prompt, else as a new note beside the conversation.
+    fn fusion(&mut self, plan: Side) {
         let since = self
             .messages
             .iter()
@@ -151,8 +163,8 @@ impl Session {
             .rev()
             .find(|message| matches!(message.side, Some(Side::Fusion { .. })));
         match shown {
-            Some(shown) => shown.side = Some(Side::Fusion { pattern, legs }),
-            None => self.beside(Message::note(Side::Fusion { pattern, legs }, "")),
+            Some(shown) => shown.side = Some(plan),
+            None => self.beside(Message::note(plan, "")),
         }
     }
 
@@ -1233,15 +1245,22 @@ mod tests {
             model: "claude-sonnet-5-5".to_owned(),
             state: state.to_owned(),
             note: None,
+            effort: Some("medium".to_owned()),
         };
         let before = session.messages.len();
         session.hear(Event::Fusion {
             pattern: "single".to_owned(),
             legs: vec![leg("running")],
+            rule: Some("standard.mid".to_owned()),
+            level: Some("standard".to_owned()),
+            sticky: false,
         });
         session.hear(Event::Fusion {
             pattern: "single".to_owned(),
             legs: vec![leg("done")],
+            rule: Some("standard.mid".to_owned()),
+            level: Some("standard".to_owned()),
+            sticky: false,
         });
         assert_eq!(session.messages.len(), before + 1);
         let planned = session.messages.len() - 2;
@@ -1250,6 +1269,9 @@ mod tests {
             Some(Side::Fusion {
                 pattern: "single".to_owned(),
                 legs: vec![leg("done")],
+                rule: Some("standard.mid".to_owned()),
+                level: Some("standard".to_owned()),
+                sticky: false,
             })
         );
         session.hear(Event::Slots(vec![pm_harness::SlotInfo {

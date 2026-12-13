@@ -337,12 +337,18 @@ pub enum Side {
         /// The backup asked instead.
         to: String,
     },
-    /// Fusion planned how the turn's prompt is answered, and the message's text is empty: the plan's `pattern` and its `legs` as they stand now.
+    /// Fusion planned how the turn's prompt is answered, and the message's text is empty: the plan's `pattern` and its `legs` as they stand now, the rule it came from, its level and whether it was kept from the previous prompt.
     Fusion {
         /// How the models work together: `single`, `cascade` or `critique`.
         pattern: String,
         /// The legs of the plan, in the order they run, each as it stands now.
         legs: Vec<pm_harness::FusionLeg>,
+        /// The id of the policy rule the plan came from; nothing when the harness did not tell it.
+        rule: Option<String>,
+        /// The level the plan was made at; nothing when the harness did not tell it.
+        level: Option<String>,
+        /// Whether the plan is the previous prompt's, kept because the task did not change.
+        sticky: bool,
     },
 }
 

@@ -5324,13 +5324,20 @@ fn sample_presets() -> Vec<pm_harness::PresetInfo> {
     }]
 }
 
-/// A leg of a fusion plan playing `role` on `model`, standing at `state`, with `note` when it has one.
-fn fusion_leg(role: &str, model: &str, state: &str, note: Option<&str>) -> pm_harness::FusionLeg {
+/// A leg of a fusion plan playing `role` on `model` at `effort`, standing at `state`, with `note` when it has one.
+fn fusion_leg(
+    role: &str,
+    model: &str,
+    effort: Option<&str>,
+    state: &str,
+    note: Option<&str>,
+) -> pm_harness::FusionLeg {
     pm_harness::FusionLeg {
         role: role.to_owned(),
         model: model.to_owned(),
         state: state.to_owned(),
         note: note.map(str::to_owned),
+        effort: effort.map(str::to_owned),
     }
 }
 
@@ -5378,10 +5385,25 @@ fn fusion_turn(level: &str, prompt: &str, events: Vec<HarnessEvent>) -> Workspac
 fn fusion_cascade(done: bool) -> WorkspaceState {
     let plan = |draft: &str, judge: &str, score: Option<&str>, repair: &str| HarnessEvent::Fusion {
         pattern: "cascade".to_owned(),
+        rule: Some("high.codegen-cascade".to_owned()),
+        level: Some("high".to_owned()),
+        sticky: false,
         legs: vec![
-            fusion_leg("drafter", "claude/claude-sonnet-5-5", draft, None),
-            fusion_leg("judge", "codex/gpt-6.2-sol", judge, score),
-            fusion_leg("repairer", "claude/claude-opus-5-5", repair, None),
+            fusion_leg(
+                "drafter",
+                "claude/claude-sonnet-5-5",
+                Some("medium"),
+                draft,
+                None,
+            ),
+            fusion_leg("judge", "codex/gpt-6.2-sol", Some("high"), judge, score),
+            fusion_leg(
+                "repairer",
+                "claude/claude-opus-5-5",
+                Some("high"),
+                repair,
+                None,
+            ),
         ],
     };
     let mut events = vec![
@@ -5407,9 +5429,13 @@ fn fusion_cascade(done: bool) -> WorkspaceState {
 fn fusion_single() -> WorkspaceState {
     let plan = |state: &str| HarnessEvent::Fusion {
         pattern: "single".to_owned(),
+        rule: Some("standard.mid".to_owned()),
+        level: Some("standard".to_owned()),
+        sticky: true,
         legs: vec![fusion_leg(
             "solver",
             "claude/claude-sonnet-5-5",
+            Some("medium"),
             state,
             None,
         )],

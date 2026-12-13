@@ -174,13 +174,17 @@ fn in_use(
     (None, None)
 }
 
-/// What the picker of `slot` says when the assignment shown, for `provider` or for any provider when it is nothing, sets no model, given where the model in use comes from, `source`, and what it is, `resolved`: the recommended model, the any-provider model, the conversation's model when it is known, or main.
+/// What the picker of `slot` says when the assignment shown, for `provider` or for any provider when it is nothing, sets no model, given where the model in use comes from, `source`, and what it is, `resolved`: that fusion chooses it per message for a role it staffs from the pool unless the any-provider model pins it, else the recommended model, the any-provider model, the conversation's model when it is known, or main.
 fn unset_of(
     slot: &SlotInfo,
     provider: Option<&str>,
     source: Option<SlotSource>,
     resolved: Option<&str>,
 ) -> String {
+    let pinned_by_any = provider.and(slot.model.as_deref()).is_some();
+    if crate::settings_fusion::staffed_from_pool(&slot.name) && !pinned_by_any {
+        return crate::settings_fusion::FROM_POOL.to_owned();
+    }
     if source == Some(SlotSource::Recommended)
         && let Some(resolved) = resolved
     {
@@ -960,10 +964,11 @@ pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room:
                                     TextOverflow::Ellipsis,
                                 );
                             }
-                            if let Some(source) = slot
-                                .source
-                                .filter(|source| slot.name != MAIN || *source != SlotSource::Main)
-                            {
+                            if let Some(source) = slot.source.filter(|source| {
+                                (slot.name != MAIN || *source != SlotSource::Main)
+                                    && !(*source == SlotSource::Recommended
+                                        && crate::settings_fusion::staffed_from_pool(&slot.name))
+                            }) {
                                 Badge::new(source_name(source)).build();
                             }
                         },
@@ -977,10 +982,12 @@ pub(crate) fn slot_row(state: &WorkspaceState, row: usize, slot: &SlotRow, room:
     );
 }
 
-/// What the row of `slot` says it is for: the Fusion role's purpose, or the slot's.
+/// What the row of `slot` says it is for: what pinning its Fusion role does while its own model pins it, else the Fusion role's purpose, or the slot's.
 fn role_note(slot: &SlotRow) -> &'static str {
-    crate::settings_fusion::fusion_role(&slot.name)
-        .map_or_else(|| pm_harness::slot_purpose(&slot.name), |role| role.1)
+    crate::settings_fusion::pinned_model(slot)
+        .and_then(|_| crate::settings_fusion::pinned_note(&slot.name))
+        .or_else(|| crate::settings_fusion::fusion_role(&slot.name).map(|role| role.1))
+        .unwrap_or_else(|| pm_harness::slot_purpose(&slot.name))
 }
 
 /// What `preset` sets, in a line: each slot's model, and the effort.
@@ -1077,7 +1084,7 @@ pub(crate) fn entry(field: &TextFieldState, id: Target, placeholder: &str, butto
 }
 
 /// What the page says about itself under its heading.
-pub(crate) const SUMMARY: &str = "Which model answers your requests, the models Fusion drafts, judges and plans with, and the models asked for other jobs.";
+pub(crate) const SUMMARY: &str = "Which model answers your requests, the model Fusion plans with and the models that pin its roles, and the models asked for other jobs.";
 
 /// What the helpers say about themselves once opened.
 const HELPERS_NOTE: &str = "The models asked for other jobs, for each provider: a provider's slot left unset uses the one set for all providers, else the lead's model. Name a slot as @name wherever a model is named, such as @fast in an agent definition.";
@@ -1375,7 +1382,7 @@ mod tests {
         }
     }
 
-    /// With no conversation open and Claude viewed, as the installed app showed it: the drafts and the judge are tagged Recommended with their recommended models in the picker, the planner the user set for Claude is tagged Yours with its model and a reset to the recommendation, and only a slot that truly falls to main reads Same as main.
+    /// With no conversation open and Claude viewed, as the installed app showed it: the drafts and the judge are tagged Recommended and their pickers say Fusion chooses them per message from the pool, the planner the user set for Claude is tagged Yours with its model and a reset to the recommendation, and only a slot that truly falls to main reads Same as main.
     #[test]
     fn rows_show_what_the_provider_viewed_uses_with_no_conversation_open() {
         let routine = slot_row_of(
@@ -1390,7 +1397,7 @@ mod tests {
             None,
         );
         assert_eq!(routine.source, Some(SlotSource::Recommended));
-        assert_eq!(model_shown(&routine), "claude/claude-sonnet-5-5");
+        assert_eq!(model_shown(&routine), "Chosen per message from the pool");
         assert_eq!(clearing(&routine), Clearing::Clear);
         for judge in ["codex/gpt-6.2-sol", "claude/claude-opus-5-5"] {
             let review = slot_row_of(
@@ -1405,7 +1412,7 @@ mod tests {
                 None,
             );
             assert_eq!(review.source, Some(SlotSource::Recommended));
-            assert_eq!(model_shown(&review), judge);
+            assert_eq!(model_shown(&review), "Chosen per message from the pool");
         }
         let fast = slot_row_of(
             &unopened(

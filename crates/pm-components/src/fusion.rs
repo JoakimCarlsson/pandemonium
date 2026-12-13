@@ -19,6 +19,14 @@ pub const LEVELS: [&str; 4] = ["off", "standard", "high", "max"];
 /// What each of [`LEVELS`] is called.
 pub const LEVEL_NAMES: [&str; 4] = ["Off", "Standard", "High", "Max"];
 
+/// What each of [`LEVELS`] does.
+pub const LEVEL_DESCRIPTIONS: [&str; 4] = [
+    "The conversation's model answers every message alone",
+    "One model per message, picked for how hard it is",
+    "One model, a cheap draft checked by a judge, or one critic",
+    "As High, with up to three critics, from another model family where there is one",
+];
+
 /// What the Fusion entry of the model menu is called.
 pub const ENTRY_NAME: &str = "Fusion";
 
@@ -31,6 +39,14 @@ pub fn level_name(level: &str) -> &str {
         .iter()
         .position(|known| *known == level)
         .map_or(level, |place| LEVEL_NAMES[place])
+}
+
+/// What `level`, a value of the `fusion` setting, does; nothing when it is not one of [`LEVELS`].
+pub fn level_description(level: &str) -> Option<&'static str> {
+    LEVELS
+        .iter()
+        .position(|known| *known == level)
+        .map(|place| LEVEL_DESCRIPTIONS[place])
 }
 
 /// The level fusion stands at for the conversation the prompt is for: its `fusion` setting, or `off` while it has none.
@@ -65,13 +81,17 @@ pub fn chip_words(main: &str, level: &str) -> String {
     }
 }
 
-/// What hovering the model chip says while fusion is on at `level`; nothing while it is off.
+/// What hovering the model chip says while fusion is on at `level`: the level's name and what it does; nothing while it is off.
 pub fn chip_tip(level: &str) -> Option<String> {
-    (level != "off").then(|| {
-        format!(
+    (level != "off").then(|| match level_description(level) {
+        Some(does) => format!(
+            "Fusion {}. {does}. The models used are shown on each answer.",
+            level_name(level)
+        ),
+        None => format!(
             "Fusion {}: each message gets a plan; the models used are shown on each answer.",
             level_name(level)
-        )
+        ),
     })
 }
 
@@ -186,10 +206,11 @@ fn fusion_setting(current: &str) -> Setting {
         picks: LEVELS
             .iter()
             .zip(LEVEL_NAMES)
-            .map(|(value, name)| Pick {
+            .zip(LEVEL_DESCRIPTIONS)
+            .map(|((value, name), description)| Pick {
                 value: (*value).to_owned(),
                 name: name.to_owned(),
-                description: String::new(),
+                description: description.to_owned(),
             })
             .collect(),
     }
@@ -306,13 +327,16 @@ fn note_words(note: &str) -> &str {
     note.strip_prefix("score ").unwrap_or(note)
 }
 
-/// The words of `leg` before its mark: its role and its model without the provider, then its note when it has one.
+/// The words of `leg` before its mark: its role and its model without the provider, the effort it thinks at in brackets when it has one, then its note when it has one.
 fn leg_text(leg: &FusionLeg) -> String {
     let model = short_name(&leg.model);
     let mut words = match role_name(&leg.role) {
         Some(role) => format!("{role} {model}"),
         None => model.to_owned(),
     };
+    if let Some(effort) = leg.effort.as_deref().filter(|effort| !effort.is_empty()) {
+        words.push_str(&format!(" ({effort})"));
+    }
     if let Some(note) = leg.note.as_deref().filter(|note| !note.is_empty()) {
         words.push(' ');
         words.push_str(note_words(note));
@@ -340,10 +364,25 @@ pub fn leg_words(leg: &FusionLeg) -> String {
     }
 }
 
-/// The progress line of a plan of `pattern` with `legs` as text: the pattern's name, then each leg, separated by dots.
-pub fn progress_words(pattern: &str, legs: &[FusionLeg]) -> String {
+/// The pieces that end the progress line: `rule` and the id of the rule the plan came from, when the harness told it, then `kept` when the plan is the previous prompt's.
+pub fn plan_tail(rule: Option<&str>, sticky: bool) -> Vec<String> {
+    rule.filter(|rule| !rule.is_empty())
+        .map(|rule| format!("rule {rule}"))
+        .into_iter()
+        .chain(sticky.then(|| "kept".to_owned()))
+        .collect()
+}
+
+/// The progress line of a plan of `pattern` with `legs` as text: the pattern's name, then each leg, then the rule it came from and whether it was kept, separated by dots.
+pub fn progress_words(
+    pattern: &str,
+    legs: &[FusionLeg],
+    rule: Option<&str>,
+    sticky: bool,
+) -> String {
     std::iter::once(pattern_name(pattern))
         .chain(legs.iter().map(leg_words))
+        .chain(plan_tail(rule, sticky))
         .collect::<Vec<_>>()
         .join(" · ")
 }
@@ -395,9 +434,9 @@ fn leg_piece(leg: &FusionLeg) {
     );
 }
 
-/// Emits the progress line at the start of a turn that fusion planned as `pattern` with `legs`: a mark, the pattern's name, then each leg as it stands, wrapping when the line is too long.
+/// Emits the progress line at the start of a turn that fusion planned as `pattern` with `legs`: a mark, the pattern's name, then each leg as it stands, then, subtly, `rule`, the rule the plan came from, and `kept` when `sticky`, wrapping when the line is too long.
 #[track_caller]
-pub fn fusion_progress(pattern: &str, legs: &[FusionLeg]) {
+pub fn fusion_progress(pattern: &str, legs: &[FusionLeg], rule: Option<&str>, sticky: bool) {
     let name = pattern_name(pattern);
     rustle::flow_row_with(
         Modifier::new().padding_xy(theme::sp(1), theme::sp(0.5)),
@@ -414,6 +453,17 @@ pub fn fusion_progress(pattern: &str, legs: &[FusionLeg]) {
                 rustle::key(place, || {
                     separator();
                     leg_piece(leg);
+                });
+            }
+            for (place, piece) in plan_tail(rule, sticky).into_iter().enumerate() {
+                rustle::key(("tail", place), || {
+                    separator();
+                    rustle::basic_text(
+                        Modifier::new(),
+                        piece,
+                        theme::line(12, Role::Subtle),
+                        TextOverflow::Clip,
+                    );
                 });
             }
         },
@@ -434,6 +484,7 @@ mod tests {
             model: model.to_owned(),
             state: state.to_owned(),
             note: note.map(str::to_owned),
+            effort: None,
         }
     }
 
@@ -553,7 +604,7 @@ mod tests {
         assert_eq!(
             chip_tip("high").as_deref(),
             Some(
-                "Fusion High: each message gets a plan; the models used are shown on each answer."
+                "Fusion High. One model, a cheap draft checked by a judge, or one critic. The models used are shown on each answer."
             )
         );
     }
@@ -644,33 +695,43 @@ mod tests {
         );
     }
 
-    /// The progress line names the pattern and each leg with its model, its note and its mark.
+    /// The progress line names the pattern and each leg with its model, its effort, its note and its mark, then the rule the plan came from and whether it was kept.
     #[test]
     fn the_progress_line_follows_the_legs() {
+        let judge = FusionLeg {
+            effort: Some("high".to_owned()),
+            ..leg("judge", "codex/gpt-6.2-sol", "done", Some("score 2/5"))
+        };
         assert_eq!(
             progress_words(
                 "cascade",
                 &[
                     leg("drafter", "claude/claude-sonnet-5-5", "done", None),
-                    leg("judge", "codex/gpt-6.2-sol", "done", Some("score 2/5")),
+                    judge,
                     leg("repairer", "claude-opus-5-5", "running", None),
-                ]
+                ],
+                Some("high.codegen-cascade"),
+                false,
             ),
-            "Cascade · Draft claude-sonnet-5-5 ✓ · Judge gpt-6.2-sol 2/5 · Repair claude-opus-5-5 …"
+            "Cascade · Draft claude-sonnet-5-5 ✓ · Judge gpt-6.2-sol (high) 2/5 · Repair claude-opus-5-5 … · rule high.codegen-cascade"
         );
         assert_eq!(
             progress_words(
                 "single",
-                &[leg("solver", "claude-sonnet-5-5", "running", None)]
+                &[leg("solver", "claude-sonnet-5-5", "running", None)],
+                None,
+                false,
             ),
             "Single · claude-sonnet-5-5 …"
         );
         assert_eq!(
             progress_words(
                 "single",
-                &[leg("solver", "claude-sonnet-5-5", "done", None)]
+                &[leg("solver", "claude-sonnet-5-5", "done", None)],
+                Some("standard.mid"),
+                true,
             ),
-            "Single · claude-sonnet-5-5 ✓"
+            "Single · claude-sonnet-5-5 ✓ · rule standard.mid · kept"
         );
         assert_eq!(
             progress_words(
@@ -679,9 +740,11 @@ mod tests {
                     leg("critic", "gpt-6.2-sol", "failed", None),
                     leg("reviser", "claude-opus-5-5", "skipped", None),
                     leg("repairer", "claude-opus-5-5", "pending", None),
-                ]
+                ],
+                None,
+                true,
             ),
-            "Critique · Critic gpt-6.2-sol failed · Revise claude-opus-5-5 skipped · Repair claude-opus-5-5"
+            "Critique · Critic gpt-6.2-sol failed · Revise claude-opus-5-5 skipped · Repair claude-opus-5-5 · kept"
         );
     }
 }
