@@ -56,7 +56,8 @@ impl Modal {
     }
 
     /// Emits the modal as rustle's dialog in a layer over the window, its panel holding what
-    /// `content` emits; a press outside the panel hands `outside` to the workspace.
+    /// `content` emits and moving in as [`crate::motion::entering`] does; a press outside the
+    /// panel hands `outside` to the workspace.
     #[track_caller]
     pub fn build_with(self, content: impl FnOnce()) {
         let layer = Modifier::new().match_parent_size().z_index_unclipped(LAYER);
@@ -68,10 +69,12 @@ impl Modal {
         let outside = send(Event::pressing(self.outside));
         rustle::stack_with(layer, move || {
             rustle::dialog_with(outside, PROPERTIES, move || {
-                Surface::new()
-                    .variant(surface::Variant::Dialog)
-                    .modifier(panel)
-                    .build_with(content);
+                crate::motion::entering(move || {
+                    Surface::new()
+                        .variant(surface::Variant::Dialog)
+                        .modifier(panel)
+                        .build_with(content);
+                });
             });
         });
     }

@@ -87,7 +87,7 @@ impl WorkspaceState {
             document.language = Some(language.clone());
             match pm_treesitter::registry::called(&language) {
                 Some(grammar) => {
-                    if let Some(syntax) = Syntax::parse(grammar, document.field.text()) {
+                    if let Some(syntax) = Syntax::parse_soon(grammar, document.field.text()) {
                         document.with_syntax(syntax);
                     }
                 }
@@ -168,7 +168,7 @@ impl WorkspaceState {
             document.repaint();
             if document.syntax.is_none()
                 && document.language.as_deref() == Some(language)
-                && let Some(syntax) = Syntax::parse(grammar.clone(), document.field.text())
+                && let Some(syntax) = Syntax::parse_soon(grammar.clone(), document.field.text())
             {
                 document.with_syntax(syntax);
             }

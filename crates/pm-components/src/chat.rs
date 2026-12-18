@@ -697,10 +697,12 @@ fn conversation(state: &WorkspaceState, session: &Session, modifier: Modifier, w
     rustle::lazy_list_with(
         modifier.fill_max_width(),
         &state.chat_list,
-        rustle::LazyContent::new()
-            .padding(theme::sp(8))
-            .spacing(sp(6))
-            .reverse_layout(true),
+        crate::motion::sliding_rows(
+            rustle::LazyContent::new()
+                .padding(theme::sp(8))
+                .spacing(sp(6))
+                .reverse_layout(true),
+        ),
         entries.len(),
         |index| (page, newest_first(index)),
         |index| {

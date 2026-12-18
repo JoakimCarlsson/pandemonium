@@ -531,9 +531,10 @@ pub fn sidebar(view: &SidebarState) {
                 },
             );
             let items = items(view);
-            rustle::lazy_list_keyed(
+            rustle::lazy_list_with(
                 Modifier::new().weight(1.0).fill_max_width(),
                 &view.scroll,
+                crate::motion::sliding_rows(rustle::LazyContent::new()),
                 items.len(),
                 |index| items[index],
                 |index| {

@@ -604,7 +604,7 @@ pub fn list(state: &WorkspaceState) {
     rustle::lazy_list_with(
         Modifier::new().fill_max_width().weight(1.0),
         &state.files_list,
-        rustle::LazyContent::new().padding(sp(1)),
+        crate::motion::sliding_rows(rustle::LazyContent::new().padding(sp(1))),
         items.len(),
         |index| items[index].id(),
         |index| match &items[index] {

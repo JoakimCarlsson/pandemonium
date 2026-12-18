@@ -102,7 +102,9 @@ pub(crate) fn pixels(
         focus::provide(requesters.clone(), || {
             theme::provide(tokens.clone(), || {
                 pm_components::tooltip::provide_tooltip_delay(0, || {
-                    rustle::stack_with(rustle::Modifier::new().fill_max_size(), &content)
+                    pm_components::motion::provide_motion(false, || {
+                        rustle::stack_with(rustle::Modifier::new().fill_max_size(), &content)
+                    })
                 })
             })
         });

@@ -36,6 +36,27 @@ fn a_field_menu_opens_and_escape_closes_it() {
     assert!(rig.state(|state| state.menu.is_none()));
 }
 
+/// How opaque the last frame drew the word `word`, from 0 to 255, when it drew it.
+fn opacity_of(rig: &Rig, word: &str) -> Option<u8> {
+    rig.commands().iter().find_map(|command| match command {
+        rustle::DrawCommand::Text { content, color, .. } if content == word => Some(color.a),
+        _ => None,
+    })
+}
+
+/// A menu fades in when it opens rather than showing all at once, and is drawn at rest a
+/// moment later.
+#[test]
+fn a_menu_fades_in_as_it_opens() {
+    let mut rig = Rig::shot(Shot::Workspace);
+    let at = rig.center(Target::Composer(ComposerEvent::Prompt));
+    rig.right_click(at);
+    let opening = opacity_of(&rig, "Paste").unwrap_or(0);
+    rig.wait(300);
+    let opened = opacity_of(&rig, "Paste").expect("the menu is drawn");
+    assert!(opening < opened, "{opening} then {opened}");
+}
+
 /// The rows of a field's menu act on that field: select everything, then paste over it.
 #[test]
 fn a_field_menu_selects_and_pastes() {

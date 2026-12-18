@@ -18,6 +18,9 @@ static REVISIONS: AtomicU64 = AtomicU64::new(1);
 /// How long parsing again after an edit may hold up the thread that edits before the rest is left to [`PARSING`].
 const BUDGET: Duration = Duration::from_millis(1);
 
+/// How long a text may be, in bytes, to be parsed where it is opened; a longer one is parsed on [`PARSING`], drawn without its syntax meanwhile.
+const PARSE_HERE_BYTES: usize = 64 * 1024;
+
 /// The thread that finishes the parses that take longer than [`BUDGET`].
 static PARSING: Worker = Worker::new("syntax");
 
@@ -81,6 +84,8 @@ pub struct Syntax {
     reparsed: Option<Reparsed>,
     /// The parse under way away from here for the text as it is, when there is one.
     job: Option<Arc<Job>>,
+    /// Whether the tree is of a parse of the text, rather than of nothing while the first parse of a long text is under way away from here.
+    whole: bool,
 }
 
 impl fmt::Debug for Syntax {
@@ -163,16 +168,32 @@ fn changed_rows(old: &Tree, new: &Tree) -> Vec<std::ops::Range<usize>> {
 }
 
 impl Syntax {
-    /// `text` parsed with `grammar`, or nothing when the parser gave up on it.
+    /// `text` parsed with `grammar` here, or nothing when the parser gave up on it.
     pub fn parse(grammar: Arc<Grammar>, text: &str) -> Option<Self> {
-        let tree = parse_text(&grammar, text, &[], None)?;
-        Some(Self {
+        Self::parse_within(grammar, text, usize::MAX)
+    }
+
+    /// `text` parsed with `grammar` for a text being opened to be drawn: here when it is short, and on [`PARSING`] when it is longer than [`PARSE_HERE_BYTES`], a tree of nothing standing in meanwhile, so opening a long file never holds up the thread that draws; nothing when the parser gave up on it.
+    pub fn parse_soon(grammar: Arc<Grammar>, text: &str) -> Option<Self> {
+        Self::parse_within(grammar, text, PARSE_HERE_BYTES)
+    }
+
+    /// `text` parsed with `grammar` here when it is at most `here_bytes` long, and on [`PARSING`] otherwise.
+    fn parse_within(grammar: Arc<Grammar>, text: &str, here_bytes: usize) -> Option<Self> {
+        let here = text.len() <= here_bytes;
+        let tree = parse_text(&grammar, if here { text } else { "" }, &[], None)?;
+        let mut syntax = Self {
             grammar,
             edited: tree,
             revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
             reparsed: None,
             job: None,
-        })
+            whole: here,
+        };
+        if !here {
+            syntax.parse_fresh(text);
+        }
+        Some(syntax)
     }
 
     /// The grammar the text was parsed with.
@@ -238,9 +259,18 @@ impl Syntax {
         let from = self.revision();
         if let Some(job) = self.job.take() {
             match job.done.get() {
-                Some(finished) => self.edited = finished.tree.clone(),
+                Some(finished) => {
+                    self.edited = finished.tree.clone();
+                    self.whole = true;
+                }
                 None => job.cancelled.store(true, Ordering::Relaxed),
             }
+        }
+        if !self.whole {
+            self.revision = REVISIONS.fetch_add(1, Ordering::Relaxed);
+            self.reparsed = None;
+            self.parse_fresh(after);
+            return;
         }
         self.edited.edit(&InputEdit {
             start_byte: change.range.start,
@@ -301,6 +331,38 @@ impl Syntax {
                 });
             } else {
                 job.cancelled.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+
+    /// Hands parsing `text` from nothing to [`PARSING`], to be found by the copies of this syntax once it is finished, every row of it counted as changed.
+    fn parse_fresh(&mut self, text: &str) {
+        let job = Arc::new(Job {
+            done: OnceLock::new(),
+            cancelled: AtomicBool::new(false),
+        });
+        self.job = Some(job.clone());
+        let grammar = self.grammar.clone();
+        let text = text.to_owned();
+        let from = self.revision;
+        PARSING.run(move || {
+            if job.cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            match parse_text(&grammar, &text, &[], None) {
+                Some(tree) => {
+                    let rows = text.lines().count() + 1;
+                    let _ = job.done.set(Finished {
+                        tree,
+                        revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
+                        reparsed: Reparsed {
+                            from,
+                            changed: std::iter::once(0..rows).collect(),
+                            ..Reparsed::default()
+                        },
+                    });
+                }
+                None => job.cancelled.store(true, Ordering::Relaxed),
             }
         });
     }

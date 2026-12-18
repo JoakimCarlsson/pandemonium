@@ -117,6 +117,7 @@ pub mod menu;
 pub mod message_menu;
 pub mod minimap;
 pub mod modal;
+pub mod motion;
 pub mod navigate;
 pub mod open_files;
 pub mod overview;

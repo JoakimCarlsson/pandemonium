@@ -171,8 +171,8 @@ fn closing(change: impl Fn(WorkspaceState) -> WorkspaceState + 'static) -> Rc<dy
 }
 
 /// Emits `content` as a popup where `placed` puts it, over everything and kept inside the
-/// window, dismissed as `dismissal` says: Compose's
-/// `Popup(popupPositionProvider, onDismissRequest, properties)`.
+/// window, moving in as [`crate::motion::entering`] does, dismissed as `dismissal` says:
+/// Compose's `Popup(popupPositionProvider, onDismissRequest, properties)`.
 #[track_caller]
 pub fn float(
     placed: impl PopupPositionProvider + 'static,
@@ -180,7 +180,9 @@ pub fn float(
     content: impl FnOnce(),
 ) {
     let (properties, on_dismiss_request) = dismissal.split();
-    popup_with(placed, on_dismiss_request, properties, content);
+    popup_with(placed, on_dismiss_request, properties, || {
+        crate::motion::entering(content)
+    });
 }
 
 /// Emits `trigger` in a box with `modifier` and, while `popover` is given, the popover as a
@@ -297,20 +299,24 @@ mod tests {
     }
 
     /// A menu declared in a control near the window's right edge lines up its right edge with
-    /// the control's, and goes over the control near the bottom.
+    /// the control's, and goes over the control near the bottom, once it has moved in.
     #[test]
     fn a_dropdown_hangs_from_its_control() {
         let mut ui = rustle::Embedded::without_renderer(
             || {
-                rustle::stack_with(Modifier::new().fill_max_size(), || {
-                    rustle::stack_with(
-                        Modifier::new().offset(700.0, 560.0).size(30.0, 20.0),
-                        || {
-                            dropdown(4.0, Dismissal::Never, || {
-                                rustle::spacer(Modifier::new().size(200.0, 100.0).test_tag("menu"))
-                            });
-                        },
-                    );
+                crate::motion::provide_motion(false, || {
+                    rustle::stack_with(Modifier::new().fill_max_size(), || {
+                        rustle::stack_with(
+                            Modifier::new().offset(700.0, 560.0).size(30.0, 20.0),
+                            || {
+                                dropdown(4.0, Dismissal::Never, || {
+                                    rustle::spacer(
+                                        Modifier::new().size(200.0, 100.0).test_tag("menu"),
+                                    )
+                                });
+                            },
+                        );
+                    });
                 });
             },
             || {},

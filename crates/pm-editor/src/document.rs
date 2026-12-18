@@ -451,7 +451,8 @@ impl Document {
         self.last_edit = None;
         self.indexed = self.field.revision();
         if let Some(syntax) = &self.syntax {
-            self.syntax = Syntax::parse(syntax.grammar().clone(), &text).or(self.syntax.take());
+            self.syntax =
+                Syntax::parse_soon(syntax.grammar().clone(), &text).or(self.syntax.take());
         }
         self.carry_annotations(&change);
         self.carry_find_scope(&change);
