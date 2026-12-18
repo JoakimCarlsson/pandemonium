@@ -176,7 +176,7 @@ pub enum ServerMessage {
 mod tests {
     use super::*;
 
-    /// A fallback to a backup model, the rating of a routed prompt and the slots a conversation told are written as session events and read back as they were.
+    /// A fallback to a backup model, the rating of a routed prompt, a fusion plan and the slots a conversation told are written as session events and read back as they were.
     #[test]
     fn slot_events_round_trip() {
         for event in [
@@ -190,6 +190,19 @@ mod tests {
                 routine: true,
                 model: "claude-sonnet-5-5".to_owned(),
             },
+            Event::Fusion {
+                pattern: "cascade".to_owned(),
+                legs: vec![pm_harness::FusionLeg {
+                    role: "judge".to_owned(),
+                    model: "codex/gpt-6.2-sol".to_owned(),
+                    state: "done".to_owned(),
+                    note: Some("score 2/5".to_owned()),
+                    effort: Some("high".to_owned()),
+                }],
+                rule: Some("high.codegen-cascade".to_owned()),
+                level: Some("high".to_owned()),
+                sticky: true,
+            },
             Event::Slots(vec![pm_harness::SlotInfo {
                 name: "fast".to_owned(),
                 model: Some("claude/haiku:low".to_owned()),
@@ -197,7 +210,7 @@ mod tests {
                 resolved: Some("claude/haiku:low".to_owned()),
                 source: pm_harness::SlotSource::User,
                 inherited: false,
-                suggested: None,
+                recommended: None,
                 providers: Vec::new(),
             }]),
         ] {
@@ -213,7 +226,7 @@ mod tests {
             );
         }
         let text = serde_json::to_value(Event::ModelFallback {
-            slot: "plan".to_owned(),
+            slot: "main".to_owned(),
             from: "a".to_owned(),
             to: "b".to_owned(),
             reason: "overloaded".to_owned(),

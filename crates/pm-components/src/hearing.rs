@@ -46,9 +46,20 @@ impl Session {
                 to,
                 reason,
             } => self.beside(Message::note(Side::Fallback { slot, from, to }, &reason)),
-            Event::Routed { routine, model } => {
-                self.beside(Message::note(Side::Routed { routine, model }, ""))
-            }
+            Event::Routed { .. } => {}
+            Event::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            } => self.fusion(Side::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            }),
             Event::Commands(commands) => self.commands = commands,
             Event::Used(usage) => self.context = Some(usage),
             Event::Spent(spent) => self.spent = Some(spent),
@@ -137,6 +148,23 @@ impl Session {
         match self.writing() {
             true => self.messages.insert(self.messages.len() - 1, note),
             false => self.messages.push(note),
+        }
+    }
+
+    /// Shows fusion's plan of the turn under way, `plan`, a [`Side::Fusion`]: in place of the plan the turn showed already, since its prompt, else as a new note beside the conversation.
+    fn fusion(&mut self, plan: Side) {
+        let since = self
+            .messages
+            .iter()
+            .rposition(|message| message.from_user)
+            .map_or(0, |prompt| prompt + 1);
+        let shown = self.messages[since..]
+            .iter_mut()
+            .rev()
+            .find(|message| matches!(message.side, Some(Side::Fusion { .. })));
+        match shown {
+            Some(shown) => shown.side = Some(plan),
+            None => self.beside(Message::note(plan, "")),
         }
     }
 
@@ -1212,16 +1240,38 @@ mod tests {
                 to: "openai/gpt-5".to_owned(),
             })
         );
-        session.hear(Event::Routed {
-            routine: true,
+        let leg = |state: &str| pm_harness::FusionLeg {
+            role: "solver".to_owned(),
             model: "claude-sonnet-5-5".to_owned(),
+            state: state.to_owned(),
+            note: None,
+            effort: Some("medium".to_owned()),
+        };
+        let before = session.messages.len();
+        session.hear(Event::Fusion {
+            pattern: "single".to_owned(),
+            legs: vec![leg("running")],
+            rule: Some("standard.mid".to_owned()),
+            level: Some("standard".to_owned()),
+            sticky: false,
         });
-        let routed = session.messages.len() - 2;
+        session.hear(Event::Fusion {
+            pattern: "single".to_owned(),
+            legs: vec![leg("done")],
+            rule: Some("standard.mid".to_owned()),
+            level: Some("standard".to_owned()),
+            sticky: false,
+        });
+        assert_eq!(session.messages.len(), before + 1);
+        let planned = session.messages.len() - 2;
         assert_eq!(
-            session.messages[routed].side,
-            Some(Side::Routed {
-                routine: true,
-                model: "claude-sonnet-5-5".to_owned(),
+            session.messages[planned].side,
+            Some(Side::Fusion {
+                pattern: "single".to_owned(),
+                legs: vec![leg("done")],
+                rule: Some("standard.mid".to_owned()),
+                level: Some("standard".to_owned()),
+                sticky: false,
             })
         );
         session.hear(Event::Slots(vec![pm_harness::SlotInfo {
@@ -1231,7 +1281,7 @@ mod tests {
             resolved: Some("claude/haiku".to_owned()),
             source: pm_harness::SlotSource::User,
             inherited: false,
-            suggested: None,
+            recommended: None,
             providers: Vec::new(),
         }]));
         assert_eq!(session.settings[0].picks[0].value, "@fast");

@@ -737,7 +737,7 @@ mod tests {
         );
     }
 
-    /// The answer about the model slots is written under its own name, with each slot's source and suggestion, and read back as it was.
+    /// The answer about the model slots is written under its own name, with each slot's source and recommendation, and read back as it was.
     #[test]
     fn model_slot_answers_round_trip() {
         let answer = Response::ModelSlots {
@@ -748,7 +748,7 @@ mod tests {
                 resolved: Some("claude-opus-4-5".to_owned()),
                 source: pm_harness::SlotSource::Main,
                 inherited: true,
-                suggested: Some("openai/gpt-5-mini".to_owned()),
+                recommended: None,
                 providers: Vec::new(),
             }],
             presets: vec![pm_harness::PresetInfo {

@@ -1,4 +1,4 @@
-//! The model slots the harness keeps: the named jobs a conversation asks a model for, such as `fast` for summaries and `plan` for plan mode, each with backups, and the presets that set them all at once.
+//! The model slots the harness keeps: the named jobs a conversation asks a model for, such as `fast` for summaries and `review` for reviews, each with backups, and the presets that set them all at once.
 //!
 //! The harness reads and writes the files that hold them. This module asks it
 //! to, either through a conversation of its own that opens nothing, which
@@ -19,16 +19,11 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const GLANCE: Duration = Duration::from_millis(20);
 
 /// The job slots built into the harness, in the order it lists them, with what asks each one's model; every other slot is one the reader added.
-pub const BUILT_IN_SLOTS: [(&str, &str); 7] = [
+pub const BUILT_IN_SLOTS: [(&str, &str); 5] = [
     ("main", "The conversation's own turns."),
     (
         "fast",
         "Summaries when the conversation is compacted, questions on the side and handoff prompts.",
-    ),
-    ("plan", "Turns in plan mode."),
-    (
-        "subagent",
-        "Subagents started without a model of their own.",
     ),
     ("review", "Reviews, such as judging a goal; not asked yet."),
     (

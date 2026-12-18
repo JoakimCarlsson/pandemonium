@@ -58,7 +58,7 @@ mod tests {
                 pm_harness::SlotSource::Main
             },
             inherited: model.is_none(),
-            suggested: None,
+            recommended: None,
             providers: Vec::new(),
         }
     }
@@ -84,7 +84,7 @@ mod tests {
         let slots = [
             slot("main", None),
             slot("fast", Some("claude/haiku:low")),
-            slot("plan", None),
+            slot("vision", None),
         ];
         let settings = with_slot_picks(vec![models()], &slots);
         let settings = with_slot_picks(settings, &slots);
@@ -98,7 +98,7 @@ mod tests {
             [
                 ("claude-opus-4-5", ""),
                 ("@fast", "Uses claude/haiku:low"),
-                ("@plan", "Same as main · claude-opus-4-5"),
+                ("@vision", "Same as main · claude-opus-4-5"),
             ]
         );
     }

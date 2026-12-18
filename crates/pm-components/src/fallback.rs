@@ -1,4 +1,4 @@
-//! The small notices in a conversation about which model answers its turn: that the turn moved to a backup model because the model of a slot kept failing, and how a small model rated the prompt when the turn was routed.
+//! The small notice in a conversation that the turn moved to a backup model because the model of a slot kept failing.
 
 use crate::theme;
 use crate::theme::Role;
@@ -46,27 +46,6 @@ pub fn fallback_notice(from: &str, to: &str, reason: &str) {
     );
 }
 
-/// What the routing notice says: whether the prompt was rated `routine`, and the `model` that answers it.
-pub fn routed_words(routine: bool, model: &str) -> String {
-    let rated = if routine { "Routine" } else { "Harder" };
-    format!("{rated} request · answered by {model}")
-}
-
-/// Emits the notice that a small model rated the prompt `routine` or not and `model` answers it: one muted line with a path before it.
-pub fn routed_notice(routine: bool, model: &str) {
-    let words = routed_words(routine, model);
-    let padded = Modifier::new().padding_xy(theme::sp(1), theme::sp(0.5));
-    rustle::row_arranged(
-        padded,
-        Arrangement::SpacedBy(theme::sp(1.5)),
-        Alignment::Center,
-        move || {
-            glyph(phosphor::PATH, 3.5, Role::Subtle);
-            clipped(words, 12, Role::Muted);
-        },
-    );
-}
-
 #[cfg(test)]
 /// Tests for the words of the notices.
 mod tests {
@@ -86,18 +65,5 @@ mod tests {
         assert_eq!(cause("HTTP 429 Too Many Requests"), "was rate limited");
         assert_eq!(cause("model not found"), "could not be reached");
         assert_eq!(cause("internal error"), "kept failing");
-    }
-
-    /// The routing notice says how the prompt was rated and which model answers it.
-    #[test]
-    fn the_routing_notice_names_the_model() {
-        assert_eq!(
-            routed_words(true, "claude-sonnet-5-5"),
-            "Routine request · answered by claude-sonnet-5-5"
-        );
-        assert_eq!(
-            routed_words(false, "claude-opus-5-5"),
-            "Harder request · answered by claude-opus-5-5"
-        );
     }
 }

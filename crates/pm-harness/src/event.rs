@@ -162,12 +162,28 @@ pub enum Event {
     },
     /// The agent put a visual in front of the reader, a diagram or a prototype, without waiting on them. The harness does not tell it again when the conversation is resumed, so the session's log is what keeps it.
     Show(Exhibit),
-    /// A prompt was rated before its turn started, which happens only while the `routine` slot sets a model: `routine` when it was rated routine and the routine slot's `model` answers it, otherwise the conversation's own `model` does.
+    /// A prompt was rated before its turn started, as harnesses before fusion told it: `routine` when it was rated routine and the routine slot's `model` answers it. No harness sends it any more; it stays so the protocol only grows, and a client ignores it.
     Routed {
         /// Whether the prompt was rated routine.
         routine: bool,
         /// The model that answers the prompt.
         model: String,
+    },
+    /// The `fusion` setting planned how a prompt is answered, or one leg of that plan changed state: `pattern` is `single`, `cascade` or `critique`, and `legs` are the models' parts in the order they run, each as it stands now.
+    Fusion {
+        /// How the models work together: `single`, `cascade` or `critique`.
+        pattern: String,
+        /// The legs of the plan, in the order they run.
+        legs: Vec<omc_wire::FusionLeg>,
+        /// The id of the policy rule the plan came from, such as `high.codegen-cascade`; nothing from a harness that predates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
+        /// The level the plan was made at: `standard`, `high` or `max`; nothing from a harness that predates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+        /// Whether the plan is the previous prompt's, kept because the task did not change.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sticky: bool,
     },
 }
 
@@ -328,7 +344,19 @@ impl Event {
                 to,
                 reason,
             }),
-            Wire::Routed { routine, model } => Some(Self::Routed { routine, model }),
+            Wire::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            } => Some(Self::Fusion {
+                pattern,
+                legs,
+                rule,
+                level,
+                sticky,
+            }),
         }
     }
 }

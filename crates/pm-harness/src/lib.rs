@@ -47,6 +47,7 @@ pub use mcp::{command_line, command_words, mcp_servers};
 pub use model_servers::{find_models, model_servers, remove_model_server, save_model_server};
 pub use omc_wire::Conversation;
 pub use omc_wire::Event as WireEvent;
+pub use omc_wire::FusionLeg;
 pub use omc_wire::PastTurn;
 pub use omc_wire::{Imported, ImportedTurn};
 pub use omc_wire::{Reach, SignIn, ToolServer};

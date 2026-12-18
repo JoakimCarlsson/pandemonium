@@ -574,7 +574,7 @@ otherwise).
   null) and answers `found_models`, with `error` set and `models` empty when it
   could not be reached.
 - **`model_slots`:** the harness's model slots, the named jobs a conversation
-  asks a model for (`main`, `fast`, `plan`, `subagent`, `review`, `vision`,
+  asks a model for (`main`, `fast`, `review`, `vision`,
   `routine` and any the reader adds), and its presets. With `change` it first makes that
   change, one of `{"set": {name, scope, model, backups, provider}}`,
   `{"clear": {name, scope, provider}}`,
@@ -584,9 +584,10 @@ otherwise).
   as `claude/haiku:low`. `provider`, optional, names the provider id whose
   assignment changes, such as `codex`; left out or null, the change is to the
   assignment every provider without its own uses. Setting a model for
-  `routine` turns routing on: the `fast` model, or the routine one when `fast`
-  sets none, rates each prompt, and a prompt rated routine is answered by the
-  routine model. With the `session` of a running agent it goes through
+  `routine`, `review` and `fast` gives the conversation setting `fusion` the
+  models of its roles: `routine` writes cheap drafts, `review` judges and
+  critiques them, and `fast` plans each prompt; each left unset uses the
+  conversation's own model. With the `session` of a running agent it goes through
   that agent's conversation, which also sees the trusted project's file, and the
   agent then sends a `Slots` event; otherwise only the user's file and the
   environment are seen and a `Project` change answers `failed`. Answers
@@ -1181,7 +1182,7 @@ embedded context, and anything else as a link to the stored file.
 | `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
 | `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
 | `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
-| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, suggested, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider, and `source` is `Environment`, `Project`, `User` or `Main`; `providers`: `[{provider, model, backups, suggested}]`, one per signed-in provider and per provider with an assignment of its own; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
+| `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, recommended, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider (for no provider before a conversation is open), and `source` is `Environment`, `Project`, `User`, `Recommended` or `Main`; `recommended` is the model the harness recommends for the slot; `providers`: `[{provider, model, backups, resolved, source, recommended}]`, one per signed-in provider and per provider with an assignment of its own, where `resolved` and `source` say what a conversation of that provider uses and where it comes from (`Main` when it falls to the conversation's model), filled with no conversation open too; a page showing one provider reads its entry; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
 | `library`    | `product`, `items`, `withheld`, as described under `library` above |
 | `tool_sets`  | `product`, `sets`, `withheld`, as described under `library` above |
 | `machine_settings` | `settings`: `{git, history, agents, shell, languages, extensions, servers}`, as `save_machine_settings` takes them |
@@ -1385,7 +1386,8 @@ Events use serde's default form, one key naming the type.
 | `{"HandedOff": {prompt, turn}}` | The agent handed the work over to a new conversation after a `/handoff` prompt: its conversation started afresh, and the turn that follows, which starts with `prompt`, is the new conversation's first; `turn` is the id the harness saved it under. Show a mark between the two. Part of the turn it came in. |
 | `{"Slots": [slot]}`           | The conversation's model slots as they stand, each as in the `model_slots` answer; sent when the agent starts and after a change made through it. Offer each slot but `main` in the model picker as `@name`. Not kept on disk. |
 | `{"ModelFallback": {slot, from, to, reason}}` | The model `from` of `slot` kept failing in a way another model may not, such as being overloaded, so the rest of the turn asks the slot's backup `to`; `reason` is the provider's first line. Show a small notice in the conversation. Part of the turn it came in. |
-| `{"Routed": {routine, model}}` | A prompt was rated before its turn's first request; sent once per prompt, only while the `routine` slot sets a model. `routine` true means the routine slot's `model` answers the turn; false means the conversation's own `model` does. Show a small notice at the start of the turn. Routing is on while the `routine` slot sets a model and the conversation setting `routing` is not `off`; the window shows it on the model chip of the prompt box and turns it on and off by setting `routing`. Part of the turn it came in. |
+| `{"Routed": {routine, model}}` | Sent by harnesses before fusion, once per prompt rated while routing was on. No harness sends it now; a client ignores it. |
+| `{"Fusion": {pattern, legs, rule?, level?, sticky?}}` | The conversation setting `fusion` (`off`, `standard`, `high` or `max`; `off` by default) planned how a prompt is answered, or one leg of that plan changed state; sent once when the plan is made and again with every leg as it stands whenever one changes. `pattern` is `single`, `cascade` or `critique`. Each leg is `{role, model, state, note?, effort?}`: `role` is `solver`, `drafter`, `judge`, `critic`, `repairer` or `reviser`; `state` is `pending`, `running`, `done`, `skipped` or `failed`; `note`, when present, is what came of it, such as `score 2/5`; `effort`, when present, is the reasoning effort the leg's model thinks at, such as `high`. `rule`, when present, is the id of the policy rule the plan came from, such as `high.codegen-cascade`, `fallback.root` or `health.single`; `level`, when present, is the level the plan was made at; `sticky`, `false` when absent, says the plan was kept from the previous prompt because the task did not change. `effort`, `rule`, `level` and `sticky` were added later and are absent from older harnesses. Show one progress line at the start of the turn and replace it with each event of the same turn; the window shows each leg's effort and ends the line with the rule and `kept`. The window sets the level from the Fusion selector at the top of the model menu, and the model chip of the prompt box reads `Fusion` while it is on. Part of the turn it came in. |
 | `{"ToolSignIn": "address"}`   | A tool server the agent uses wants the reader to sign in to it with OAuth. Show the address in the conversation and, when the event is live rather than replayed history, open it in the reader's browser. The server's tools come with the next prompt once signed in. |
 | `{"Show": Exhibit}`          | The agent put a visual in front of the reader with its `show` tool, without waiting on them: show it in the conversation where it came, under its title. The harness does not tell it again when a conversation is resumed, so it is kept on disk, and a log rebuilt from what the harness saved puts it straight after the `Tool` events of the call that showed it (`id`), or drops it when that call's turn is gone. |
 

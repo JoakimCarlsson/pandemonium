@@ -193,12 +193,15 @@ fn agent(found: &AgentDefinition) -> Item {
     }
 }
 
-/// The model a row of an agent definition names, from the definition's `model`: nothing for `inherit`, the model of the session that starts it; `@subagent` when it names none, as the harness then asks the `subagent` slot; otherwise the model as written, such as `haiku` or `@fast`.
+/// What a row shows for an agent definition that names no model, which the harness then makes the agent starting it choose for each call.
+const CHOSEN_PER_CALL: &str = "the model each call names";
+
+/// The model a row of an agent definition names, from the definition's `model`: nothing for `inherit`, the model of the session that starts it; [`CHOSEN_PER_CALL`] when it names none, as the harness then makes each call that starts it name a model; otherwise the model as written, such as `haiku` or `@fast`.
 fn model_named(model: Option<&str>) -> String {
     match model {
         Some("inherit") => String::new(),
         Some(model) => model.to_owned(),
-        None => "@subagent".to_owned(),
+        None => CHOSEN_PER_CALL.to_owned(),
     }
 }
 
@@ -208,11 +211,11 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// A definition that inherits shows the session's model, one with none the `subagent` slot, and one naming a model or slot shows it.
+    /// A definition that inherits shows the session's model, one with none says each call names it, and one naming a model or slot shows it.
     #[test]
     fn models_are_named_as_the_harness_reads_them() {
         assert_eq!(model_named(Some("inherit")), "");
-        assert_eq!(model_named(None), "@subagent");
+        assert_eq!(model_named(None), CHOSEN_PER_CALL);
         assert_eq!(model_named(Some("@fast")), "@fast");
     }
 

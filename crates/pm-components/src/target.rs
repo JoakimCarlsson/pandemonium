@@ -106,6 +106,9 @@ impl Target {
             Self::Composer(ComposerEvent::Effort(stop)) => {
                 Self::Composer(ComposerEvent::Effort(stop + by))
             }
+            Self::Composer(ComposerEvent::Fusion(stop)) => {
+                Self::Composer(ComposerEvent::Fusion(stop + by))
+            }
             other => other,
         }
     }

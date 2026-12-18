@@ -118,10 +118,7 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         return;
     };
     let (title, hint) = match setting.category.as_str() {
-        "model" => (
-            crate::routing_chip::menu_title(crate::routing_chip::routing_on(state)),
-            None,
-        ),
+        "model" => ("Select a model", None),
         "mode" => ("Modes", Some(("shift+tab", "to switch"))),
         _ => (setting.name.as_str(), None),
     };
@@ -136,10 +133,6 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
         .heading(title, hint)
         .modifier(menu_body())
         .build_with(|| {
-            if setting.category == "model" {
-                crate::routing_chip::routing_row(state, setting);
-                rustle::horizontal_divider(Modifier::new(), 1.0, theme::color(Role::Border));
-            }
             if filters {
                 rustle::column_arranged(
                     Modifier::new().fill_max_width().padding_each(
@@ -180,23 +173,29 @@ fn setting_menu(state: &WorkspaceState, index: usize, rows: u32, above: f32) {
                 Arrangement::Start,
                 Alignment::Start,
                 || {
-                    for position in &shown {
-                        let Some(pick) = setting.picks.get(*position) else {
-                            continue;
-                        };
-                        crate::popover::row(
-                            &pick.name,
-                            &pick.description,
-                            pick.value == setting.current,
-                            Target::Composer(ComposerEvent::MenuPick(*position)),
-                        );
+                    if setting.category == "model" {
+                        crate::fusion::model_rows(state, setting, &shown);
+                    } else {
+                        for position in &shown {
+                            let Some(pick) = setting.picks.get(*position) else {
+                                continue;
+                            };
+                            crate::popover::row(
+                                &pick.name,
+                                &pick.description,
+                                pick.value == setting.current,
+                                Target::Composer(ComposerEvent::MenuPick(*position)),
+                            );
+                        }
                     }
                     if shown.is_empty() {
                         parts::note(2, 2, "Nothing matches", 13, Role::Muted);
                     }
                 },
             );
-            if setting.category == "model"
+            if setting.category == "model" && !crate::fusion::shows_effort(state) {
+                crate::fusion::level_row(state);
+            } else if setting.category == "model"
                 && let Some(effort) = settings
                     .iter()
                     .find(|held| held.category == "thought_level")
@@ -407,7 +406,7 @@ fn attaches_pasted() -> impl Fn() -> bool + 'static {
 
 /// Emits a line of a menu's footer: `name` with how it is set, `value`, in brackets, then what `control` emits to set it, under a rule when `rule`.
 #[track_caller]
-fn labelled(name: &str, value: &str, control: impl FnOnce(), rule: bool) {
+pub(crate) fn labelled(name: &str, value: &str, control: impl FnOnce(), rule: bool) {
     rustle::column_arranged(
         Modifier::new().fill_max_width().height(theme::sp(9)),
         Arrangement::Start,
@@ -850,12 +849,14 @@ fn strip(state: &WorkspaceState, session: Option<&Session>, rows: u32, above: f3
                     .current_name()
                     .unwrap_or(&setting.current)
                     .replace(" (recommended)", "");
-                let routine = (setting.category == "model")
-                    .then(|| crate::routing_chip::chip_routine(state, setting))
-                    .flatten();
-                let words = crate::routing_chip::chip_words(&current, routine.as_deref());
-                let tip = crate::routing_chip::chip_tip(&current, routine.as_deref());
-                let tone = routine.is_some().then_some(Role::Warning);
+                let level = if setting.category == "model" {
+                    crate::fusion::fusion_level(state)
+                } else {
+                    crate::fusion::LEVELS[0].to_owned()
+                };
+                let words = crate::fusion::chip_words(&current, &level);
+                let tip = crate::fusion::chip_tip(&level);
+                let tone = tip.is_some().then_some(Role::Warning);
                 rustle::key(index, || {
                     toned_chip_menu(
                         &words,
