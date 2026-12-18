@@ -269,6 +269,8 @@ pub enum Shot {
     BrowserReader,
     /// The overview of a project.
     Overview,
+    /// The overview of a project with what its sessions' insights found.
+    Insights,
     /// The sidebar with the submodules of a project under it, a session working in one, and work being started in another.
     Submodules,
     /// A folded change opened from the project Changes list.
@@ -2642,6 +2644,78 @@ fn editing() -> WorkspaceState {
     )
 }
 
+/// The overview of the first project with the insights of its sessions: figures, the tools used, a finding of each severity and the costliest sessions.
+fn insights() -> WorkspaceState {
+    let seen = |session: u64, title: &str, count: u32| pm_protocol::FindingSession {
+        session,
+        title: title.to_owned(),
+        count,
+    };
+    let kind = |kind: &str, calls: u32, failed: u32| pm_protocol::KindTally {
+        kind: kind.to_owned(),
+        calls,
+        failed,
+    };
+    let report = pm_protocol::InsightsReport {
+        sessions: 47,
+        turns: 589,
+        tools: 4433,
+        failed: 119,
+        cost: Some(83_420_000),
+        kinds: vec![
+            kind("execute", 1317, 26),
+            kind("read", 964, 6),
+            kind("edit", 927, 42),
+            kind("other", 851, 41),
+            kind("search", 360, 4),
+        ],
+        findings: vec![
+            pm_protocol::Finding {
+                kind: "failing_command".to_owned(),
+                severity: 3,
+                title: "`cargo test` failed 14 times in 6 sessions".to_owned(),
+                detail: "error: linker `cc` not found".to_owned(),
+                sessions: vec![
+                    seen(41, "Restore sessions from checkpoints", 4),
+                    seen(38, "Fix worktree cleanup", 3),
+                ],
+                prompt: "Agents keep failing to run `cargo test`.".to_owned(),
+            },
+            pm_protocol::Finding {
+                kind: "repeated_prompt".to_owned(),
+                severity: 2,
+                title: "You typed the same instruction in 4 sessions".to_owned(),
+                detail: "Always run make lint before you say you are done with a change".to_owned(),
+                sessions: vec![seen(44, "Improve editor typing", 1), seen(40, "Release v0.7.0-beta.2", 1)],
+                prompt: "Make this a rule.".to_owned(),
+            },
+            pm_protocol::Finding {
+                kind: "retries".to_owned(),
+                severity: 1,
+                title: "Edits of `src/session.rs` failed 3 or more times in one turn, in 1 session".to_owned(),
+                detail: "Failing at one step again and again usually means the agent is missing a fact about the project.".to_owned(),
+                sessions: vec![seen(39, "Add automatic session titles", 1)],
+                prompt: "Find out why.".to_owned(),
+            },
+        ],
+        costly: vec![
+            pm_protocol::SessionCost {
+                session: 41,
+                title: "Restore sessions from checkpoints".to_owned(),
+                cost: 12_310_000,
+                turns: 34,
+            },
+            pm_protocol::SessionCost {
+                session: 38,
+                title: "Fix worktree cleanup".to_owned(),
+                cost: 7_900_000,
+                turns: 21,
+            },
+        ],
+    };
+    overview().with_insights(0, Ok(report))
+}
+
 /// The overview of the first project: its sessions, its own folder on a branch ahead of what it follows with a change, and its latest commits.
 fn overview() -> WorkspaceState {
     let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::Project(0)));
@@ -3751,6 +3825,11 @@ impl Shot {
                 Screen::Workspace(state)
             }
             Self::Overview => Screen::Workspace(overview()),
+            Self::Insights => {
+                let state = insights();
+                state.overview_scroll.jump_to(260.0);
+                Screen::Workspace(state)
+            }
             Self::Submodules => Screen::Workspace(submodules()),
             Self::OverviewDiff => {
                 let mut state = overview();

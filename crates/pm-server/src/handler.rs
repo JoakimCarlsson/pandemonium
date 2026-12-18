@@ -968,6 +968,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         Request::Diagnostics => Response::Diagnostics {
             files: crate::diagnostics::files(crate::diagnostics::SERVER),
         },
+        Request::Insights { directory } => crate::insights::answer(core, &place(&directory)),
         Request::MachineSettings => Response::MachineSettings {
             settings: crate::machine::settings(),
         },

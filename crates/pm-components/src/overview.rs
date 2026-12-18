@@ -57,6 +57,7 @@ pub fn overview(state: &WorkspaceState, project: usize) {
         bounded,
         || {
             sessions(state, project);
+            crate::insights::section(state);
             repository(state);
             commits(state);
         },

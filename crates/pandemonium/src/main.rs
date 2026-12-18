@@ -245,6 +245,7 @@ fn main() {
             Some("split-started") => Shot::SplitStarted,
             Some("started-handed-over") => Shot::StartedHandedOver,
             Some("overview") => Shot::Overview,
+            Some("insights") => Shot::Insights,
             Some("submodules") => Shot::Submodules,
             Some("overviewdiff") => Shot::OverviewDiff,
             Some("overviewchangemenu") => Shot::OverviewChangeMenu,

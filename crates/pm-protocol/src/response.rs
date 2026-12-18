@@ -657,6 +657,11 @@ pub enum Response {
         /// The files, in the order they go into the report.
         files: Vec<crate::DiagnosticFile>,
     },
+    /// How the sessions of a project went, after an `insights`.
+    Insights {
+        /// What was found.
+        report: crate::InsightsReport,
+    },
 }
 
 #[cfg(test)]

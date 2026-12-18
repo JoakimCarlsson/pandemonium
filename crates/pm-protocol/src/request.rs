@@ -1467,6 +1467,11 @@ pub enum Request {
     },
     /// The files the server keeps about its own health, for a bug report: the facts about its build and machine, and its crash log when it has one; answered with `diagnostics`.
     Diagnostics,
+    /// How the sessions of the project in a folder went, and what keeps going wrong in them; answered with `insights`.
+    Insights {
+        /// The project's folder.
+        directory: String,
+    },
 }
 
 #[cfg(test)]

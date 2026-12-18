@@ -937,6 +937,15 @@ pub enum Outgoing {
         /// The folder.
         directory: String,
     },
+    /// Asks the machine of a project how the project's sessions went.
+    Insights {
+        /// The project, by position.
+        project: usize,
+        /// The machine, or nothing for this one.
+        host: Option<String>,
+        /// The project's folder.
+        directory: String,
+    },
     /// Asks how much of its allowance the account of the agent at `agent`, signed in under the login `login`, has used.
     Allowance {
         /// The agent, by position.
@@ -1540,6 +1549,8 @@ pub struct WorkspaceState {
     pub review_tab: ReviewTab,
     /// The search of the review panel and what it found.
     pub project_search: crate::project_search::ProjectSearch,
+    /// How the sessions of the project whose overview is shown went.
+    pub insights: crate::insights::Insights,
     /// The hits of a search shown as one document, while they are.
     pub excerpts: Option<crate::excerpts::Excerpts>,
     /// The page of the web beside the work, while one is open.
@@ -2480,10 +2491,17 @@ impl WorkspaceState {
             {
                 self.adder_chosen(index);
             }
+            Target::Sidebar(SidebarEvent::InsightFix(index)) => self.fix_finding(index),
+            Target::Sidebar(SidebarEvent::InsightsRefresh) => {
+                if let Page::Project(project) = self.page {
+                    self.ask_insights(project);
+                }
+            }
             Target::Sidebar(SidebarEvent::Project(index)) if index < self.projects.len() => {
                 self.page = Page::Project(index);
                 self.overview_scroll.jump_to(0.0);
                 self.rescope_browser();
+                self.ask_insights(index);
             }
             Target::Sidebar(SidebarEvent::NewIn(index)) if index < self.projects.len() => {
                 self.start_in(index, None);

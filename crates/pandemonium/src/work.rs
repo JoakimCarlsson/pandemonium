@@ -156,6 +156,8 @@ enum Pending {
     Files(String),
     /// The branches of the project at this position.
     Branches(usize),
+    /// How the sessions of the project at this position went.
+    Insights(usize),
     /// The submodules of the project at this position.
     Submodules(usize),
     /// Whether the folder of the project at this position holds a `devcontainer.json`.
@@ -1964,6 +1966,15 @@ impl Work {
                         Pending::Files(key),
                     );
                 }
+                Outgoing::Insights {
+                    project,
+                    host,
+                    directory,
+                } => self.ask(
+                    &host,
+                    Request::Insights { directory },
+                    Pending::Insights(project),
+                ),
                 Outgoing::Branches {
                     project,
                     host,
@@ -2890,6 +2901,13 @@ impl Work {
                 {
                     model.change(|state| state.with_files(&key, paths, folders, ignored));
                 }
+            }
+            Pending::Insights(project) => {
+                let report = match response {
+                    Response::Insights { report } => Ok(report),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_insights(project, report));
             }
             Pending::Branches(project) => {
                 if let Response::Branches { names } = response {

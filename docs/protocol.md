@@ -166,6 +166,7 @@ request with exactly one `response` carrying the same `id`.
 | `machine_settings`| none                                                                                          | `machine_settings` |
 | `save_machine_settings`| `settings`: `{git, history, agents, shell, languages, workspace, extensions, servers}`              | `done`          |
 | `diagnostics`| none                                                                                          | `diagnostics`   |
+| `insights`   | `directory`: the project's folder                                                                | `insights`      |
 | `latest_release`| `channel`: `stable` or `preview`                                                                 | `latest_release` |
 | `download_update`| `channel`, `version`                                                                            | `update_staged` |
 | `cancel_update`| none                                                                                              | `done`          |
@@ -1187,6 +1188,7 @@ embedded context, and anything else as a link to the stored file.
 | `tool_sets`  | `product`, `sets`, `withheld`, as described under `library` above |
 | `machine_settings` | `settings`: `{git, history, agents, shell, languages, extensions, servers}`, as `save_machine_settings` takes them |
 | `diagnostics` | `files`: `[{name, text}]`, in the order they go into the report |
+| `insights` | `report`: `{sessions, turns, tools, failed, cost, kinds: [{kind, calls, failed}], findings: [{kind, severity, title, detail, sessions: [{session, title, count}], prompt}], costly: [{session, title, cost, turns}]}`, worked out from the logs of the sessions the server holds whose project is the folder, without asking a model. `kind` of a finding is `failing_command` (one command failing again and again, its last error as `detail`), `retries` (the same command, or edits of one file, failing three or more times in one turn), `repeated_prompt` (the same instruction typed in three or more sessions) or `turn_errors` (turns ending with the same error); `severity` runs from 1 to 3; `prompt` is what to ask an agent so it is fixed for good. `cost`, in millionths of a US dollar, comes from the usage ledger and is null when nothing is priced |
 | `latest_release` | `version`: the version, or null when none was found; `url`: its page; `name`, `published`, `body` (markdown notes): each null when absent; `assets`: `[{name, url, size}]` |
 | `update_staged` | `path`: where the checked and unpacked update is, to install from |
 | `tool_listings` | `listings`: `[{id, title, description, name, target, env, inputs, asks, website}]` |

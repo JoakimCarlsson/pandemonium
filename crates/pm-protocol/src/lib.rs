@@ -8,6 +8,7 @@ mod debug;
 mod diagnostics;
 mod extensions;
 mod history;
+mod insights;
 mod machine;
 mod message;
 mod release;
@@ -30,6 +31,7 @@ pub use extensions::{
     ExtensionInfo, ExtensionTheme, GrammarBundle, GrammarMore,
 };
 pub use history::{ConflictFiles, LocalVersion};
+pub use insights::{Finding, FindingSession, InsightsReport, KindTally, SessionCost};
 pub use machine::{
     AgentPreferences, BUDGET_OFF, ExtensionPreferences, FETCH_MINUTES, GitPreferences,
     HISTORY_DAYS, HISTORY_MEGABYTES, HistoryPreferences, LanguagePreferences, MachineSettings,

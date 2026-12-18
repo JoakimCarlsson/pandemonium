@@ -23,6 +23,7 @@ mod fetch;
 mod folders;
 mod handler;
 mod handoff;
+mod insights;
 mod languages;
 mod ledger;
 mod library;

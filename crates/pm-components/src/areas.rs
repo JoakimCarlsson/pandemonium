@@ -30,6 +30,10 @@ pub enum SidebarEvent {
     Session(usize),
     /// The button starting a session in a project, by the project's place.
     NewIn(usize),
+    /// Starts work in the project of the overview asking an agent to fix the finding of its insights at this position.
+    InsightFix(usize),
+    /// Asks again how the sessions of the project of the overview went.
+    InsightsRefresh,
     /// The header of a project in the sidebar, by the project's place.
     Project(usize),
     /// A row starting a session in a submodule, by its place among the submodule rows.
