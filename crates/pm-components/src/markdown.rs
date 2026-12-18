@@ -20,7 +20,7 @@ use crate::target::Target;
 use crate::theme::{Radius, Role};
 
 /// The line height of running text, as a share of its size.
-const LEADING: f32 = 1.57;
+const LEADING: f32 = 1.6;
 
 /// The line height of inline code, as a share of the size of the text around it.
 const CODE_LEADING: f32 = 1.35;

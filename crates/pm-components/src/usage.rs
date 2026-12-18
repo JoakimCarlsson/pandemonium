@@ -214,7 +214,7 @@ fn said(found: &[Meter]) -> String {
         .join("\n")
 }
 
-/// Emits the rings for `context` and `limits`, which are whatever is known so far, with the figures as their tooltip; emits nothing when neither is known. Returns whether it emitted them.
+/// Emits the rings for `context` and `limits`, which are whatever is known so far, with how full the context is beside them, `42%`, when the agent has said, and the figures as their tooltip; emits nothing when neither is known. Returns whether it emitted them.
 #[track_caller]
 pub fn rings_of(context: Option<&Usage>, limits: Option<&Limits>) -> bool {
     let found = meters(context, limits, crate::age::now());
@@ -227,21 +227,28 @@ pub fn rings_of(context: Option<&Usage>, limits: Option<&Limits>) -> bool {
         .filter_map(|meter| meter.share)
         .take(MAX_RINGS)
         .collect();
+    let percent = context.and_then(context_percent);
     crate::tooltip::with_tooltip(tooltip, || {
         row_arranged(
             Modifier::new()
-                .width(32.0)
                 .height(32.0)
+                .width_in(32.0, f32::INFINITY)
                 .indicated(
                     theme::InteractionTones::new()
                         .hover(Role::SurfaceHover)
                         .radius(Radius::Full),
                     theme::Focused::Rustle,
                 )
-                .cursor(CursorIcon::Default),
-            Arrangement::Center,
+                .cursor(CursorIcon::Default)
+                .padding_xy(if percent.is_some() { 6.0 } else { 0.0 }, 0.0),
+            Arrangement::SpacedBy(5.0),
             Alignment::Center,
-            || rings(&shares),
+            || {
+                if let Some(percent) = percent {
+                    crate::parts::line(format!("{percent}%"), 11, 1.4, Role::Subtle);
+                }
+                rings(&shares);
+            },
         );
     });
     true

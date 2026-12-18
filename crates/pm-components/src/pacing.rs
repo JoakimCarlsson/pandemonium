@@ -27,6 +27,12 @@ fn catch_ups() -> u64 {
     CATCH_UPS.with(Cell::get)
 }
 
+/// Whether some text is being revealed or fading in now, which shows the reader that a reply
+/// is still arriving.
+pub fn is_pacing() -> bool {
+    PACING.with(Cell::get) > 0
+}
+
 /// Counts one text as being paced for as long as it lives.
 struct Pacing;
 

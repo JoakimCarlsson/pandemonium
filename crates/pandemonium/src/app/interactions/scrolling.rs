@@ -220,29 +220,31 @@ fn the_wheel_scrolls_the_sidebar() {
     assert_eq!(sidebar(&rig).0, 0.0);
 }
 
-/// The wheel over the subagents' list scrolls it first, and what it has no room for
-/// scrolls the conversation around it.
+/// Scrolled back from a conversation its agent is writing, the pill that brings it down
+/// shows; pressing it glides the conversation back to its end, and the pill goes.
 #[test]
-fn the_subagents_hand_the_wheel_on() {
-    let mut rig = Rig::shot(Shot::AgentsScrolled);
-    let start = rig.state(|state| {
-        let scroll = &state.subagents_scroll;
-        scroll.offset().min(scroll.max_offset())
-    });
-    assert!(start > 40.0, "{start}");
-    let at = rig.center(Target::Composer(ComposerEvent::Prompt));
-    rig.move_to((at.0, at.1 - 160.0));
-    rig.wheel(10.0);
-    assert_eq!(rig.state(|state| state.subagents_scroll.offset()), start);
-    rig.wheel(-30.0);
-    assert_eq!(
-        rig.state(|state| state.subagents_scroll.offset()),
-        start - 30.0
-    );
-    assert_eq!(back(&rig).0, 0.0);
-    rig.wheel(-10_000.0);
-    assert_eq!(rig.state(|state| state.subagents_scroll.offset()), 0.0);
-    assert!(back(&rig).0 > 0.0);
+fn the_new_messages_pill_brings_the_conversation_back() {
+    let mut rig = Rig::shot(Shot::AgentsExpanded);
+    let pill = Target::Chat(pm_components::areas::ChatEvent::JumpToLatest);
+    assert!(!rig.drawn(pill));
+    let area = conversation(&rig);
+    rig.move_to((
+        area.origin.x + area.size.width / 2.0,
+        area.origin.y + area.size.height / 2.0,
+    ));
+    rig.wheel(-800.0);
+    rig.wait(400);
+    rig.wait(400);
+    assert!(back(&rig).0 > 240.0, "{:?}", back(&rig));
+    assert!(rig.drawn(pill));
+    rig.click_on(pill);
+    for _ in 0..30 {
+        rig.wait(50);
+    }
+    assert!(back(&rig).0 < 1.0, "{:?}", back(&rig));
+    rig.wait(400);
+    rig.wait(400);
+    assert!(!rig.drawn(pill));
 }
 
 /// `count` accounts to pick from in the panel for adding a project.

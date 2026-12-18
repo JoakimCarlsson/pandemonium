@@ -23,7 +23,7 @@ use crate::popups::{Dismissal, Placement, anchored};
 use crate::sample::{Session, Step};
 use crate::size::Size;
 use crate::state::{Activity, WorkspaceState};
-use crate::steps::{elapsed, plan, question, subagents};
+use crate::steps::{elapsed, plan, question};
 use crate::theme::{Radius, Role};
 
 /// A pill in the strip of activity that says what there is, filled while it is the one `open`, answering to `id`.
@@ -89,51 +89,18 @@ fn shells(session: &Session) {
     );
 }
 
-/// Emits the card of the subagents of the latest reply that started any, or nothing when none was started.
-fn subagent_panel(state: &WorkspaceState, session: &Session) {
-    let Some(&(reply, _, _)) = session
-        .subagents()
-        .iter()
-        .rev()
-        .find(|(_, _, tool)| tool.is_working_agent())
-    else {
-        return;
-    };
-    let positions: Vec<usize> = session
-        .subagents()
-        .into_iter()
-        .filter(|(held, _, _)| *held == reply)
-        .map(|(_, position, _)| position)
-        .collect();
-    let page = state.open_index();
-    let held = state.opened.clone();
-    let root = state.root_of(session);
-    subagents(
-        &session.messages[reply].steps,
-        &positions,
-        reply,
-        &|position| page.is_some_and(|open| held.contains(&(open, reply, position))),
-        &root.to_string_lossy(),
-        Some((&state.subagents_scroll, state.chat_list.scroll())),
-    );
-}
-
 /// Whether the panel `open` has anything to show for `session`.
 fn has_panel(session: &Session, open: Activity) -> bool {
     match open {
         Activity::Plan => latest_plan(session).is_some(),
         Activity::Approvals => session.ask.is_some(),
-        Activity::Subagents => session
-            .subagents()
-            .iter()
-            .any(|(_, _, tool)| tool.is_working_agent()),
         Activity::Shells => !session.shells.is_empty(),
     }
 }
 
 /// Emits the open panel `open` for `session`, `width` logical pixels wide, hanging over the chips.
 #[track_caller]
-fn panel(state: &WorkspaceState, session: &Session, open: Activity, width: f32) {
+fn panel(session: &Session, open: Activity, width: f32) {
     rustle::column_arranged(
         Modifier::new()
             .width(width)
@@ -154,7 +121,6 @@ fn panel(state: &WorkspaceState, session: &Session, open: Activity, width: f32) 
                     question(ask, width);
                 }
             }
-            Activity::Subagents => subagent_panel(state, session),
             Activity::Shells => shells(session),
         },
     );
@@ -185,7 +151,7 @@ pub fn activity(state: &WorkspaceState, session: &Session, width: f32) {
         2.0,
         Dismissal::focusable(WorkspaceState::without_activity),
         || chips(state, session, plan_items, awaiting, working_agents),
-        open.map(|open| move || panel(state, session, open, width)),
+        open.map(|open| move || panel(session, open, width)),
     );
 }
 
@@ -234,7 +200,7 @@ fn chips(
                 chip(
                     format!("{working_agents} running"),
                     Target::Chat(ChatEvent::SubagentsChip),
-                    state.activity == Some(Activity::Subagents),
+                    false,
                 )
                 .mark(|| spinner(3.5, Role::Muted))
                 .build();

@@ -23,11 +23,11 @@ use crate::diff::diff_line;
 use crate::diff_syntax::DiffColours;
 use crate::file_icon::{file_icon, file_language};
 use crate::icons::spinner;
-use crate::parts::{clipped, glyph, line, wrapping};
+use crate::parts::{clipped, glyph, line};
 use crate::sample::{DiffLine, Kind, Step, ToolUse};
 use crate::size::Size;
 
-use crate::theme::{Radius, Role, sp};
+use crate::theme::{Radius, Role};
 use crate::{CodeBox, Tally};
 
 /// How many unchanged lines an edit shows around what changed.
@@ -75,44 +75,131 @@ fn changed_lines(diff: &Diff) -> Vec<DiffLine> {
     lines
 }
 
-/// Emits one line of the steps: a mark for how it went (`mark` emits it), what was done and to what, and what came of it (`detail` emits it, or nothing).
-#[track_caller]
-fn step_line(
-    mark: impl FnOnce(),
-    verb: &str,
-    target: Option<&str>,
-    detail: impl FnOnce(),
+/// What the header of a step's card says and does.
+struct Heading<'a> {
+    /// The role its mark is tinted with, by the kind of step.
+    tone: Role,
+    /// What was done.
+    verb: &'a str,
+    /// What it was done to, when anything.
+    target: Option<&'a str>,
+    /// What a press on it hands the workspace to fold its body out or in, when it folds.
     id: Option<Target>,
+    /// Whether its body is folded out.
     open: bool,
+    /// Whether it is still under way, which a shimmer over its words shows.
+    live: bool,
+}
+
+/// The role a tool of `kind` is tinted with, so the kinds of steps tell apart at a glance.
+pub(crate) fn kind_tone(kind: ToolKind) -> Role {
+    match kind {
+        ToolKind::Read => Role::SyntaxFunction,
+        ToolKind::Edit => Role::Warning,
+        ToolKind::Search => Role::SyntaxType,
+        ToolKind::Execute => Role::SyntaxKeyword,
+        ToolKind::Fetch | ToolKind::Other => Role::Accent,
+    }
+}
+
+/// The colour of `tone` at `alpha` out of 255.
+pub(crate) fn tinted(tone: Role, alpha: u8) -> rustle::Color {
+    rustle::Color {
+        a: alpha,
+        ..theme::color(tone)
+    }
+}
+
+/// Emits one step as a card: a header with its mark (`mark` emits it) on a chip tinted by
+/// its kind, what was done and to what, and what came of it (`detail` emits it); under it,
+/// while it is open, `body` folding out and in.
+#[track_caller]
+fn step_card(
+    heading: Heading<'_>,
+    mark: impl FnOnce(),
+    detail: impl FnOnce(),
+    body: impl FnOnce(),
 ) {
-    let own = events::pressable(
-        Modifier::new()
-            .fill_max_width()
-            .height_in(theme::sp(8), f32::INFINITY),
+    let Heading {
+        tone,
+        verb,
+        target,
         id,
-    );
-    rustle::row_arranged(
-        own,
-        Arrangement::SpacedBy(theme::sp(2.5)),
-        Alignment::Center,
+        open,
+        live,
+    } = heading;
+    rustle::column_arranged(
+        Modifier::new().fill_max_width().panel(Radius::Lg).clip(),
+        Arrangement::Start,
+        Alignment::Start,
         || {
+            let own = events::pressable(
+                Modifier::new()
+                    .fill_max_width()
+                    .height_in(theme::sp(9), f32::INFINITY),
+                id,
+            )
+            .padding_xy(theme::sp(2), 0.0);
             rustle::row_arranged(
-                Modifier::new().size(theme::sp(4), theme::sp(4)),
-                Arrangement::Start,
+                own,
+                Arrangement::SpacedBy(theme::sp(2.5)),
                 Alignment::Center,
-                mark,
+                || {
+                    rustle::row_arranged(
+                        Modifier::new()
+                            .size(theme::sp(6), theme::sp(6))
+                            .background_rounded(tinted(tone, 40), Radius::Md.px()),
+                        Arrangement::Center,
+                        Alignment::Center,
+                        mark,
+                    );
+                    let words = if live {
+                        crate::motion::shimmer(theme::color(Role::Surface))
+                    } else {
+                        Modifier::new()
+                    };
+                    rustle::row_arranged(words, Arrangement::Start, Alignment::Center, || {
+                        line(verb, 13, 1.4, Role::Muted)
+                    });
+                    if let Some(target) = target {
+                        clipped_mono(target, verb == "Ran");
+                    } else {
+                        rustle::spacer(Modifier::new().weight(1.0));
+                    }
+                    detail();
+                    if id.is_some() {
+                        glyph(icons::chevron(open), 3.5, Role::Subtle);
+                    }
+                },
             );
-            line(verb, 13, 1.4, Role::Muted);
-            if let Some(target) = target {
-                clipped_mono(target, verb == "Ran");
-            } else {
-                rustle::spacer(Modifier::new().weight(1.0));
-            }
-            detail();
-            if id.is_some() {
-                glyph(icons::chevron(open), 3.5, Role::Subtle);
-            }
+            rustle::animated_visibility(open, || {
+                rustle::column_arranged(
+                    Modifier::new().fill_max_width().padding_each(
+                        theme::sp(2),
+                        0.0,
+                        theme::sp(2),
+                        theme::sp(2),
+                    ),
+                    Arrangement::Start,
+                    Alignment::Start,
+                    body,
+                );
+            });
         },
+    );
+}
+
+/// Emits the dot that says how a tool got on: the accent while it runs, then green or red.
+fn status_dot(state: ToolState) {
+    let tone = match state {
+        ToolState::Running => Role::Accent,
+        ToolState::Done => Role::Success,
+        ToolState::Failed => Role::Danger,
+    };
+    rustle::spacer(
+        Modifier::new()
+            .size(theme::sp(1.5), theme::sp(1.5))
+            .background_rounded(theme::color(tone), Radius::Full.px()),
     );
 }
 
@@ -142,8 +229,9 @@ fn clipped_mono(content: &str, chip: bool) {
 
 /// Emits the mark of how a tool got on: a turning ring, or the glyph that is its kind.
 fn tool_mark(tool: &ToolUse) {
+    let tone = kind_tone(tool.kind);
     match tool.state {
-        ToolState::Running => spinner(3.5, Role::Muted),
+        ToolState::Running => spinner(3.5, tone),
         ToolState::Failed => glyph(phosphor::X, 3.5, Role::Danger),
         ToolState::Done => match tool.kind {
             ToolKind::Read | ToolKind::Edit => {
@@ -154,9 +242,9 @@ fn tool_mark(tool: &ToolUse) {
                     .unwrap_or_default();
                 file_icon(path, 4.0);
             }
-            ToolKind::Search => glyph(phosphor::MAGNIFYING_GLASS, 4.0, Role::Subtle),
-            ToolKind::Execute => glyph(phosphor::TERMINAL, 4.0, Role::Subtle),
-            ToolKind::Fetch | ToolKind::Other => glyph(phosphor::CHECK, 4.0, Role::Subtle),
+            ToolKind::Search => glyph(phosphor::MAGNIFYING_GLASS, 3.5, tone),
+            ToolKind::Execute => glyph(phosphor::TERMINAL, 3.5, tone),
+            ToolKind::Fetch | ToolKind::Other => glyph(phosphor::CHECK, 3.5, tone),
         },
     }
 }
@@ -218,7 +306,7 @@ fn detail_box(content: impl FnOnce()) {
         .build();
 }
 
-/// Emits one tool of the steps, folding out its detail only when it has a step `id` to fold it by.
+/// Emits one tool of the steps as a card, folding out its detail only when it has a step `id` to fold it by.
 #[track_caller]
 fn tool_line(tool: &ToolUse, root: &str, id: Option<Target>, open: bool) {
     let target = tool.target.as_deref().map(|target| relative(target, root));
@@ -232,53 +320,55 @@ fn tool_line(tool: &ToolUse, root: &str, id: Option<Target>, open: bool) {
         ToolKind::Execute => ("Ran", target),
         ToolKind::Fetch | ToolKind::Other => (tool.title.as_str(), None),
     };
-    let detail = || match tool.kind {
-        ToolKind::Edit => {
-            if let Some(diff) = &tool.diff {
-                let changes = changed_lines(diff);
-                let count = |wanted| changes.iter().filter(|line| line.kind == wanted).count();
-                Tally::new(count(Kind::Add), count(Kind::Remove))
-                    .size(11)
-                    .build();
+    let detail = || {
+        match tool.kind {
+            ToolKind::Edit => {
+                if let Some(diff) = &tool.diff {
+                    let changes = changed_lines(diff);
+                    let count = |wanted| changes.iter().filter(|line| line.kind == wanted).count();
+                    Tally::new(count(Kind::Add), count(Kind::Remove))
+                        .size(11)
+                        .build();
+                }
+            }
+            ToolKind::Execute => match (tool.seconds, tool.state) {
+                (Some(seconds), state) => {
+                    let (word, tone) = if state == ToolState::Failed {
+                        ("failed", Role::Danger)
+                    } else {
+                        ("passed", Role::Success)
+                    };
+                    line(format!("{word} · {}", elapsed(seconds)), 11, 1.4, tone);
+                }
+                (None, ToolState::Running) => line(
+                    format!("running · {}", elapsed(tool.started.elapsed().as_secs())),
+                    11,
+                    1.4,
+                    Role::Muted,
+                ),
+                (None, _) => {}
+            },
+            _ => {
+                if let Some(seconds) = tool.seconds.filter(|seconds| *seconds > 0) {
+                    line(elapsed(seconds), 11, 1.4, Role::Subtle);
+                }
             }
         }
-        ToolKind::Execute => match (tool.seconds, tool.state) {
-            (Some(seconds), state) => {
-                let (word, tone) = if state == ToolState::Failed {
-                    ("failed", Role::Danger)
-                } else {
-                    ("passed", Role::Success)
-                };
-                line(format!("{word} · {seconds}s"), 11, 1.4, tone);
-            }
-            (None, ToolState::Running) => line(
-                format!("running · {}", elapsed(tool.started.elapsed().as_secs())),
-                11,
-                1.4,
-                Role::Muted,
-            ),
-            (None, _) => {}
-        },
-        _ => {}
+        status_dot(tool.state);
     };
     let expandable = id.is_some() && has_detail(tool);
-    rustle::column_arranged(
-        Modifier::new().fill_max_width(),
-        Arrangement::Start,
-        Alignment::Start,
-        || {
-            step_line(
-                || tool_mark(tool),
-                verb,
-                shown,
-                detail,
-                id.filter(|_| expandable),
-                open,
-            );
-            if open {
-                tool_detail(tool);
-            }
+    step_card(
+        Heading {
+            tone: kind_tone(tool.kind),
+            verb,
+            target: shown,
+            id: id.filter(|_| expandable),
+            open: open && expandable,
+            live: tool.state == ToolState::Running,
         },
+        || tool_mark(tool),
+        detail,
+        || tool_detail(tool),
     );
 }
 
@@ -384,10 +474,8 @@ pub fn is_inside_card(all: &[Step], position: usize) -> bool {
     })
 }
 
-/// Emits the card of subagents: how many there are and how many are at work, then a row for each that folds out the tools it used, with a button that stops it while it is at work and can be stopped.
+/// Emits the card of subagents, a live tree: how many there are and how many are at work, then a row for each that says what it is doing now and folds out the tools it used, with a button that stops it while it is at work and can be stopped.
 ///
-/// `scroll` bounds the rows to 240 logical pixels and scrolls them independently as its
-/// first state says, handing the wheel to its second, the area around, at either end.
 /// `at` are the positions in `all`, the steps of the reply at `message`, of the tools that start them.
 #[track_caller]
 pub fn subagents(
@@ -396,7 +484,6 @@ pub fn subagents(
     message: usize,
     opened: &dyn Fn(usize) -> bool,
     root: &str,
-    scroll: Option<(&rustle::ScrollState, &rustle::ScrollState)>,
 ) {
     let agents: Vec<(usize, &ToolUse)> = at
         .iter()
@@ -415,20 +502,6 @@ pub fn subagents(
         (1, _) => "1 subagent · running".to_owned(),
         (count, working) => format!("{count} subagents · {working} running"),
     };
-    let rows = move |modifier: Modifier| {
-        rustle::column_arranged(
-            modifier.fill_max_width(),
-            Arrangement::Start,
-            Alignment::Start,
-            || {
-                for (position, tool) in agents {
-                    rustle::key(position, || {
-                        agent_row(all, message, opened, root, position, tool)
-                    });
-                }
-            },
-        );
-    };
     rustle::column_arranged(
         Modifier::new().fill_max_width().panel(Radius::Lg).clip(),
         Arrangement::Start,
@@ -438,34 +511,13 @@ pub fn subagents(
                 glyph(phosphor::GIT_FORK, 4.0, Role::Muted);
                 line(title, 13, 1.4, Role::Text);
             });
-            match scroll {
-                Some((own, parent)) => rows(
-                    Modifier::new()
-                        .fill_max_width()
-                        .height_in(0.0, sp(60))
-                        .scrollable_nested(
-                            &own.scrollable(),
-                            rustle::Axis::Vertical,
-                            &handing_on(parent),
-                        )
-                        .vertical_scroll(own),
-                ),
-                None => rows(Modifier::new()),
+            for (position, tool) in agents {
+                rustle::key(position, || {
+                    agent_row(all, message, opened, root, position, tool)
+                });
             }
         },
     );
-}
-
-/// The connection through which the subagents' list hands the scroll it has no room for to
-/// `parent`, the area around it, which scrolls by it as drawn, so a parent counting its
-/// offset from its end goes the same way the wheel turned.
-fn handing_on(parent: &rustle::ScrollState) -> rustle::NestedScrollConnection {
-    let parent = parent.clone();
-    rustle::NestedScrollConnection::new().on_post_scroll(move |_, available| {
-        let before = parent.offset();
-        parent.scroll_drawn_by(available);
-        (parent.offset() - before).abs() * available.signum()
-    })
 }
 
 /// Emits the row of the subagent started by `tool`, at `position` of `all`, the steps of the reply at `message`, folded out to the tools it used while `opened` says so.
@@ -482,17 +534,30 @@ fn agent_row(
     let open = opened(position);
     let id = Target::Chat(ChatEvent::Step { message, position });
     let described = tool.target.as_deref().unwrap_or(&tool.title);
+    let running = tool.state == ToolState::Running;
+    let now_using = used
+        .iter()
+        .rev()
+        .find(|used| used.state == ToolState::Running)
+        .or(used.last())
+        .filter(|_| running)
+        .map(|using| doing(using, root));
     rustle::column_arranged(
         Modifier::new().fill_max_width(),
         Arrangement::Start,
         Alignment::Start,
         || {
+            let shimmering = if running {
+                crate::motion::shimmer(theme::color(Role::Surface))
+            } else {
+                Modifier::new()
+            };
             Tile::new(id)
                 .height(10.0)
                 .gap(2.5)
                 .radius(Radius::Xs)
                 .inner(Modifier::new().padding_xy(theme::sp(3.5), 0.0))
-                .modifier(Modifier::new().fill_max_width())
+                .modifier(Modifier::new().fill_max_width().chain(shimmering))
                 .build_with(|| {
                     agent_mark(tool.state);
                     if tool.agent.as_deref() != Some("agent") {
@@ -528,25 +593,71 @@ fn agent_row(
                     }
                     glyph(icons::chevron(open), 3.5, Role::Subtle);
                 });
-            if open && !used.is_empty() {
-                rustle::column_arranged(
+            if let Some(using) = now_using {
+                rustle::row_arranged(
                     Modifier::new().fill_max_width().padding_each(
                         theme::sp(10),
                         0.0,
                         theme::sp(3.5),
-                        theme::sp(2),
+                        theme::sp(1.5),
                     ),
-                    Arrangement::SpacedBy(theme::sp(1)),
-                    Alignment::Start,
+                    Arrangement::SpacedBy(theme::sp(1.5)),
+                    Alignment::Center,
                     || {
-                        for tool in used {
-                            tool_line(tool, root, None, false);
-                        }
+                        glyph(phosphor::ARROW_ELBOW_DOWN_RIGHT, 3.0, Role::Subtle);
+                        clipped(&using, 12, Role::Subtle);
                     },
                 );
             }
+            rustle::animated_visibility(open && !used.is_empty(), || {
+                rustle::stack_with(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding_each(theme::sp(5.5), 0.0, 0.0, 0.0),
+                    || {
+                        rustle::vertical_divider(
+                            Modifier::new()
+                                .match_parent_size()
+                                .wrap_content_width(BoxAlignment::CenterStart, false),
+                            1.0,
+                            theme::color(Role::Border),
+                        );
+                        rustle::column_arranged(
+                            Modifier::new().fill_max_width().padding_each(
+                                theme::sp(4.5),
+                                0.0,
+                                theme::sp(3.5),
+                                theme::sp(2),
+                            ),
+                            Arrangement::SpacedBy(theme::sp(1)),
+                            Alignment::Start,
+                            || {
+                                for tool in &used {
+                                    tool_line(tool, root, None, false);
+                                }
+                            },
+                        );
+                    },
+                );
+            });
         },
     );
+}
+
+/// What `tool` is doing, in a few words, with its target shown relative to `root`: `Reading src/lib.rs`.
+fn doing(tool: &ToolUse, root: &str) -> String {
+    let target = tool.target.as_deref().map(|target| relative(target, root));
+    let verb = match tool.kind {
+        ToolKind::Read => "Reading",
+        ToolKind::Search => "Searching for",
+        ToolKind::Edit => "Editing",
+        ToolKind::Execute => "Running",
+        ToolKind::Fetch | ToolKind::Other => return tool.title.clone(),
+    };
+    match target {
+        Some(target) => format!("{verb} {target}"),
+        None => verb.to_owned(),
+    }
 }
 
 /// Emits the mark in front of a plan step: a filled check when done, a spinner while under way, an empty ring when not begun.
@@ -665,7 +776,7 @@ pub fn steps(
                 let flush = |agents: &mut Vec<usize>| {
                     if let Some(&first) = agents.first() {
                         rustle::key(("agents", first), || {
-                            subagents(all, agents, message, &opened, root, None)
+                            subagents(all, agents, message, &opened, root)
                         });
                         agents.clear();
                     }
@@ -690,43 +801,30 @@ pub fn steps(
                             flush(&mut agents);
                             let words = match thought.seconds {
                                 Some(seconds) => format!("Thought for {seconds}s"),
-                                None => "Thinking".to_owned(),
+                                None => "Thinking…".to_owned(),
                             };
                             rustle::key(position, || {
-                                rustle::column_arranged(
-                                    Modifier::new().fill_max_width(),
-                                    Arrangement::Start,
-                                    Alignment::Start,
+                                step_card(
+                                    Heading {
+                                        tone: Role::Accent,
+                                        verb: &words,
+                                        target: None,
+                                        id: Some(id),
+                                        open,
+                                        live: thought.seconds.is_none(),
+                                    },
+                                    || glyph(phosphor::SPARKLE, 3.5, Role::Accent),
+                                    || {},
                                     || {
-                                        step_line(
-                                            || glyph(phosphor::SPARKLE, 3.5, Role::Subtle),
-                                            &words,
-                                            None,
-                                            || {},
-                                            Some(id),
-                                            open,
+                                        rustle::basic_text(
+                                            Modifier::new(),
+                                            thought.text.clone(),
+                                            theme::text_style(12, 1.6)
+                                                .italic()
+                                                .color(theme::color(Role::Subtle))
+                                                .wrap(rustle::TextWrap::Word),
+                                            TextOverflow::Clip,
                                         );
-                                        if open {
-                                            rustle::column_arranged(
-                                                Modifier::new().padding_each(
-                                                    theme::sp(4),
-                                                    theme::sp(1),
-                                                    0.0,
-                                                    theme::sp(1),
-                                                ),
-                                                Arrangement::Start,
-                                                Alignment::Start,
-                                                || {
-                                                    wrapping(
-                                                        Modifier::new(),
-                                                        &thought.text,
-                                                        13,
-                                                        1.6,
-                                                        Role::Subtle,
-                                                    );
-                                                },
-                                            );
-                                        }
                                     },
                                 );
                             });

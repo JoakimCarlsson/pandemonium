@@ -33,7 +33,7 @@ use crate::steps::{question, steps};
 use crate::theme::{Radius, Role, sp};
 
 /// How wide the column holding the conversation is at most, in logical pixels.
-const COLUMN: f32 = 760.0;
+const COLUMN: f32 = 720.0;
 
 /// How many fold-outs one piece of a reply may have before the next piece's numbering begins.
 const FOLDS_PER_PIECE: usize = 100;
@@ -45,7 +45,7 @@ const GUTTER: f32 = 24.0;
 /// between blank lines one text, with a gap where a blank line was.
 #[track_caller]
 fn paragraph(content: &str, tone: Role, width: f32) {
-    let kind = theme::text_style(14, 1.57)
+    let kind = theme::text_style(14, 1.6)
         .color(theme::color(tone))
         .wrap(rustle::TextWrap::Word);
     let room = width.max(32.0);
@@ -255,6 +255,48 @@ fn side_note(side: &Side, content: &str, index: usize, width: f32) {
     );
 }
 
+/// How many steps the timeline of a turn shows at most, the latest ones.
+const TIMELINE_STEPS: usize = 48;
+
+/// Emits a thin bar of `steps` beside the summary line of a turn, one segment for each step
+/// the agent took itself, tinted by its kind and red where it failed, so a folded turn shows
+/// at a glance what it did.
+fn timeline(steps: &[crate::sample::Step]) {
+    use crate::sample::Step;
+    let tones: Vec<Role> = steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Tool(tool) if tool.parent.is_some() => None,
+            Step::Tool(tool) if tool.state == pm_harness::ToolState::Failed => Some(Role::Danger),
+            Step::Tool(tool) => Some(crate::steps::kind_tone(tool.kind)),
+            Step::Thought(_) => Some(Role::Subtle),
+            Step::Plan(_) => Some(Role::Success),
+        })
+        .collect();
+    let shown = &tones[tones.len().saturating_sub(TIMELINE_STEPS)..];
+    if shown.is_empty() {
+        return;
+    }
+    rustle::row_arranged(
+        Modifier::new()
+            .width(theme::sp(3) * shown.len().min(12) as f32)
+            .height(3.0)
+            .clip_rounded(Radius::Full.px()),
+        Arrangement::SpacedBy(1.0),
+        Alignment::Center,
+        || {
+            for tone in shown {
+                rustle::spacer(
+                    Modifier::new()
+                        .weight(1.0)
+                        .height(3.0)
+                        .background(crate::steps::tinted(*tone, 200)),
+                );
+            }
+        },
+    );
+}
+
 /// Emits the card of `exhibit`, which the agent showed as the one numbered `number` of the message at `index`, `width` logical pixels wide, with the buttons that open it in the browser pane and copy its source, and the one that installs or turns on the embedded browser while its picture waits for it.
 #[track_caller]
 fn exhibit_card(
@@ -305,10 +347,8 @@ fn agent_message(state: &WorkspaceState, session: &Session, index: usize, width:
         side_note(side, &message.text, index, width);
         return;
     }
-    let open = !message.steps.is_empty()
-        && message
-            .open
-            .unwrap_or(session.latest_steps() == Some(index));
+    let open =
+        !message.steps.is_empty() && message.open.unwrap_or(session.steps_open_unasked(index));
     let root = state.root_of(session);
     let root = root.to_string_lossy();
     let held = state.opened.clone();
@@ -348,9 +388,10 @@ fn agent_message(state: &WorkspaceState, session: &Session, index: usize, width:
                             1.4,
                             Role::Subtle,
                         );
+                        timeline(&message.steps[from..to]);
                     },
                 );
-                if open {
+                rustle::animated_visibility(open, || {
                     steps(
                         &message.steps,
                         from..to,
@@ -358,7 +399,7 @@ fn agent_message(state: &WorkspaceState, session: &Session, index: usize, width:
                         |position| page.is_some_and(|open| held.contains(&(open, index, position))),
                         &root,
                     );
-                }
+                });
             },
         );
     };
@@ -606,6 +647,7 @@ pub fn chat(state: &WorkspaceState, session: &Session, width: f32, above: f32) {
                                     || inquiry(draft, &state.figures, &state.preview_offer()),
                                 );
                             }
+                            new_messages_pill(state, session);
                             activity(state, session, text_width);
                             composer(
                                 state,
@@ -668,6 +710,39 @@ enum Entry {
     Working,
 }
 
+impl WorkspaceState {
+    /// Scrolls the conversation of the open session to the card of the subagents still at
+    /// work, in the latest reply that started any, so the one card shows them.
+    pub(crate) fn reveal_working_subagents(&mut self) {
+        let Some(session) = self.open() else {
+            return;
+        };
+        let Some(&(reply, _, _)) = session
+            .subagents()
+            .iter()
+            .rev()
+            .find(|(_, _, tool)| tool.is_working_agent())
+        else {
+            return;
+        };
+        let entries = entries(session);
+        if let Some(at) = entries
+            .iter()
+            .rev()
+            .position(|entry| *entry == Entry::Message(reply))
+        {
+            self.chat_list.scroll_to_item(at, rustle::ItemAlign::Start);
+        }
+    }
+
+    /// Scrolls the conversation of the open session back down to its newest entry, gliding
+    /// there as a fling that comes to rest at the end.
+    pub(crate) fn jump_to_latest(&mut self) {
+        let scroll = self.chat_list.scroll();
+        scroll.fling(-scroll.offset() * JUMP_PULL);
+    }
+}
+
 /// The entries of the conversation of `session`, from the top: its messages, then the
 /// request to trust its folder, the question the agent asks, or what it is doing while it works.
 fn entries(session: &Session) -> Vec<Entry> {
@@ -700,7 +775,7 @@ fn conversation(state: &WorkspaceState, session: &Session, modifier: Modifier, w
         crate::motion::sliding_rows(
             rustle::LazyContent::new()
                 .padding(theme::sp(8))
-                .spacing(sp(6))
+                .spacing(sp(8))
                 .reverse_layout(true),
         ),
         entries.len(),
@@ -741,27 +816,148 @@ fn entry(state: &WorkspaceState, session: &Session, entry: Entry, width: f32) {
     }
 }
 
-/// Emits the line saying what the agent of `session` is doing while it works.
+/// How far up from its newest entry the reader scrolls a conversation, in logical pixels,
+/// before the pill that brings them back shows.
+const SCROLLED_BACK: f32 = 240.0;
+
+/// How often how far the conversation is scrolled is looked at while its agent writes.
+const LOOK_BACK: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// The speed a jump to the newest entry starts with, per logical pixel it has to go, per
+/// second: a little more than a fling slowing at its pace needs, so it lands on the end.
+const JUMP_PULL: f32 = 4.0;
+
+/// Emits, while the agent of `session` or a subagent of it writes and the reader has scrolled
+/// up from it, a pill that brings the conversation back down to what is new; it fades in and out.
+#[track_caller]
+fn new_messages_pill(state: &WorkspaceState, session: &Session) {
+    let writing = session.status == Status::Working
+        || session
+            .subagents()
+            .iter()
+            .any(|(_, _, tool)| tool.is_working_agent());
+    let back = rustle::remember(|| false);
+    let seen = back.clone();
+    let scroll = state.chat_list.scroll().clone();
+    rustle::launched_effect(writing, move |scope| async move {
+        loop {
+            let now = writing && scroll.offset() > SCROLLED_BACK;
+            if seen.get() != now {
+                seen.set(now);
+            }
+            if !writing {
+                return;
+            }
+            scope.delay(LOOK_BACK).await;
+        }
+    });
+    rustle::animated_visibility(back.get(), || {
+        rustle::row_arranged(
+            Modifier::new()
+                .fill_max_width()
+                .padding_each(0.0, 0.0, 0.0, theme::sp(2)),
+            Arrangement::Center,
+            Alignment::Center,
+            || {
+                Button::new("New messages", Target::Chat(ChatEvent::JumpToLatest))
+                    .variant(Variant::Outline)
+                    .with_icon(phosphor::ARROW_DOWN)
+                    .round()
+                    .size(crate::size::Size::Xs)
+                    .build();
+            },
+        );
+    });
+}
+
+/// How long a reply must have shown nothing new before the line saying the agent works comes
+/// back under it.
+const QUIET_BEFORE_WORKING: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// How often a reply is looked at for having gone quiet.
+const QUIET_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Whether what the agent of `session` is doing already shows in its latest reply: a tool or
+/// subagent of it running, or a thought under way, whose card moves on its own.
+fn shows_its_work(session: &Session) -> bool {
+    use crate::sample::Step;
+    session.messages.last().is_some_and(|message| {
+        !message.from_user
+            && message.steps.iter().any(|step| match step {
+                Step::Tool(tool) => tool.state == pm_harness::ToolState::Running,
+                Step::Thought(thought) => thought.seconds.is_none(),
+                Step::Plan(_) => false,
+            })
+    })
+}
+
+/// Emits the line saying what the agent of `session` is doing while it works, a shimmer
+/// passing over its words, and its words fading from one to the next as they change. It
+/// shows only while nothing else does: at once while the reply has not begun or something
+/// stands in the way, never while a tool of the reply runs, and otherwise once the reply has
+/// been quiet, nothing being revealed, for [`QUIET_BEFORE_WORKING`]; it fades in and out.
 #[track_caller]
 fn working(session: &Session) {
-    let label = if session.out_of_reach {
-        "The server is out of reach. Waiting for the connection to come back…"
+    let (label, urgent) = if session.out_of_reach {
+        (
+            "The server is out of reach. Waiting for the connection to come back…".to_owned(),
+            true,
+        )
     } else if let Some(step) = &session.container {
-        step.as_str()
+        (step.clone(), true)
     } else if session.echoes > 0 {
-        "Sending prompt…"
+        ("Sending prompt…".to_owned(), true)
+    } else if session
+        .messages
+        .last()
+        .is_some_and(|message| message.from_user)
+    {
+        ("Thinking…".to_owned(), true)
     } else {
-        "Thinking…"
+        ("Working…".to_owned(), false)
     };
-    rustle::row_arranged(
-        Modifier::new(),
-        Arrangement::SpacedBy(theme::sp(2)),
-        Alignment::Center,
-        || {
-            status_icon(session.shown());
-            line(label, 13, 1.4, Role::Muted);
-        },
-    );
+    let busy = shows_its_work(session);
+    let shown = rustle::remember(|| urgent);
+    let seen = shown.clone();
+    rustle::launched_effect((urgent, busy), move |scope| async move {
+        let show = |now: bool| {
+            if seen.get() != now {
+                seen.set(now);
+            }
+        };
+        if urgent || busy {
+            show(urgent);
+            return;
+        }
+        let mut quiet = std::time::Duration::ZERO;
+        loop {
+            quiet = if crate::pacing::is_pacing() {
+                std::time::Duration::ZERO
+            } else {
+                quiet + QUIET_LOOK
+            };
+            show(quiet >= QUIET_BEFORE_WORKING);
+            scope.delay(QUIET_LOOK).await;
+        }
+    });
+    rustle::animated_visibility(shown.get(), || {
+        rustle::row_arranged(
+            Modifier::new(),
+            Arrangement::SpacedBy(theme::sp(2)),
+            Alignment::Center,
+            || {
+                status_icon(session.shown());
+                rustle::crossfade(label, |label| {
+                    rustle::row_arranged(
+                        crate::motion::shimmer(theme::color(Role::Background)),
+                        Arrangement::Start,
+                        Alignment::Center,
+                        || line(label.clone(), 13, 1.4, Role::Text),
+                    );
+                });
+            },
+        );
+    });
 }
 
 /// Everything outside a message that what it emits depends on, so a message is composed

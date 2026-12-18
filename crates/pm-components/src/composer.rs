@@ -611,12 +611,13 @@ pub fn attached_file(state: &WorkspaceState, path: &str, side: f32) {
         Arrangement::SpacedBy(theme::sp(2)),
         Alignment::Center,
         || {
-            if let Some(shown) = shown {
-                rustle::image(
+            match shown {
+                Some(shown) => rustle::image(
                     Modifier::new().width(side).height(side).clip(),
                     &shown,
                     rustle::ContentScale::Crop,
-                );
+                ),
+                None => crate::file_icon::file_icon(path, 4.0),
             }
             line(name, 12, 1.4, Role::Muted);
         },

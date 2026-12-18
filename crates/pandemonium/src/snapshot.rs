@@ -363,17 +363,15 @@ pub enum Shot {
     Background,
     /// The same conversation in a floating window, with its shadow cast into the transparent band around it.
     Floating,
-    /// The same conversation with the subagents above the prompt box open.
+    /// The same conversation scrolled to the card of its subagents at work, as the chip above the prompt box does.
     Agents,
     /// The same conversation with the commands left running above the prompt box open, each with the button that stops it.
     Shells,
-    /// The open panel of subagents with those at work announced by their agent, each with the button that stops it.
+    /// The card of subagents with those at work announced by their agent, each with the button that stops it.
     AgentsStoppable,
-    /// The open panel with dozens of expanded tool runs.
+    /// The card of subagents with dozens of expanded tool runs.
     AgentsExpanded,
-    /// The expanded panel scrolled to its last rows.
-    AgentsScrolled,
-    /// The open panel of subagents working in git worktrees of their own: one whose changes were applied, one still at work and one whose changes conflicted.
+    /// The card of subagents working in git worktrees of their own: one whose changes were applied, one still at work and one whose changes conflicted.
     AgentsWorktrees,
     /// A conversation whose agent is on a turn with prompts queued behind it and another being written.
     Queued,
@@ -4203,7 +4201,7 @@ impl Shot {
             Self::AgentsWorktrees => {
                 Screen::Workspace(live(Turn::Isolated).handle(Event::Chat(ChatEvent::SubagentsChip)))
             }
-            Self::AgentsExpanded | Self::AgentsScrolled => {
+            Self::AgentsExpanded => {
                 let mut state = live(Turn::Background);
                 let session = state.open_index().unwrap();
                 for index in 0..40 {
@@ -4223,9 +4221,6 @@ impl Shot {
                 let (reply, position, _) = state.sessions[session].subagents().into_iter()
                     .find(|(_, _, tool)| tool.id == "a1").unwrap();
                 state = state.handle(Event::Chat(ChatEvent::SubagentsChip)).handle(Event::Chat(ChatEvent::Step { message: reply, position }));
-                if matches!(self, Self::AgentsScrolled) {
-                    state.subagents_scroll.jump_to(10000.0);
-                }
                 Screen::Workspace(state)
             }
             Self::Usage => {

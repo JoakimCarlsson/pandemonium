@@ -80,8 +80,10 @@ pub enum ChatEvent {
     SessionSignIn,
     /// Opens the commands the agent left running above the prompt box.
     ShellsChip,
-    /// Opens the subagents the agent started above the prompt box.
+    /// Scrolls the conversation to the card of the subagents the agent started.
     SubagentsChip,
+    /// Scrolls the conversation back down to its newest entry, from the pill shown while the reader has scrolled up from what the agent writes.
+    JumpToLatest,
     /// Shows the conversation of the open session.
     TabChat,
     /// Trusts the project for good, for every session of its repository.

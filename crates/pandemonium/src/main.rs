@@ -296,7 +296,6 @@ fn main() {
             Some("shells") => Shot::Shells,
             Some("subagents-stoppable") => Shot::AgentsStoppable,
             Some("subagents-expanded") => Shot::AgentsExpanded,
-            Some("subagents-scrolled") => Shot::AgentsScrolled,
             Some("subagents-worktrees") => Shot::AgentsWorktrees,
             Some("queued") => Shot::Queued,
             Some("queued-long") => Shot::QueuedLong,

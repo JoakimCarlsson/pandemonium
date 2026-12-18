@@ -53,3 +53,59 @@ pub fn entering(content: impl FnOnce()) {
     };
     rustle::stack_with(modifier, content);
 }
+
+/// How long the band of a shimmer takes to sweep across what it covers once.
+const SHIMMER: std::time::Duration = std::time::Duration::from_millis(1600);
+
+/// How wide the band of a shimmer is, as a share of what it covers.
+const SHIMMER_BAND: f32 = 0.35;
+
+/// A modifier that dims the area with `veil`, the colour behind it, all but a soft band of
+/// light that sweeps across it over and over, so its words glint as the band passes: the
+/// look of something still under way. The band's place is read while drawing, so it moves
+/// without composing again; with motion off the area is drawn as is.
+#[track_caller]
+pub fn shimmer(veil: rustle::Color) -> Modifier {
+    if !LOCAL_MOTION.current() {
+        return Modifier::new();
+    }
+    let sweep = rustle::remember_infinite_transition().animate_float(
+        -SHIMMER_BAND,
+        1.0 + SHIMMER_BAND,
+        rustle::infinite_repeatable(
+            rustle::AnimationSpec::Tween {
+                duration: SHIMMER,
+                easing: rustle::Easing::Linear,
+            },
+            rustle::RepeatMode::Restart,
+        ),
+    );
+    let clear = rustle::Color { a: 0, ..veil };
+    let veil = rustle::Color { a: 120, ..veil };
+    Modifier::new().draw_with_content(move |canvas| {
+        canvas.draw_content();
+        let (across, down) = (canvas.width(), canvas.height());
+        let half = across * SHIMMER_BAND / 2.0;
+        let middle = sweep.get() * across;
+        let stretches = [
+            (f32::NEG_INFINITY, middle - half, veil, veil),
+            (middle - half, middle, veil, clear),
+            (middle, middle + half, clear, veil),
+            (middle + half, f32::INFINITY, veil, veil),
+        ];
+        for (start, end, from, to) in stretches {
+            let (left, right) = (start.max(0.0), end.min(across));
+            if right <= left {
+                continue;
+            }
+            let at = |x: f32| {
+                if from == to || half <= 0.0 {
+                    from
+                } else {
+                    rustle::lerp(from, to, (x - start) / half)
+                }
+            };
+            canvas.gradient(left, 0.0, right - left, down, 0.0, at(left), at(right), 0.0);
+        }
+    })
+}

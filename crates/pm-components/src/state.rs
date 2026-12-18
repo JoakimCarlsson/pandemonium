@@ -1451,8 +1451,6 @@ pub enum Activity {
     Plan,
     /// The questions waiting for an answer.
     Approvals,
-    /// The subagents the agent started.
-    Subagents,
     /// The commands the agent left running.
     Shells,
 }
@@ -1581,8 +1579,6 @@ pub struct WorkspaceState {
     pub plan_open: bool,
     /// How far down the plan panel is scrolled, in logical pixels.
     pub plan_scroll: rustle::ScrollState,
-    /// How far down the subagent panel rows are scrolled, in logical pixels.
-    pub subagents_scroll: rustle::ScrollState,
     /// How far down a project's overview is scrolled, in logical pixels.
     pub overview_scroll: rustle::ScrollState,
     /// Whether the terminal is open.
@@ -2751,9 +2747,9 @@ impl WorkspaceState {
         let Some(session) = self.sessions.get_mut(open) else {
             return;
         };
-        let latest = session.latest_steps();
+        let unasked = session.steps_open_unasked(index);
         if let Some(message) = session.messages.get_mut(index) {
-            message.open = Some(!message.open.unwrap_or(latest == Some(index)));
+            message.open = Some(!message.open.unwrap_or(unasked));
         }
     }
 
@@ -3842,9 +3838,9 @@ mod tests {
         assert!(!state.closed_folders.contains(&key));
     }
 
-    /// Pressing the stop button of a subagent at work asks its server to stop that one, takes the button away, and leaves the panel of subagents open.
+    /// Pressing the stop button of a subagent at work asks its server to stop that one and takes the button away.
     #[test]
-    fn stopping_a_subagent_asks_the_server_and_keeps_the_panel() {
+    fn stopping_a_subagent_asks_the_server() {
         let mut state = WorkspaceState::new(&[]).with_project("/work/app");
         state.sessions.push(Session::started("Test", 0, "Hello"));
         let open = state.sessions.len() - 1;
@@ -3873,7 +3869,6 @@ mod tests {
             spent: None,
         }));
         let (reply, position, _) = state.sessions[open].subagents()[0];
-        state.activity = Some(Activity::Subagents);
         state.take_outbox();
 
         let button = Target::Chat(ChatEvent::SubagentStop {
@@ -3882,7 +3877,6 @@ mod tests {
         });
         let mut state = state.handle(Event::pressing(button));
 
-        assert_eq!(state.activity, Some(Activity::Subagents));
         assert!(state.take_outbox().iter().any(|outgoing| matches!(
             outgoing,
             Outgoing::StopSubagent { session, subagent } if *session == open && subagent == "t1"

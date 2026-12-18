@@ -795,8 +795,9 @@ impl WorkspaceState {
             self.activity =
                 (self.activity != Some(Activity::Approvals)).then_some(Activity::Approvals);
         } else if id == Target::Chat(ChatEvent::SubagentsChip) {
-            self.activity =
-                (self.activity != Some(Activity::Subagents)).then_some(Activity::Subagents);
+            self.reveal_working_subagents();
+        } else if id == Target::Chat(ChatEvent::JumpToLatest) {
+            self.jump_to_latest();
         } else if id == Target::Chat(ChatEvent::ShellsChip) {
             self.activity = (self.activity != Some(Activity::Shells)).then_some(Activity::Shells);
         } else if let Target::Composer(ComposerEvent::SettingChip(index)) = id

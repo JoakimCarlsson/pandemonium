@@ -792,11 +792,27 @@ impl Session {
             .count() as u64
     }
 
-    /// The position of the latest reply that has steps, which is the one whose steps show unasked.
+    /// The position of the latest reply that has steps.
     pub fn latest_steps(&self) -> Option<usize> {
         self.messages
             .iter()
             .rposition(|message| !message.steps.is_empty())
+    }
+
+    /// Whether the steps of the reply at `index` show unasked: those of the latest reply with
+    /// steps, in the turn under way, while the agent works on it or subagents it started are
+    /// still at work; a finished turn, or one the reader has written past, folds to its
+    /// summary line.
+    pub fn steps_open_unasked(&self, index: usize) -> bool {
+        self.latest_steps() == Some(index)
+            && !self.messages[index + 1..]
+                .iter()
+                .any(|message| message.from_user)
+            && (self.status == Status::Working
+                || self.messages[index]
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step, Step::Tool(tool) if tool.is_working_agent())))
     }
 
     /// The tools of every reply that start subagents, oldest first, each with the position of its reply and of its step.
