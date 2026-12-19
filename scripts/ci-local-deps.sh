@@ -15,6 +15,12 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 parent="$(dirname "$root")"
 
+# Print a path in the form cargo reads: Windows form under Git Bash, unchanged elsewhere.
+# Arguments: the path.
+native_path() {
+  if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi
+}
+
 # Print the patch table of one sibling repository, cloning it when missing.
 # Arguments: the repository name.
 patch_table() {
@@ -24,7 +30,7 @@ patch_table() {
   for crate in "$dir"/crates/*/; do
     crate="${crate%/}"
     if [ -f "$crate/Cargo.toml" ]; then
-      echo "$(basename "$crate") = { path = \"$crate\" }"
+      echo "$(basename "$crate") = { path = \"$(native_path "$crate")\" }"
     fi
   done
 }
