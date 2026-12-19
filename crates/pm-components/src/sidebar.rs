@@ -528,6 +528,12 @@ pub fn sidebar(view: &SidebarState) {
                         Target::Settings(SettingsEvent::Extensions),
                         view.page == Page::Extensions,
                     );
+                    entry(
+                        phosphor::CHART_LINE_UP,
+                        "Traces",
+                        Target::Sidebar(SidebarEvent::Traces),
+                        view.page == Page::Traces,
+                    );
                 },
             );
             let items = items(view);

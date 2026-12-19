@@ -109,6 +109,7 @@ pub fn workspace(state: &WorkspaceState, width: f32, height: f32) {
                                         history::history(&view);
                                     });
                                 }
+                                Page::Traces => pm_components::traces::page(state),
                                 Page::Extensions => {
                                     let view =
                                         pm_components::extensions::ExtensionsState::of(state);

@@ -534,6 +534,26 @@ fn agent_message(state: &WorkspaceState, session: &Session, index: usize, width:
                     ChatEvent::Fork(index),
                     writing,
                 ));
+                actions.push((
+                    if message.rated == Some(true) {
+                        phosphor::fill::THUMBS_UP
+                    } else {
+                        phosphor::THUMBS_UP
+                    },
+                    "Good reply",
+                    ChatEvent::Rate(index, true),
+                    writing,
+                ));
+                actions.push((
+                    if message.rated == Some(false) {
+                        phosphor::fill::THUMBS_DOWN
+                    } else {
+                        phosphor::THUMBS_DOWN
+                    },
+                    "Bad reply",
+                    ChatEvent::Rate(index, false),
+                    writing,
+                ));
             }
             if !actions.is_empty() {
                 message_actions(

@@ -23,6 +23,7 @@ mod fetch;
 mod folders;
 mod handler;
 mod handoff;
+mod insights;
 mod languages;
 mod ledger;
 mod library;
@@ -40,6 +41,7 @@ mod session_tools;
 mod sessions;
 mod tasks;
 mod terminals;
+mod traces;
 mod trust;
 mod uploads;
 

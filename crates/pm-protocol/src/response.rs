@@ -657,6 +657,28 @@ pub enum Response {
         /// The files, in the order they go into the report.
         files: Vec<crate::DiagnosticFile>,
     },
+    /// How the sessions of a project went, after an `insights`.
+    Insights {
+        /// What was found.
+        report: crate::InsightsReport,
+    },
+    /// The sessions whose traces the server keeps, after a `trace_sessions`.
+    TraceSessions {
+        /// The sessions, the last active first.
+        sessions: Vec<crate::TraceSession>,
+    },
+    /// The spans of one session's trace, after a `trace_spans`.
+    TraceSpans {
+        /// The session's number.
+        session: u64,
+        /// Its spans, in the order they ended.
+        spans: Vec<crate::TraceSpan>,
+    },
+    /// Traces as one file of JSON lines, after an `export_traces`.
+    ExportedTraces {
+        /// The lines: each a span, with the number of its session as `session`.
+        text: String,
+    },
 }
 
 #[cfg(test)]

@@ -269,6 +269,12 @@ pub enum Shot {
     BrowserReader,
     /// The overview of a project.
     Overview,
+    /// The overview of a project with what its sessions' insights found.
+    Insights,
+    /// The traces page with every session's insights and one session's turns as waterfalls.
+    Traces,
+    /// The top of the traces page: how good crab's turns were, in all and by version, model and mode.
+    TracesQuality,
     /// The sidebar with the submodules of a project under it, a session working in one, and work being started in another.
     Submodules,
     /// A folded change opened from the project Changes list.
@@ -2642,6 +2648,341 @@ fn editing() -> WorkspaceState {
     )
 }
 
+/// How good the turns of many sessions were: accepted shares by crab version, model and mode, the kinds of failure and a few turns that went wrong.
+fn sample_quality() -> pm_protocol::TurnQuality {
+    let counts =
+        |turns: u32, accepted: u32, cost: u64, failed_tools: u32| pm_protocol::QualityCounts {
+            turns,
+            accepted,
+            failed: turns / 20,
+            corrected: (turns - accepted) / 2,
+            reverted: (turns - accepted) / 4,
+            retried: (turns - accepted) / 8,
+            rated_good: accepted / 10,
+            rated_bad: (turns - accepted) / 10,
+            tool_calls: turns * 8,
+            failed_tools,
+            cost,
+            millis: u64::from(turns) * 45_000,
+        };
+    let group = |dimension: &str, value: &str, counts| pm_protocol::QualityGroup {
+        dimension: dimension.to_owned(),
+        value: value.to_owned(),
+        counts,
+    };
+    let class = |class: &str, turns: u32, sessions: u32| pm_protocol::FailureClass {
+        class: class.to_owned(),
+        turns,
+        sessions,
+    };
+    let bad = |session: u64, title: &str, prompt: &str, why: &[&str], note: Option<&str>| {
+        pm_protocol::BadTurn {
+            session,
+            title: title.to_owned(),
+            turn: format!("t-{session}"),
+            prompt: prompt.to_owned(),
+            why: why.iter().map(|why| (*why).to_owned()).collect(),
+            note: note.map(str::to_owned),
+            correction: (why[0] == "corrected")
+                .then(|| "No, the tag goes on main, not on the release branch.".to_owned()),
+            reply: Some(
+                "Bumped the version to 0.7.0-beta.2 and tagged the release branch.".to_owned(),
+            ),
+            ended: 0,
+            cost: 420_000,
+        }
+    };
+    pm_protocol::TurnQuality {
+        turns: counts(589, 471, 83_420_000, 119),
+        groups: vec![
+            group("version", "0.1.12", counts(212, 186, 26_100_000, 31)),
+            group("version", "0.1.11", counts(377, 285, 57_320_000, 88)),
+            group(
+                "model",
+                "claude-sonnet-5-5",
+                counts(401, 330, 49_900_000, 71),
+            ),
+            group("model", "claude-opus-5-5", counts(120, 103, 30_200_000, 19)),
+            group("model", "gpt-6.2-sol", counts(68, 38, 3_320_000, 29)),
+            group("mode", "asking", counts(301, 250, 40_000_000, 52)),
+            group("mode", "yolo", counts(288, 221, 43_420_000, 67)),
+        ],
+        failure_classes: vec![
+            class("corrected", 59, 21),
+            class("tests_failing", 31, 14),
+            class("looped", 17, 9),
+            class("reverted", 15, 8),
+            class("provider_error", 9, 6),
+            class("context_overflow", 4, 3),
+        ],
+        bad_turns: vec![
+            bad(
+                41,
+                "Restore sessions from checkpoints",
+                "Run the tests again and fix what fails",
+                &["tests_failing", "reverted"],
+                None,
+            ),
+            bad(
+                38,
+                "Fix worktree cleanup",
+                "Remove the worktree when the session closes",
+                &["looped"],
+                Some("kept editing the wrong file"),
+            ),
+            bad(
+                36,
+                "Release v0.7.0-beta.2",
+                "Bump the version and tag the release",
+                &["corrected"],
+                None,
+            ),
+        ],
+    }
+}
+
+/// A report of how many sessions went: figures, the tools used, a finding of each severity and the costliest sessions.
+fn sample_report() -> pm_protocol::InsightsReport {
+    let seen = |session: u64, title: &str, count: u32| pm_protocol::FindingSession {
+        session,
+        title: title.to_owned(),
+        count,
+    };
+    let kind = |kind: &str, calls: u32, failed: u32| pm_protocol::KindTally {
+        kind: kind.to_owned(),
+        calls,
+        failed,
+        millis: u64::from(calls) * 900,
+    };
+    pm_protocol::InsightsReport {
+        sessions: 47,
+        turns: 589,
+        tools: 4433,
+        failed: 119,
+        cost: Some(83_420_000),
+        failed_turns: 31,
+        requests: 4120,
+        failed_requests: 52,
+        model_millis: 4120 * 6_300,
+        tool_millis: 3_990_000,
+        compactions: 14,
+        permission_asks: 212,
+        permission_denied: 9,
+        reverted_turns: 6,
+        test_runs: 388,
+        test_failures: 97,
+        slowest: Vec::new(),
+        quality: sample_quality(),
+        kinds: vec![
+            kind("execute", 1317, 26),
+            kind("read", 964, 6),
+            kind("edit", 927, 42),
+            kind("other", 851, 41),
+            kind("search", 360, 4),
+        ],
+        findings: vec![
+            pm_protocol::Finding {
+                kind: "failing_command".to_owned(),
+                severity: 3,
+                title: "`cargo test` failed 14 times in 6 sessions".to_owned(),
+                detail: "error: linker `cc` not found".to_owned(),
+                sessions: vec![
+                    seen(41, "Restore sessions from checkpoints", 4),
+                    seen(38, "Fix worktree cleanup", 3),
+                ],
+                prompt: "Agents keep failing to run `cargo test`.".to_owned(),
+            },
+            pm_protocol::Finding {
+                kind: "repeated_prompt".to_owned(),
+                severity: 2,
+                title: "You typed the same instruction in 4 sessions".to_owned(),
+                detail: "Always run make lint before you say you are done with a change".to_owned(),
+                sessions: vec![seen(44, "Improve editor typing", 1), seen(40, "Release v0.7.0-beta.2", 1)],
+                prompt: "Make this a rule.".to_owned(),
+            },
+            pm_protocol::Finding {
+                kind: "retries".to_owned(),
+                severity: 1,
+                title: "Edits of `src/session.rs` failed 3 or more times in one turn, in 1 session".to_owned(),
+                detail: "Failing at one step again and again usually means the agent is missing a fact about the project.".to_owned(),
+                sessions: vec![seen(39, "Add automatic session titles", 1)],
+                prompt: "Find out why.".to_owned(),
+            },
+        ],
+        costly: vec![
+            pm_protocol::SessionCost {
+                session: 41,
+                title: "Restore sessions from checkpoints".to_owned(),
+                cost: 12_310_000,
+                turns: 34,
+            },
+            pm_protocol::SessionCost {
+                session: 38,
+                title: "Fix worktree cleanup".to_owned(),
+                cost: 7_900_000,
+                turns: 21,
+            },
+        ],
+    }
+}
+
+/// The overview of the first project with the insights of its sessions.
+fn insights() -> WorkspaceState {
+    overview().with_insights(0, Ok(sample_report()))
+}
+
+/// The traces page with the insights over every session, three sessions with traces, and the
+/// first picked: two turns, one of which failed, each a waterfall of requests and calls.
+fn traces() -> WorkspaceState {
+    use pm_components::areas::SidebarEvent;
+    let session = |session: u64, title: &str, turns: u32, failed: u32, ended: u64| {
+        pm_protocol::TraceSession {
+            session,
+            title: title.to_owned(),
+            repository: "/home/me/pandemonium".to_owned(),
+            turns,
+            spans: turns * 9,
+            failed,
+            cost: Some(u64::from(turns) * 180_000),
+            started: 0,
+            ended,
+            bytes: u64::from(turns) * 4_200,
+        }
+    };
+    let now = pm_components::age::now();
+    let sessions = vec![
+        session(41, "Restore sessions from checkpoints", 34, 6, now - 60_000),
+        session(38, "Fix worktree cleanup", 21, 2, now - 3_600_000),
+        session(36, "Release v0.7.0-beta.2", 8, 0, now - 86_400_000 * 2),
+    ];
+    let base: u64 = 1_765_000_000_000_000_000;
+    let ms = 1_000_000;
+    let span = |trace: &str,
+                id: &str,
+                parent: Option<&str>,
+                operation: &str,
+                from: u64,
+                to: u64,
+                failed: bool,
+                attributes: &str| {
+        pm_protocol::TraceSpan {
+            trace_id: trace.to_owned(),
+            span_id: id.to_owned(),
+            parent: parent.map(str::to_owned),
+            name: operation.to_owned(),
+            operation: operation.to_owned(),
+            start: base + from * ms,
+            end: base + to * ms,
+            failed,
+            message: failed.then(|| "exit code: 101".to_owned()),
+            attributes: attributes.to_owned(),
+        }
+    };
+    let chat = r#"{"gen_ai.request.model":"claude-sonnet-5-5","gen_ai.usage.output_tokens":412}"#;
+    let spans = vec![
+        span("a", "a1", Some("a0"), "chat", 0, 3_100, false, chat),
+        span(
+            "a",
+            "a2",
+            Some("a0"),
+            "execute_tool",
+            3_150,
+            3_400,
+            false,
+            r#"{"gen_ai.tool.name":"read","crab.tool.target":"src/session.rs"}"#,
+        ),
+        span(
+            "a",
+            "a3",
+            Some("a0"),
+            "execute_tool",
+            3_420,
+            3_600,
+            false,
+            r#"{"gen_ai.tool.name":"grep","crab.tool.target":"fn restore"}"#,
+        ),
+        span("a", "a4", Some("a0"), "chat", 3_650, 7_900, false, chat),
+        span(
+            "a",
+            "a5",
+            Some("a0"),
+            "execute_tool",
+            7_950,
+            8_300,
+            false,
+            r#"{"gen_ai.tool.name":"edit","crab.tool.target":"src/session.rs"}"#,
+        ),
+        span(
+            "a",
+            "a6",
+            Some("a0"),
+            "execute_tool",
+            8_350,
+            19_800,
+            true,
+            r#"{"gen_ai.tool.name":"bash","crab.tool.target":"cargo test -p pm-server"}"#,
+        ),
+        span("a", "a7", Some("a0"), "chat", 19_850, 22_000, false, chat),
+        span(
+            "a",
+            "a0",
+            None,
+            "invoke_agent",
+            0,
+            22_100,
+            false,
+            r#"{"crab.turn.id":"t-1","crab.turn.outcome":"done","crab.prompt.text":"Restore a session from its last checkpoint when the server restarts"}"#,
+        ),
+        span("b", "b1", Some("b0"), "chat", 30_000, 32_500, false, chat),
+        span(
+            "b",
+            "b2",
+            Some("b0"),
+            "permission",
+            32_550,
+            36_000,
+            false,
+            r#"{"crab.permission.tool":"bash","crab.permission.decision":"allow_once"}"#,
+        ),
+        span(
+            "b",
+            "b3",
+            Some("b0"),
+            "execute_tool",
+            36_050,
+            41_000,
+            true,
+            r#"{"gen_ai.tool.name":"bash","crab.tool.target":"cargo test"}"#,
+        ),
+        span(
+            "b",
+            "b0",
+            None,
+            "invoke_agent",
+            30_000,
+            41_200,
+            true,
+            r#"{"crab.turn.id":"t-2","crab.turn.outcome":"failed","crab.prompt.text":"Run the tests again and fix what fails"}"#,
+        ),
+        span(
+            "o",
+            "o1",
+            None,
+            "turn_outcome",
+            50_000,
+            50_000,
+            false,
+            r#"{"crab.turn.id":"t-2","crab.outcome":"undone"}"#,
+        ),
+    ];
+    workspace_sample()
+        .handle(Event::Sidebar(SidebarEvent::Traces))
+        .with_trace_sessions(Ok(sessions))
+        .with_all_insights(Ok(sample_report()))
+        .handle(Event::Sidebar(SidebarEvent::TraceSession(0)))
+        .with_trace_spans(41, spans)
+}
+
 /// The overview of the first project: its sessions, its own folder on a branch ahead of what it follows with a change, and its latest commits.
 fn overview() -> WorkspaceState {
     let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::Project(0)));
@@ -3751,6 +4092,17 @@ impl Shot {
                 Screen::Workspace(state)
             }
             Self::Overview => Screen::Workspace(overview()),
+            Self::Insights => {
+                let state = insights();
+                state.overview_scroll.jump_to(260.0);
+                Screen::Workspace(state)
+            }
+            Self::TracesQuality => Screen::Workspace(traces()),
+            Self::Traces => {
+                let state = traces();
+                state.traces_scroll.jump_to(560.0);
+                Screen::Workspace(state)
+            }
             Self::Submodules => Screen::Workspace(submodules()),
             Self::OverviewDiff => {
                 let mut state = overview();

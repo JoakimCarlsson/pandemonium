@@ -8,6 +8,7 @@ mod debug;
 mod diagnostics;
 mod extensions;
 mod history;
+mod insights;
 mod machine;
 mod message;
 mod release;
@@ -15,6 +16,7 @@ mod request;
 mod response;
 mod sites;
 mod task;
+mod traces;
 mod usage;
 
 pub use address::{
@@ -30,6 +32,10 @@ pub use extensions::{
     ExtensionInfo, ExtensionTheme, GrammarBundle, GrammarMore,
 };
 pub use history::{ConflictFiles, LocalVersion};
+pub use insights::{
+    BadTurn, FailureClass, Finding, FindingSession, InsightsReport, KindTally, QualityCounts,
+    QualityGroup, SessionCost, SlowCall, TurnQuality,
+};
 pub use machine::{
     AgentPreferences, BUDGET_OFF, ExtensionPreferences, FETCH_MINUTES, GitPreferences,
     HISTORY_DAYS, HISTORY_MEGABYTES, HistoryPreferences, LanguagePreferences, MachineSettings,
@@ -58,6 +64,7 @@ pub use sites::{
     zoom_percent,
 };
 pub use task::{RunnableTask, ToolchainInfo};
+pub use traces::{TraceSession, TraceSpan};
 pub use usage::{UsageDay, UsageModel, UsageReport, UsageSession, UsageTotals};
 
 /// The version of the protocol this build speaks; clients and servers refuse each other when they differ.

@@ -303,6 +303,8 @@ pub struct Message {
     pub exhibits: Vec<(usize, pm_harness::Exhibit)>,
     /// Whether the steps are shown, when the reader has chosen; otherwise only the latest turn's are.
     pub open: Option<bool>,
+    /// What the reader thought of the reply, once they rated it: good when true.
+    pub rated: Option<bool>,
     /// How many steps the reply had when its text last grew, to tell when new words follow a step.
     pub said_after: usize,
     /// The pieces of the text as the agent said them, each with how many steps came before it

@@ -200,3 +200,71 @@ fn a_chat_works_in_a_scratch_folder_of_its_own() {
     forget(CHAT);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// A client rating a reply over a real connection gets `done`, and the session's trace then
+/// holds a `rated_bad` outcome for the turn the harness saved, with the reader's note.
+#[test]
+fn a_rated_reply_lands_in_the_sessions_trace() {
+    const RATED: u64 = 4_000_000_301;
+    let (repository, worktree) = repository_with_worktree("rate-turn-test");
+    let core = Core::new();
+    let mut session = session_in(&repository, &worktree);
+    session.log.push((
+        1,
+        pm_harness::Event::Prompted {
+            text: "fix the build".to_owned(),
+            files: Vec::new(),
+            checkpoint: false,
+            turn: 7,
+            saved: Some("t-7".to_owned()),
+        },
+    ));
+    core.sessions
+        .lock()
+        .expect("sessions")
+        .insert(RATED, session);
+    let folder = crate::sessions::history_folder(RATED).expect("folder");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = listener.local_addr().expect("address").to_string();
+    let serving = core.clone();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accepted");
+        crate::connection::serve(&serving, stream, "token");
+    });
+    let client = pm_client::Client::connect(
+        pm_protocol::Target {
+            address,
+            token: "token".to_owned(),
+        },
+        Arc::new(|| {}),
+    );
+    let id = client.request(Request::RateTurn {
+        session: RATED,
+        turn: 0,
+        good: false,
+        note: Some("broke the tests".to_owned()),
+    });
+    let started = std::time::Instant::now();
+    let answer = 'waiting: loop {
+        for item in client.incoming() {
+            if let pm_client::Incoming::Response { id: held, response } = item
+                && held == id
+            {
+                break 'waiting response;
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(matches!(answer, Response::Done), "{answer:?}");
+    let spans = omc_trace::read(&crate::insights::trace_file(RATED).expect("trace"));
+    let rated = spans
+        .iter()
+        .find(|span| span.text("crab.outcome") == Some("rated_bad"))
+        .expect("a rated_bad outcome");
+    assert_eq!(rated.text("crab.turn.id"), Some("t-7"));
+    assert_eq!(rated.text("crab.feedback.note"), Some("broke the tests"));
+    forget(RATED);
+    let _ = std::fs::remove_dir_all(repository.parent().expect("parent"));
+}

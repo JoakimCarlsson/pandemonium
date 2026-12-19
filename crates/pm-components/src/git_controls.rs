@@ -285,7 +285,7 @@ impl WorkspaceState {
                 .sessions
                 .iter()
                 .position(|session| session.home && session.project == Some(project)),
-            Page::Chat | Page::History | Page::Extensions => None,
+            Page::Chat | Page::History | Page::Extensions | Page::Traces => None,
         }
     }
 

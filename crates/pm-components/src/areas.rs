@@ -30,6 +30,24 @@ pub enum SidebarEvent {
     Session(usize),
     /// The button starting a session in a project, by the project's place.
     NewIn(usize),
+    /// Starts work in the project of the overview asking an agent to fix the finding of its insights at this position.
+    InsightFix(usize),
+    /// Asks again how the sessions of the project of the overview went.
+    InsightsRefresh,
+    /// Shows the traces page: what crab recorded of every session.
+    Traces,
+    /// Reads the traces, and the insights over them, again.
+    TracesRefresh,
+    /// Picks the session at this row of the traces page.
+    TraceSession(usize),
+    /// Exports every trace when true, the picked session's otherwise.
+    TraceExport(bool),
+    /// Deletes every trace when true, the picked session's otherwise, once pressed twice.
+    TraceDelete(bool),
+    /// Starts a chat asking an agent to fix the finding at this position of the insights over every session.
+    TraceInsightFix(usize),
+    /// Opens the trace of the session of the bad turn at this position of the traces page.
+    TraceBadTurn(usize),
     /// The header of a project in the sidebar, by the project's place.
     Project(usize),
     /// A row starting a session in a submodule, by its place among the submodule rows.
@@ -110,6 +128,8 @@ pub enum ChatEvent {
     Copy(usize),
     /// The button branching a new session from a reply, by the message's place.
     Fork(usize),
+    /// The buttons rating a reply, by the message's place: good when true.
+    Rate(usize, bool),
     /// The heading folding the steps of a turn away or showing them, by the message's place.
     Turn(usize),
     /// A step of a reply, by the message's place and the step's place in it.

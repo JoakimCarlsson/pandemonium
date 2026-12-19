@@ -341,7 +341,7 @@ impl WorkspaceState {
     /// The machine of the project or the chat the reader is in when it is not this one.
     pub(crate) fn current_project_host(&self) -> Option<String> {
         match self.page {
-            Page::History | Page::Extensions => self.projects.first()?.host(),
+            Page::History | Page::Extensions | Page::Traces => self.projects.first()?.host(),
             _ => self.shown_machine(),
         }
     }

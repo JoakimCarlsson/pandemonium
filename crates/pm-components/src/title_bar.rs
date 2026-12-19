@@ -384,6 +384,7 @@ fn whereabouts(state: &WorkspaceState) -> String {
         Page::Project(index) => project(index),
         Page::History => Some("History".to_owned()),
         Page::Extensions => Some("Extensions".to_owned()),
+        Page::Traces => Some("Traces".to_owned()),
     };
     named.unwrap_or_else(|| "Search commands".to_owned())
 }
