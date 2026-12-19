@@ -780,6 +780,14 @@ pub enum Request {
         /// How many bytes of its output the client has.
         after: u64,
     },
+    /// Pins a shell so that closing the session it belongs to, or removing the folder it runs in, leaves it running, or unpins it.
+    PinTerminal {
+        /// The shell.
+        terminal: u64,
+        /// The folder of the project the window keeps the pinned shell with; nothing unpins it.
+        #[serde(default)]
+        project: Option<String>,
+    },
     /// Every shell the server holds.
     Terminals,
     /// What a folder can be built, tested and run with: the tasks its manifests imply and those it writes in its own file.

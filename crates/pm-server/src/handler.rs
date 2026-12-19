@@ -452,7 +452,7 @@ pub(crate) fn start_seated(
     }
 }
 
-/// Stops the agent of session `number` and waits for it to exit, notes the end of the commands it left running, ends the shells that belong to it and those that work in its worktree, removes the worktree it made when no other open session works in it, deletes the branch it made there when nothing would be lost, and marks it closed.
+/// Stops the agent of session `number` and waits for it to exit, notes the end of the commands it left running, ends the shells that belong to it and those that work in its worktree except those pinned, removes the worktree it made when no other open session works in it, deletes the branch it made there when nothing would be lost, and marks it closed.
 ///
 /// A worktree with changes that are not committed is kept and the request answered with `Uncommitted`, unless `discard` is set. The scratch folder of a chat is kept, so that the chat can be opened again, unless `discard` is set: then the shells in it are ended and it is removed with everything in it, when no other open session works in it.
 pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response {
@@ -2018,6 +2018,9 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         } => terminal_done(core.resize_terminal(terminal, columns, rows), terminal),
         Request::ClaimTerminal { terminal, session } => {
             terminal_done(core.claim_terminal(terminal, session), terminal)
+        }
+        Request::PinTerminal { terminal, project } => {
+            terminal_done(core.pin_terminal(terminal, project), terminal)
         }
         Request::CloseTerminal { terminal } => {
             terminal_done(core.close_terminal(terminal), terminal)

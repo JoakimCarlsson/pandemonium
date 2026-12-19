@@ -210,6 +210,7 @@ request with exactly one `response` carrying the same `id`.
 | `resize_terminal`| `terminal`, `columns`, `rows`                                                                  | `done`          |
 | `close_terminal`| `terminal`                                                                                      | `done`          |
 | `claim_terminal`| `terminal`, `session`: makes the shell belong to the session, so `close_session` ends it        | `done`          |
+| `pin_terminal`| `terminal`, `project` (optional): pins the shell to the project folder, so `close_session` leaves it running; no `project` unpins it | `done`          |
 | `attach_terminal`| `terminal`, `after`                                                                            | `done`          |
 | `terminals`    | none                                                                                             | `terminals`     |
 | `tasks`        | `directory`                                                                                      | `tasks`         |
@@ -1205,7 +1206,7 @@ embedded context, and anything else as a link to the stored file.
 | `accounts`   | `logins`: `[{agent, id, name}]`, `in_use`: `[[agent, id]]`, `removed_defaults`: `[agent]` |
 | `sessions`   | `sessions`: `[SessionInfo]`                               |
 | `terminal`   | `terminal`: the number of the shell that was started      |
-| `terminals`  | `terminals`: `[{terminal, directory, columns, rows}]`, oldest first; `directory` is the address `open_terminal` was given |
+| `terminals`  | `terminals`: `[{terminal, directory, columns, rows, pinned}]`, oldest first; `directory` is the address `open_terminal` was given; `pinned` is the project folder a pinned shell is kept with, or `null` |
 | `tasks`      | `tasks`: `[Task]`, those the project writes first; `problem`: why its own file could not be read, when it could not |
 | `runnable_tasks` | `tasks`: `[{name, command}]` that can run the place, the one `run_runnable` runs by default first |
 | `toolchains` | `toolchains`: `[{language, id, name, detail, selected, language_name}]`, grouped by language; `language_name` is what the manifest of a language of the family calls it, such as `Node.js` |
@@ -1492,6 +1493,10 @@ keeps its own emulator for them.
   (`"\r"` for Enter, `"\u001b[A"` for the up arrow), and the answers an
   emulator gives to the shell's queries.
 - A shell started in a session's folder belongs to that session in the window.
+- A pinned shell (`pin_terminal`) is not ended when its session closes or its
+  folder is removed. The window keeps it with the project whose folder
+  `pinned` names, so it shows on that project's page after its session is
+  gone, and again after a restart of the window.
 
 ## Tasks
 

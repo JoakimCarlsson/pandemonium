@@ -157,6 +157,9 @@ pub fn terminal(state: &WorkspaceState, session: &Session, width: f32, page: f32
                         );
                         spacer();
                         if shown == BottomTab::Terminal {
+                            if session.terminals.len() == 1 && !session.is_chat() {
+                                pin_button(0, &session.terminals[0]);
+                            }
                             Button::icon(
                                 phosphor::PLUS,
                                 Target::Terminal(TerminalEvent::NewTerminal),
@@ -243,7 +246,7 @@ fn pane_tab(label: &str, count: Option<usize>, shown: bool, id: Target) {
     );
 }
 
-/// Emits the shells of `session` as a list at the right of the dock, the one showing marked, each with the button that ends it.
+/// Emits the shells of `session` as a list at the right of the dock, the one showing marked, each with the button that ends it and, for a session of a project, the one that pins it.
 fn shell_list(session: &Session) {
     rustle::row_arranged(
         Modifier::new().fill_max_height().width(SHELL_LIST_WIDTH),
@@ -258,7 +261,12 @@ fn shell_list(session: &Session) {
                 || {
                     for (index, tab) in session.terminals.iter().enumerate() {
                         rustle::key(index, || {
-                            shell_row(index, tab, index == session.terminal_active)
+                            shell_row(
+                                index,
+                                tab,
+                                index == session.terminal_active,
+                                !session.is_chat(),
+                            )
                         });
                     }
                 },
@@ -267,8 +275,8 @@ fn shell_list(session: &Session) {
     );
 }
 
-/// Emits the row of the shell at `index`: its name, pressed to show it, and the button that ends it.
-fn shell_row(index: usize, tab: &TerminalTab, shown: bool) {
+/// Emits the row of the shell at `index`: its name, pressed to show it, the button that pins it when `pinnable`, and the button that ends it.
+fn shell_row(index: usize, tab: &TerminalTab, shown: bool, pinnable: bool) {
     let tone = if shown { Role::Text } else { Role::Muted };
     let select = Target::Terminal(TerminalEvent::TerminalTab(index));
     rustle::row_arranged(
@@ -290,6 +298,9 @@ fn shell_row(index: usize, tab: &TerminalTab, shown: bool) {
                     line(tab.name(), 13, 1.4, tone);
                 },
             );
+            if pinnable {
+                pin_button(index, tab);
+            }
             Button::icon(
                 phosphor::X,
                 Target::Terminal(TerminalEvent::TerminalClose(index)),
@@ -297,6 +308,18 @@ fn shell_row(index: usize, tab: &TerminalTab, shown: bool) {
             .build();
         },
     );
+}
+
+/// Emits the button that pins the shell `tab` at `index`, or unpins it, filled while it is pinned.
+fn pin_button(index: usize, tab: &TerminalTab) {
+    let icon = if tab.pinned {
+        phosphor::fill::PUSH_PIN
+    } else {
+        phosphor::PUSH_PIN
+    };
+    Button::icon(icon, Target::Terminal(TerminalEvent::TerminalPin(index)))
+        .selected(tab.pinned)
+        .build();
 }
 
 /// Emits the window of the shell `tab`, `width` logical pixels wide inside its padding and drawn as `look` says, which takes the keyboard when pressed.

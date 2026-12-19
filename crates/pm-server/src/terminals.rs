@@ -68,6 +68,8 @@ pub(crate) struct Terminal {
     directory: String,
     /// The session it belongs to, whose closing ends it.
     session: Mutex<Option<u64>>,
+    /// The folder of the project it is kept with while pinned, which keeps it running when its session closes or its folder is removed.
+    pinned: Mutex<Option<String>>,
     /// The size of its window, as columns and rows.
     size: Mutex<(u16, u16)>,
     /// The master side of the pseudo-terminal, which resizes it.
@@ -161,6 +163,7 @@ impl Terminal {
         Ok(Self {
             directory: label.to_owned(),
             session: Mutex::new(session),
+            pinned: Mutex::new(None),
             size: Mutex::new((columns, rows)),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
@@ -178,6 +181,7 @@ impl Terminal {
             directory: self.directory.clone(),
             columns,
             rows,
+            pinned: self.pinned.lock().ok().and_then(|pinned| pinned.clone()),
         }
     }
 
@@ -348,6 +352,11 @@ impl Terminal {
             let _ = child.kill();
         }
     }
+
+    /// Whether it is pinned, so that closing its session or removing its folder leaves it running.
+    fn is_pinned(&self) -> bool {
+        self.pinned.lock().is_ok_and(|pinned| pinned.is_some())
+    }
 }
 
 impl Core {
@@ -490,6 +499,21 @@ impl Core {
         }
     }
 
+    /// Pins the shell numbered `number` to the project folder `project`, so that closing its session or removing its folder leaves it running, or unpins it when `project` is nothing; returns whether there is such a shell.
+    pub(crate) fn pin_terminal(&self, number: u64, project: Option<String>) -> bool {
+        match self
+            .terminal(number)
+            .as_ref()
+            .and_then(|terminal| terminal.pinned.lock().ok())
+        {
+            Some(mut pinned) => {
+                *pinned = project;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Ends the shell numbered `number` and forgets it; false when there is none.
     pub(crate) fn close_terminal(&self, number: u64) -> bool {
         let removed = self
@@ -506,13 +530,15 @@ impl Core {
         }
     }
 
-    /// Ends, with [`Core::close_terminal`], every shell whose label is exactly `directory`, the folder a client opened it in, and returns how many it ended.
+    /// Ends, with [`Core::close_terminal`], every shell whose label is exactly `directory`, the folder a client opened it in, except those pinned, and returns how many it ended.
     pub(crate) fn close_terminals_in(&self, directory: &str) -> usize {
         let numbers: Vec<u64> = self.terminals.lock().map_or_else(
             |_| Vec::new(),
             |held| {
                 held.iter()
-                    .filter(|(_, terminal)| terminal.directory == directory)
+                    .filter(|(_, terminal)| {
+                        terminal.directory == directory && !terminal.is_pinned()
+                    })
                     .map(|(number, _)| *number)
                     .collect()
             },
@@ -523,17 +549,18 @@ impl Core {
             .count()
     }
 
-    /// Ends, with [`Core::close_terminal`], every shell that belongs to session `session`, and returns how many it ended.
+    /// Ends, with [`Core::close_terminal`], every shell that belongs to session `session`, except those pinned, and returns how many it ended.
     pub(crate) fn close_terminals_of(&self, session: u64) -> usize {
         let numbers: Vec<u64> = self.terminals.lock().map_or_else(
             |_| Vec::new(),
             |held| {
                 held.iter()
                     .filter(|(_, terminal)| {
-                        terminal
-                            .session
-                            .lock()
-                            .is_ok_and(|owner| *owner == Some(session))
+                        !terminal.is_pinned()
+                            && terminal
+                                .session
+                                .lock()
+                                .is_ok_and(|owner| *owner == Some(session))
                     })
                     .map(|(number, _)| *number)
                     .collect()

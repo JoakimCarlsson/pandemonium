@@ -159,7 +159,7 @@ impl WorkspaceState {
         self
     }
 
-    /// Closes the session at `position`, or, when `ask` is set, tells the server to close it, removing the worktree even with changes that are not committed when `discard` is set, and leaves it open until the server has.
+    /// Closes the session at `position`, or, when `ask` is set, tells the server to close it, removing the worktree even with changes that are not committed when `discard` is set, and leaves it open until the server has. Its pinned shells move to its project's page.
     pub(crate) fn close_session(&mut self, position: usize, ask: bool, discard: bool) {
         let Some(held) = self.sessions.get_mut(position) else {
             return;
@@ -173,6 +173,7 @@ impl WorkspaceState {
         }
         held.closed = true;
         let (project, machine) = (held.project, held.machine.clone());
+        self.keep_pinned_shells(position);
         if self.page == Page::Session(position) {
             match project {
                 Some(project) => self.start_in(project, None),

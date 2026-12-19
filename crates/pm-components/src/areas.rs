@@ -581,6 +581,8 @@ pub enum TerminalEvent {
     TerminalTab(usize),
     /// The button closing a shell, by its place among the shells.
     TerminalClose(usize),
+    /// The button pinning a shell, or unpinning it, by its place among the shells.
+    TerminalPin(usize),
 }
 
 /// A press of a control of the debug tab.

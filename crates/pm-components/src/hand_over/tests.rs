@@ -113,3 +113,27 @@ fn a_prompt_in_an_existing_session_moves_nothing() {
     assert_eq!(state.session_of_terminal(left), Some(home));
     assert_eq!(state.browsers.get(&NO_SCOPE).unwrap().tabs.len(), 1);
 }
+
+/// Closing a session moves its pinned shell to the project's page and leaves the others with the closed session.
+#[test]
+fn closing_a_session_keeps_its_pinned_shells_on_the_project_page() {
+    let (state, _) = on_new_page();
+    let mut state = sent(state, "Run the server");
+    let Page::Session(started) = state.page else {
+        panic!("the page did not move to the new session");
+    };
+    let pinned = state.add_terminal(started, 80, 24).unwrap();
+    let other = state.add_terminal(started, 80, 24).unwrap();
+    state.sessions[started].terminal_active = 0;
+    state.terminal = true;
+    state.press_terminal(crate::target::Target::Terminal(
+        crate::areas::TerminalEvent::TerminalPin(0),
+    ));
+
+    state.close_session(started, false, false);
+
+    let home = state.review_of(Page::New(0)).unwrap();
+    assert_eq!(state.session_of_terminal(pinned), Some(home));
+    assert_eq!(state.session_of_terminal(other), Some(started));
+    assert!(state.sessions[home].terminals[0].pinned);
+}

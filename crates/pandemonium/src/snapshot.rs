@@ -223,6 +223,8 @@ pub enum Shot {
     Terminal,
     /// The workspace with the terminal open and a web address in it underlined as what a press opens.
     TerminalLink,
+    /// The workspace with one shell in the terminal, pinned from the dock's bar.
+    TerminalPinned,
     /// The workspace with text of the terminal marked and the menu over it open.
     TerminalMenu,
     /// The workspace with the browser open and the menu over its page open.
@@ -4091,6 +4093,10 @@ impl Shot {
                 state.reach_terminal_link(Some((9, 20)));
                 Screen::Workspace(state)
             }
+            Self::TerminalPinned => Screen::Workspace(
+                terminal()
+                    .handle(Event::Terminal(TerminalEvent::TerminalPin(0))),
+            ),
             Self::Overview => Screen::Workspace(overview()),
             Self::Insights => {
                 let state = insights();

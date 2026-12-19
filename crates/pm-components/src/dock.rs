@@ -10,7 +10,7 @@ use pm_terminal::{Emulator, Link};
 
 use crate::sample::Session;
 
-use crate::state::{Outgoing, ProblemsKey, WorkspaceState};
+use crate::state::{Outgoing, Page, ProblemsKey, WorkspaceState};
 
 /// The tabs of the dock, one of which shows at a time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -91,6 +91,8 @@ pub struct TerminalTab {
     pub link: Option<Link>,
     /// What the task run in it is called, when it was started to run one.
     pub task: Option<String>,
+    /// Whether it is pinned, so that it keeps running, kept with its project, when its session closes.
+    pub pinned: bool,
 }
 
 impl TerminalTab {
@@ -128,6 +130,7 @@ impl WorkspaceState {
             composing: String::new(),
             link: None,
             task: None,
+            pinned: false,
         });
         held.terminal_active = held.terminals.len() - 1;
         self.next_terminal += 1;
@@ -395,6 +398,11 @@ impl WorkspaceState {
             {
                 self.close_terminal_tab(index);
             }
+            Target::Terminal(TerminalEvent::TerminalPin(index))
+                if index < self.docked().map_or(0, |session| session.terminals.len()) =>
+            {
+                self.toggle_shell_pin(index);
+            }
             Target::Terminal(TerminalEvent::ProblemRow(index))
                 if index < self.current_problems().len() =>
             {
@@ -403,6 +411,73 @@ impl WorkspaceState {
             _ => return false,
         }
         true
+    }
+
+    /// Pins the shell at `index` of the session the dock is about, or unpins it when it is pinned, and tells its server.
+    fn toggle_shell_pin(&mut self, index: usize) {
+        let Some(position) = self.docked_position() else {
+            return;
+        };
+        let Some(tab) = self.sessions[position].terminals.get_mut(index) else {
+            return;
+        };
+        tab.pinned = !tab.pinned;
+        let (tab, pinned) = (tab.id, tab.pinned);
+        self.outbox.push(Outgoing::PinTerminal {
+            session: position,
+            tab,
+            pinned,
+        });
+    }
+
+    /// Moves the pinned shells of the session at `position`, which is closing, to the stand-in for its project's folder, so that they still show on the project's page; the shell shown there is kept when it had one.
+    pub(crate) fn keep_pinned_shells(&mut self, position: usize) {
+        let Some(project) = self.sessions.get(position).and_then(|held| held.project) else {
+            return;
+        };
+        let source = &mut self.sessions[position];
+        let (pinned, kept): (Vec<TerminalTab>, Vec<TerminalTab>) =
+            std::mem::take(&mut source.terminals)
+                .into_iter()
+                .partition(|tab| tab.pinned);
+        source.terminals = kept;
+        source.terminal_active = source
+            .terminal_active
+            .min(source.terminals.len().saturating_sub(1));
+        if pinned.is_empty() {
+            return;
+        }
+        let Some(home) = self.home_position(project) else {
+            return;
+        };
+        let target = &mut self.sessions[home];
+        if target.terminals.is_empty() {
+            target.terminal_active = 0;
+        }
+        target.terminals.extend(pinned);
+    }
+
+    /// The position of the stand-in for the folder of the project at `project`, made when there is none; nothing when there is no such project.
+    fn home_position(&mut self, project: usize) -> Option<usize> {
+        if let Some(home) = self.review_of(Page::New(project)) {
+            return Some(home);
+        }
+        let directory = self
+            .projects
+            .get(project)?
+            .directory()
+            .to_string_lossy()
+            .into_owned();
+        self.sessions.push(Session::home(project, &directory));
+        Some(self.sessions.len() - 1)
+    }
+
+    /// The position of the stand-in for the folder of the project on the machine `host` whose folder is `folder`, made when there is none, which a pinned shell kept with that project shows in.
+    pub fn pinned_home(&mut self, host: &Option<String>, folder: &str) -> Option<usize> {
+        let project = self.projects.iter().position(|project| {
+            project.host() == *host && project.directory().to_string_lossy() == folder
+        })?;
+        self.home_position(project)
     }
 
     /// The shell showing for the session the dock is about.
@@ -505,12 +580,21 @@ impl WorkspaceState {
         }
     }
 
-    /// Adds a tab for a shell the server already runs for the session at `session`, and returns the name it is known by here.
-    pub fn adopt_terminal(&mut self, session: usize, columns: u16, rows: u16) -> Option<u64> {
+    /// Adds a tab for a shell the server already runs for the session at `session`, pinned when `pinned` is set, and returns the name it is known by here.
+    pub fn adopt_terminal(
+        &mut self,
+        session: usize,
+        columns: u16,
+        rows: u16,
+        pinned: bool,
+    ) -> Option<u64> {
         let showing = self.terminal;
         let active = self.sessions.get(session)?.terminal_active;
         let had = !self.sessions.get(session)?.terminals.is_empty();
         let id = self.add_terminal(session, columns, rows)?;
+        if let Some(tab) = self.sessions[session].terminals.last_mut() {
+            tab.pinned = pinned;
+        }
         if had {
             self.sessions[session].terminal_active = active;
         }

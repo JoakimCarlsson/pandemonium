@@ -208,6 +208,7 @@ fn main() {
             Some("newfile") => Shot::NewFile,
             Some("terminal") => Shot::Terminal,
             Some("terminallink") => Shot::TerminalLink,
+            Some("terminalpinned") => Shot::TerminalPinned,
             Some("terminalmenu") => Shot::TerminalMenu,
             Some("browsermenu") => Shot::BrowserMenu,
             Some("browser-find") => Shot::BrowserFind(false),

@@ -578,6 +578,8 @@ enum Held {
     Resize(u16, u16),
     /// The tab was closed.
     Close,
+    /// The shell was pinned to the project folder given, or unpinned when it is nothing.
+    Pin(Option<String>),
 }
 
 /// A change the reader made to what the browser remembers of sites, kept while the window's copy waits for the server's so that it is made again on top of it and only then sent.
@@ -1346,6 +1348,20 @@ impl Work {
                     self.ask_terminal(tab, Held::Resize(columns, rows));
                 }
                 Outgoing::CloseTerminal { tab } => self.ask_terminal(tab, Held::Close),
+                Outgoing::PinTerminal {
+                    session,
+                    tab,
+                    pinned,
+                } => {
+                    let project = pinned
+                        .then(|| Self::session_of(model, session).map(|held| held.repository))
+                        .flatten()
+                        .filter(|folder| !folder.is_empty());
+                    if pinned && project.is_none() {
+                        continue;
+                    }
+                    self.ask_terminal(tab, Held::Pin(project));
+                }
                 Outgoing::Rename { session, title } => self.ask_session(
                     session,
                     |number| Request::RenameSession {
@@ -3461,6 +3477,7 @@ impl Work {
                 self.shells.remove(&(host.clone(), terminal));
                 Request::CloseTerminal { terminal }
             }
+            Held::Pin(project) => Request::PinTerminal { terminal, project },
         };
         self.ask(host, request, Pending::Nothing);
     }
@@ -3516,7 +3533,7 @@ impl Work {
         }
     }
 
-    /// Adds a tab for each shell of the server on `origin` that runs in the folder of a session the window shows and has no tab yet, as after a reconnect. It never starts a shell that was not running.
+    /// Adds a tab for each shell of the server on `origin` that runs in the folder of a session the window shows and has no tab yet, as after a reconnect; a pinned shell whose session is closed or gone shows on the page of the project it is kept with. It never starts a shell that was not running.
     fn adopt_terminals(
         &mut self,
         model: &Model,
@@ -3528,13 +3545,31 @@ impl Work {
             if self.shells.contains_key(&key) {
                 continue;
             }
-            let Some(session) = model.read(|screen| screen.session_in(origin, &info.directory))
-            else {
+            let open = model.read(|screen| {
+                let Screen::Workspace(state) = screen;
+                state
+                    .session_in(origin, &info.directory)
+                    .filter(|position| !state.sessions[*position].closed)
+            });
+            let mut session = open;
+            if open.is_none() {
+                match &info.pinned {
+                    Some(folder) => model.update(|screen| {
+                        let Screen::Workspace(state) = screen;
+                        session = state.pinned_home(origin, folder);
+                    }),
+                    None => {
+                        session = model.read(|screen| screen.session_in(origin, &info.directory));
+                    }
+                }
+            }
+            let Some(session) = session else {
                 continue;
             };
             let mut adopted = None;
             model.update(|screen| {
-                adopted = screen.adopt_terminal(session, info.columns, info.rows);
+                adopted =
+                    screen.adopt_terminal(session, info.columns, info.rows, info.pinned.is_some());
             });
             let Some(tab) = adopted else {
                 continue;

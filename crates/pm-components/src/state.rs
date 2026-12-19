@@ -857,6 +857,15 @@ pub enum Outgoing {
         /// The tab.
         tab: u64,
     },
+    /// Pins the shell of a tab, so that it keeps running when its session closes, or unpins it.
+    PinTerminal {
+        /// The session the tab shows in, by position, whose project the pinned shell is kept with.
+        session: usize,
+        /// The tab.
+        tab: u64,
+        /// Whether it is pinned now.
+        pinned: bool,
+    },
     /// Shows the folder of the session at this position in the file manager, when it is on this machine.
     OpenFolder {
         /// The session, by position.

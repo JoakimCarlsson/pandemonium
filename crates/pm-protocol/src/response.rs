@@ -58,6 +58,9 @@ pub struct TerminalInfo {
     pub columns: u16,
     /// How many lines tall its window is.
     pub rows: u16,
+    /// The folder of the project the shell is kept with while it is pinned, so that closing its session leaves it running; nothing while it is not pinned.
+    #[serde(default)]
+    pub pinned: Option<String>,
 }
 
 /// The answer to one [`crate::Request`].
