@@ -1731,6 +1731,13 @@ impl App {
                         .request_focus(Target::Chat(pm_components::areas::ChatEvent::Other));
                 }
             }
+            Key::ArrowLeft
+                if event.modifiers.alt
+                    && !self.typing()
+                    && let Some(id) = self.model.read(|screen| screen.inquiry_back_hotkey()) =>
+            {
+                self.handle(Event::pressing(id));
+            }
             Key::Tab if event.modifiers.shift && self.in_prompt() => {
                 self.model.update(|state| {
                     *state = std::mem::take(state).in_workspace(|state| state.mode_cycled())

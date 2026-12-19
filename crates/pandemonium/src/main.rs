@@ -289,6 +289,8 @@ fn main() {
             Some("inquiring") => Shot::Inquiring,
             Some("inquiring-mockups") => Shot::InquiringMockups(false),
             Some("inquiring-mockups-narrow") => Shot::InquiringMockups(true),
+            Some("inquiring-second") => Shot::InquiringSecond(false),
+            Some("inquiring-second-narrow") => Shot::InquiringSecond(true),
             Some("exhibit-diagram") => Shot::ExhibitDiagram,
             Some("exhibit-prototype") => Shot::ExhibitPrototype,
             Some("exhibit-prototype-missing") => Shot::ExhibitPrototypeMissing,

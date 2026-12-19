@@ -445,6 +445,11 @@ pub fn inquiry(draft: &Draft, figures: &Figures, offer: &Offer) {
                     .arrangement(Arrangement::End)
                     .item_alignment(Alignment::Center),
                 || {
+                    if draft.step > 0 {
+                        button::small_button("Back", Target::Chat(ChatEvent::Back), Variant::Ghost)
+                            .tooltip("Back to the previous question · Alt+Left")
+                            .build();
+                    }
                     button::action("Skip", Target::Chat(ChatEvent::Skip), Variant::Outline);
                     button::small_button(
                         if draft.last() { "Submit" } else { "Next" },
@@ -645,5 +650,33 @@ mod tests {
                 && ids.contains(&Target::Chat(ChatEvent::MockupOpen(1)))
         );
         assert!(!ids.contains(&Target::Chat(ChatEvent::MockupOpen(2))));
+    }
+
+    /// The control that goes back a question is laid out from the second question on and not on the first, and at a narrow card's width it lies within the card.
+    #[test]
+    fn the_back_control_shows_after_the_first_question() {
+        let question = pm_harness::Question {
+            header: "Layout".to_owned(),
+            text: "Which layout?".to_owned(),
+            multiple: false,
+            alternatives: vec![alternative("Sidebar", false)],
+        };
+        let mut draft = Draft::new(pm_harness::Inquiry {
+            ticket: 1,
+            questions: vec![question.clone(), question],
+        });
+        let back = Target::Chat(ChatEvent::Back);
+        let width = 260.0;
+        let first = draft.clone();
+        let laid = crate::tagged::lay_out(width, 2000.0, None, move || {
+            inquiry(&first, &Figures::new(), &Offer::Nothing)
+        });
+        assert!(!laid.ids().contains(&back));
+        draft.step = 1;
+        let laid = crate::tagged::lay_out(width, 2000.0, None, move || {
+            inquiry(&draft, &Figures::new(), &Offer::Nothing)
+        });
+        let bounds = laid.node(back).expect("back is laid out").bounds;
+        assert!(bounds.origin.x >= 0.0 && bounds.origin.x + bounds.size.width <= width);
     }
 }

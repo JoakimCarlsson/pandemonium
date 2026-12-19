@@ -366,6 +366,8 @@ pub enum Shot {
     InquiringMockupsMissing,
     /// A conversation whose agent waits for an answer among three that have mockups, the first recommended and the second picked, with sample pictures standing in for the ones the browser helper renders; in a narrow window with the review panel closed, where the tiles sit one to a row, when the flag is set.
     InquiringMockups(bool),
+    /// A conversation whose agent waits on the second of two questions, the first answered with a pick and an answer typed as the reader's own, which the second does not show, with the control that goes back; in a narrow window when the flag is set.
+    InquiringSecond(bool),
     /// A conversation whose reader answered a form of questions.
     Answered,
     /// A conversation whose turn ended while two subagents and a command were still running.
@@ -4617,6 +4619,11 @@ impl Shot {
             Self::InquiringMockupsMissing => {
                 Screen::Workspace(without_browser_helper(inquiring_mockups(false)))
             }
+            Self::InquiringSecond(narrow) => {
+                let mut state = inquiring_second();
+                state.review = !narrow && state.review;
+                Screen::Workspace(state)
+            }
             Self::InquiringMockups(narrow) => {
                 let mut state = inquiring_mockups(true);
                 state.review = !narrow && state.review;
@@ -6771,11 +6778,17 @@ fn prepare(
         (NARROW_WIDTH, NARROW_HEIGHT)
     } else if shot.in_settings_window() {
         (SETTINGS_WIDTH, SETTINGS_HEIGHT)
-    } else if matches!(shot, Shot::InquiringMockups(true)) {
+    } else if matches!(
+        shot,
+        Shot::InquiringMockups(true) | Shot::InquiringSecond(true)
+    ) {
         (MOCKUPS_NARROW_WIDTH, MOCKUPS_NARROW_HEIGHT)
     } else if matches!(
         shot,
-        Shot::Inquiring | Shot::InquiringMockups(false) | Shot::InquiringMockupsMissing
+        Shot::Inquiring
+            | Shot::InquiringMockups(false)
+            | Shot::InquiringMockupsMissing
+            | Shot::InquiringSecond(false)
     ) {
         (WIDTH, 1000)
     } else if shot.in_picker_window() {
@@ -7130,6 +7143,39 @@ fn inquiring_mockups(pictured: bool) -> WorkspaceState {
         );
         state.with_figure(key, Ok(mock_page(640, 400, *hue)))
     })
+}
+
+/// A conversation whose agent waits on the second of two questions, after the first was answered with a pick and typed text.
+fn inquiring_second() -> WorkspaceState {
+    let state = live(Turn::Working);
+    let session = state.open_index().unwrap();
+    let question = |text: &str, multiple: bool| Question {
+        header: text.to_owned(),
+        text: text.to_owned(),
+        multiple,
+        alternatives: ["Sidebar", "Top tabs", "Single page"]
+            .map(|label| Alternative {
+                label: label.to_owned(),
+                description: String::new(),
+                mockup: None,
+            })
+            .to_vec(),
+    };
+    let inquiry = Inquiry {
+        ticket: 1,
+        questions: vec![
+            question("Which layout should the settings window use?", false),
+            question("Which sections should it open with?", true),
+        ],
+    };
+    let state = state
+        .heard(session, HarnessEvent::Inquire(inquiry))
+        .handle(Event::Chat(ChatEvent::InquiryPick(0)));
+    state
+        .other_field()
+        .unwrap()
+        .set_text("Whatever fits a small screen");
+    state.handle(Event::Chat(ChatEvent::Next))
 }
 
 /// A picture that fades from red to blue, for a snapshot of a preview.

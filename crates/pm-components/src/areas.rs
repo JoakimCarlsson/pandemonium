@@ -73,6 +73,8 @@ pub enum ChatEvent {
     Other,
     /// Leaves the question unanswered and moves on.
     Skip,
+    /// Goes back to the previous question of the form, keeping what was answered.
+    Back,
     /// Starts typing an answer of the reader's own.
     TypeOwn,
     /// Gives up the edit of a waiting prompt and puts back what was in the prompt box before it.
