@@ -305,7 +305,12 @@ impl Event {
             Wire::SignedOut { reason, account } => Some(Self::SignedOut { reason, account }),
             Wire::SignedIn => Some(Self::SignedIn),
             Wire::LoginUrl(address) => Some(Self::ToolSignIn(address)),
-            Wire::LoginCode { .. } | Wire::Resumed(_) | Wire::Language(_) | Wire::Queued(_) => None,
+            Wire::LoginCode { .. }
+            | Wire::Resumed(_)
+            | Wire::Language(_)
+            | Wire::File(_)
+            | Wire::Terminal(_)
+            | Wire::Queued(_) => None,
             Wire::Goal(goal) => Some(Self::Goal(goal)),
             Wire::Continued { prompt, turn } => Some(Self::Prompted {
                 text: prompt,

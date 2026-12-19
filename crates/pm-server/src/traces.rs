@@ -140,13 +140,11 @@ pub(crate) fn rate(
                 .map(|asked| asked.saved.clone())
         })
     });
-    let (Some(saved), Some(folder)) = (saved, crate::sessions::history_folder(session)) else {
+    let (Some(saved), Some(history)) = (saved, crate::sessions::history_file(session)) else {
         return crate::handler::failed(format!("session {session} has no turn {}", turn + 1));
     };
     let trace = omc_trace::Trace::new();
-    trace.attach(Some(
-        &folder.join(format!("{}.jsonl", crate::sessions::HISTORY)),
-    ));
+    trace.attach(Some(&history));
     trace.feedback(&saved, good, note);
     Response::Done
 }

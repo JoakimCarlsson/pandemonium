@@ -37,6 +37,8 @@ pub fn discover(agent: Agent) -> Result<Discovery, String> {
         languages: false,
         navigation: false,
         exhibits: false,
+        files: false,
+        terminals: false,
     }))?;
     let deadline = Instant::now() + PATIENCE;
     let mut settings = None;

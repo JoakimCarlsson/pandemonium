@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(work.links[&remote].backlog.len(), count);
         work.watched.remove(&remote);
         work.watch_shown(&model);
-        assert_eq!(work.links[&remote].backlog.len(), count + 3);
+        assert_eq!(work.links[&remote].backlog.len(), count + 4);
         work.folder_changed(&model, &remote, "/work/two");
         assert!(matches!(work.links[&remote].backlog.last(),
             Some((Request::Submodules { directory }, Pending::Submodules(1))) if directory == "/work/two"));

@@ -674,6 +674,7 @@ mod tests {
             parent: parent.map(str::to_owned),
             agent: Some(agent.to_owned()),
             worktree: None,
+            terminal: None,
         })
     }
 
@@ -713,6 +714,7 @@ mod tests {
             parent: parent.map(str::to_owned),
             agent: None,
             worktree: None,
+            terminal: None,
         })
     }
 
@@ -1152,6 +1154,7 @@ mod tests {
                 parent: parent.map(str::to_owned),
                 agent: agent.map(str::to_owned),
                 worktree: None,
+                terminal: None,
             })
         };
         let mut session = Session::started("Test", 0, "Hello");
@@ -1197,6 +1200,7 @@ mod tests {
             parent: None,
             agent: None,
             worktree: None,
+            terminal: None,
         }));
         session.hear(Event::Finished(None));
         assert_eq!(stops(&session), [("s1", "s1")]);

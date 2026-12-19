@@ -621,6 +621,8 @@ fn opening(
         before: given.before,
         defaults: given.defaults,
         exhibits: true,
+        files: false,
+        terminals: false,
     };
     (opening, languages)
 }

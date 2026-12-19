@@ -4680,6 +4680,7 @@ impl Shot {
                         output: None,
                         agent: None,
                         worktree: None,
+                        terminal: None,
                     }));
                 }
                 let (reply, position, _) = state.sessions[session].subagents().into_iter()
@@ -6110,6 +6111,7 @@ fn restored() -> WorkspaceState {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     };
     let done = |id: &str, output: &str, diff: Option<Diff>| {
         HarnessEvent::Tool(Tool {
@@ -6123,6 +6125,7 @@ fn restored() -> WorkspaceState {
             parent: None,
             agent: None,
             worktree: None,
+            terminal: None,
         })
     };
     let prompted = |text: &str, turn: u64| HarnessEvent::Prompted {
@@ -6288,6 +6291,7 @@ fn live(turn: Turn) -> WorkspaceState {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     };
     let mut state = WorkspaceState::new(&projects())
         .handle(Event::Field(FieldEvent::Typed {
@@ -6535,6 +6539,7 @@ fn worktrees() -> Vec<HarnessEvent> {
         parent: None,
         agent: None,
         worktree: apart(merge),
+        terminal: None,
     };
     let applied = Merge::Applied {
         files: ["src/session.rs", "src/root.rs", "src/lib.rs"]
@@ -7020,6 +7025,7 @@ fn exhibited(kind: pm_harness::ExhibitKind, pictured: bool) -> WorkspaceState {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     };
     let state = [
         HarnessEvent::Tool(call),

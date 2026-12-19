@@ -50,6 +50,8 @@ impl Agent {
             languages: false,
             navigation: false,
             exhibits: false,
+            files: false,
+            terminals: false,
         }))?;
         harness.send(&Command::Login {
             provider: self.provider.to_owned(),

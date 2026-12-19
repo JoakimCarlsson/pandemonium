@@ -89,6 +89,7 @@ fn tool(id: &str) -> Event {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     })
 }
 

@@ -3964,6 +3964,7 @@ mod tests {
             parent: None,
             agent: Some("scout".to_owned()),
             worktree: None,
+            terminal: None,
         }));
         session.hear(pm_harness::Event::Subagent(pm_harness::Subagent {
             id: "t1".to_owned(),
