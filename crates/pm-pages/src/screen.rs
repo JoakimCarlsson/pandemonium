@@ -104,6 +104,13 @@ impl Screen {
         }
     }
 
+    /// The selection of the text of the markdown file shown rendered.
+    pub fn preview_selection(&self) -> rustle::SelectionState {
+        match self {
+            Self::Workspace(state) => state.preview_selection.clone(),
+        }
+    }
+
     /// Where the areas the app asks about by name were drawn in the latest frame.
     pub fn places(&self) -> pm_components::bounds::Places {
         match self {

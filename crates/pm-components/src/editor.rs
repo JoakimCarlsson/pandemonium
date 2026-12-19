@@ -297,6 +297,7 @@ impl WorkspaceState {
         let told = edit_viewer(session, viewer, edit, &settings);
         let lines_after = viewer.document().map_or(0, Document::lines);
         self.outbox.extend(told);
+        self.ask_shown_figures();
         if let Some((path, lines_before, at)) = place {
             self.excerpts_followed(&path, at, lines_after as isize - lines_before as isize);
         }

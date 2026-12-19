@@ -551,6 +551,8 @@ pub enum Shot {
     LanguageOffer,
     /// A markdown file shown rendered as a page, with the switch to its source.
     MarkdownPreview,
+    /// A markdown file shown as its source with its rendering beside it.
+    MarkdownSplit,
     /// A vector picture shown drawn, with the switch to its source.
     VectorPreview,
     /// A picture file shown whole, with how many pixels it has.
@@ -3619,6 +3621,15 @@ impl Shot {
             Self::MarkdownPreview => {
                 load_installed_grammar("bash");
                 Screen::Workspace(previewed("README.md"))
+            }
+            Self::MarkdownSplit => {
+                load_installed_grammar("bash");
+                let mut state = previewed("README.md");
+                if let Some(viewer) = state.git.viewers.first_mut() {
+                    viewer.source = true;
+                    viewer.split = true;
+                }
+                Screen::Workspace(state)
             }
             Self::VectorPreview => Screen::Workspace(previewed("assets/logo.svg")),
             Self::PicturePreview => Screen::Workspace(previewed("assets/screenshot.png")),

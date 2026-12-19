@@ -96,6 +96,7 @@ fn main() {
             Some("redacted") => Shot::Redacted,
             Some("languageoffer") => Shot::LanguageOffer,
             Some("markdownpreview") => Shot::MarkdownPreview,
+            Some("markdownsplit") => Shot::MarkdownSplit,
             Some("vectorpreview") => Shot::VectorPreview,
             Some("picturepreview") => Shot::PicturePreview,
             Some("softwrap") => Shot::SoftWrap,

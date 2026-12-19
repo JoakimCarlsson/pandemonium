@@ -168,6 +168,11 @@ impl Operations for Controller {
         self.with(App::conversation_pressed);
     }
 
+    /// Notes that the press being handled is inside the rendering of a markdown file.
+    fn preview_pressed(&self) {
+        self.with(App::preview_pressed);
+    }
+
     /// Offers the key to the app's own keys before whatever holds rustle's
     /// focus in the window sees it.
     fn key(&self, event: &rustle::KeyEvent) -> bool {

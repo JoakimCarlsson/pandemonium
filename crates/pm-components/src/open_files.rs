@@ -51,6 +51,8 @@ pub struct Viewer {
     pub pinned: bool,
     /// Whether a file that can be rendered shows its source instead.
     pub source: bool,
+    /// Whether a markdown file shown as its source shows its rendering beside it too.
+    pub split: bool,
     /// The text of a vector picture drawn, or why it could not be, once it has been tried.
     pub drawn: Option<Result<rustle::ImageData, String>>,
     /// Whether it is open only for the excerpts, which leaves its tab out of the strip.
@@ -122,6 +124,7 @@ impl Viewer {
             jump: None,
             pinned: false,
             source: false,
+            split: false,
             drawn: None,
             hidden: false,
         }
@@ -151,6 +154,11 @@ impl Viewer {
     /// How the file is shown rendered, or nothing when it is shown as its source.
     pub fn rendering(&self) -> Option<Rendering> {
         Rendering::of(&self.path).filter(|rendering| !rendering.has_source() || !self.source)
+    }
+
+    /// Whether the file is markdown shown as its source with its rendering beside it.
+    pub fn shows_split(&self) -> bool {
+        self.split && self.source && Rendering::of(&self.path) == Some(Rendering::Markdown)
     }
 
     /// What asks for the text of the file to be drawn as a vector picture, when it is one and is shown rendered.
@@ -503,8 +511,8 @@ impl WorkspaceState {
         self
     }
 
-    /// Shows the file shown as its source when `source`, or else rendered, drawing it again as its text now stands.
-    fn show_source(&mut self, source: bool) {
+    /// Shows the file shown as its source when `source`, or else rendered, beside its rendering too when `split`, drawing it again as its text now stands.
+    fn show_source(&mut self, source: bool, split: bool) {
         let Some(session) = self.review_index() else {
             return;
         };
@@ -512,21 +520,21 @@ impl WorkspaceState {
             return;
         };
         viewer.source = source;
+        viewer.split = split;
         viewer.scroll.scroll().jump_to(0.0);
         let draw = viewer.draw_request(session);
         self.outbox.extend(draw);
         self.ask_shown_figures();
     }
 
-    /// Asks for every figure of the markdown file shown rendered that is neither drawn nor asked for yet.
+    /// Asks for every figure of the markdown file shown rendered, alone or beside its source, that is neither drawn nor asked for yet.
     pub(crate) fn ask_shown_figures(&mut self) {
         let Some(session) = self.review_index() else {
             return;
         };
-        let Some(viewer) = self
-            .shown_viewer()
-            .filter(|viewer| viewer.rendering() == Some(Rendering::Markdown))
-        else {
+        let Some(viewer) = self.shown_viewer().filter(|viewer| {
+            viewer.rendering() == Some(Rendering::Markdown) || viewer.shows_split()
+        }) else {
             return;
         };
         let Some(document) = viewer.document() else {
@@ -702,8 +710,9 @@ impl WorkspaceState {
                 }
             }
             Target::Editor(EditorEvent::PreviewLink(place)) => self.follow_preview_link(place),
-            Target::Editor(EditorEvent::PreviewShow) => self.show_source(false),
-            Target::Editor(EditorEvent::SourceShow) => self.show_source(true),
+            Target::Editor(EditorEvent::PreviewShow) => self.show_source(false, false),
+            Target::Editor(EditorEvent::SourceShow) => self.show_source(true, false),
+            Target::Editor(EditorEvent::SplitShow) => self.show_source(true, true),
             Target::Editor(EditorEvent::EditorSave) => self.format_then_save(true, None),
             Target::Editor(EditorEvent::EditorField) => {}
             _ if self.offer_pressed(action) => {}

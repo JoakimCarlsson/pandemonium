@@ -155,6 +155,9 @@ pub trait Operations {
     /// The primary button went down inside the conversation, as the conversation hears
     /// before the press reaches what it landed on.
     fn conversation_pressed(&self) {}
+    /// The primary button went down inside the rendering of a markdown file, as the rendering
+    /// hears before the press reaches what it landed on.
+    fn preview_pressed(&self) {}
     /// A key went down or up in the window, before whatever holds rustle's focus sees it.
     /// Returns whether the holder took it, in which case nothing else in the window does.
     fn key(&self, _event: &KeyEvent) -> bool {

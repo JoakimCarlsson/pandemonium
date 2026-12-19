@@ -1757,6 +1757,9 @@ pub struct WorkspaceState {
     /// The selection of the text of the card about a place in the file shown, held by its
     /// selection container.
     pub hover_selection: rustle::SelectionState,
+    /// The selection of the text of the markdown file shown rendered, held by its selection
+    /// container.
+    pub preview_selection: rustle::SelectionState,
     /// Where the areas the app asks about by name were drawn in the latest frame.
     pub places: crate::bounds::Places,
     /// The menu open over the prompt box, if one is.

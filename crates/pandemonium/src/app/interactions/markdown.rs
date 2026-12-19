@@ -96,6 +96,35 @@ fn selecting_across_a_wrapped_line_copies_one_line() {
     assert!(!picked.contains('\n'), "{picked:?}");
 }
 
+/// Dragging across the words of a markdown file's preview selects them, and Ctrl+C copies them.
+#[test]
+fn selecting_text_of_the_preview_copies_it() {
+    let mut rig = linked();
+    let (x, y) = start_of(&rig, "Read the protocol");
+    rig.drag((x, y), (x + width_of("Read the prot"), y), 6);
+    let picked = rig.app.borrow().selected_text();
+    assert!(picked.starts_with("Read the prot"), "{picked:?}");
+    rig.chord(CONTROL, Key::Character("c".into()));
+    assert_eq!(rig.clipboard.text.borrow().clone(), Some(picked));
+    rig.move_to((x + 20.0, y));
+    assert_eq!(rig.cursor(), rustle::CursorIcon::Text);
+}
+
+/// The split button shows a markdown file's source with its rendering beside it.
+#[test]
+fn the_split_button_shows_source_and_rendering() {
+    let mut rig = linked();
+    let (x, y) = rig
+        .text_at(None, "Split")
+        .expect("the split button is drawn");
+    rig.click((x + 4.0, y + 6.0));
+    assert!(rig.shows("# Links"), "the source is shown");
+    assert!(
+        rig.text_at(None, "before changing").is_some(),
+        "the rendering is shown"
+    );
+}
+
 /// A markdown file holding nothing but a diagram.
 const DIAGRAMMED: &str = "# Diagram\n\n```mermaid\nflowchart LR\n    A --> B\n```\n";
 

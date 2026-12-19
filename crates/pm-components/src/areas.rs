@@ -375,6 +375,8 @@ pub enum EditorEvent {
     PreviewShow,
     /// Shows the source of the file shown.
     SourceShow,
+    /// Shows the source of the file shown with its rendering beside it.
+    SplitShow,
     /// Pressed with Control or Command and Enter in the quick input: starts a new session whose prompt is what is typed.
     ListingPrompt,
     /// A row of the list over the file, by its place among the rows shown.

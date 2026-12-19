@@ -82,7 +82,7 @@ pub fn linked_path(from: &str, address: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Emits the switch between the rendering of the file and its source, when the file has both and its text has arrived.
+/// Emits the switch between the rendering of the file and its source, when the file has both and its text has arrived, with a third choice for markdown that shows the two side by side.
 #[track_caller]
 pub fn switch(viewer: &Viewer) {
     let Some(rendering) = Rendering::of(&viewer.path).filter(|rendering| rendering.has_source())
@@ -93,15 +93,20 @@ pub fn switch(viewer: &Viewer) {
         return;
     }
     let shown = viewer.rendering() == Some(rendering);
+    let split = viewer.shows_split();
+    let mut choices = vec![
+        ("Preview", EditorEvent::PreviewShow, shown),
+        ("Source", EditorEvent::SourceShow, !shown && !split),
+    ];
+    if rendering == Rendering::Markdown {
+        choices.push(("Split", EditorEvent::SplitShow, split));
+    }
     rustle::row_arranged(
         Modifier::new(),
         Arrangement::SpacedBy(theme::sp(1)),
         Alignment::Center,
         || {
-            for (label, event, selected) in [
-                ("Preview", EditorEvent::PreviewShow, shown),
-                ("Source", EditorEvent::SourceShow, !shown),
-            ] {
+            for (label, event, selected) in choices {
                 rustle::key(label, || {
                     Button::new(label, Target::Editor(event))
                         .variant(Variant::Ghost)
@@ -123,18 +128,29 @@ pub fn dimensions(viewer: &Viewer) {
     line(said, 11, 1.4, Role::Muted);
 }
 
-/// Emits the file shown rendered, its diagrams and images drawn as `figures` holds them, in a view `width` by `height` logical pixels, strip included; emits nothing when it is shown as its source.
+/// Emits the file shown rendered, its diagrams and images drawn as `figures` holds them and the text of markdown selected as `selection` holds, in a view `width` by `height` logical pixels, strip included; emits nothing when it is shown as its source.
 ///
 /// Returns whether it emitted the rendering.
 #[track_caller]
-pub fn rendered(viewer: &Viewer, figures: &Figures, (width, height): (f32, f32)) -> bool {
+pub fn rendered(
+    viewer: &Viewer,
+    figures: &Figures,
+    selection: &rustle::SelectionState,
+    (width, height): (f32, f32),
+) -> bool {
     let room = (width, (height - STRIP).max(0.0));
     let Some(rendering) = viewer.rendering() else {
         return false;
     };
     match (rendering, &viewer.contents) {
         (Rendering::Markdown, Contents::Text(document)) => {
-            page(&viewer.path, document.field.text(), figures, room);
+            page(
+                &viewer.path,
+                document.field.text(),
+                figures,
+                selection,
+                room,
+            );
         }
         (Rendering::Vector, Contents::Text(_)) => match &viewer.drawn {
             Some(Ok(picture)) => framed(picture, VECTOR_DENSITY, room),
@@ -153,31 +169,90 @@ pub(crate) fn note(message: &str) {
     parts::note(4, 4, message, 13, Role::Subtle);
 }
 
-/// Emits the markdown `source` of the file at `path` laid out as a page in the middle of a view `room` logical pixels across and down, its links pressable and its diagrams and images drawn as `figures` holds them, diagrams spread across the view.
+/// Emits the rendering of the markdown file `viewer` shows as its source, beside that source, in a pane `width` by `height` logical pixels, strip included, that scrolls on its own: its diagrams and images drawn as `figures` holds them and its text selected as `selection` holds.
 #[track_caller]
-fn page(path: &str, source: &str, figures: &Figures, (width, height): (f32, f32)) {
+pub fn beside(
+    viewer: &Viewer,
+    figures: &Figures,
+    selection: &rustle::SelectionState,
+    (width, height): (f32, f32),
+) {
+    let Some(document) = viewer.document() else {
+        return;
+    };
+    let scroll = rustle::key(&viewer.path, || {
+        rustle::remember(rustle::ScrollState::default).get()
+    });
+    rustle::column_arranged(
+        Modifier::new()
+            .width(width)
+            .fill_max_height()
+            .clip()
+            .vertical_scroll(&scroll),
+        Arrangement::Start,
+        Alignment::Start,
+        || {
+            page(
+                &viewer.path,
+                document.field.text(),
+                figures,
+                selection,
+                (width, (height - STRIP).max(0.0)),
+            );
+        },
+    );
+}
+
+/// Emits the markdown `source` of the file at `path` laid out as a page in the middle of a view `room` logical pixels across and down, its links pressable, its text selected as `selection` holds and its diagrams and images drawn as `figures` holds them, diagrams spread across the view.
+#[track_caller]
+fn page(
+    path: &str,
+    source: &str,
+    figures: &Figures,
+    selection: &rustle::SelectionState,
+    (width, height): (f32, f32),
+) {
     let column = (width - 2.0 * MARGIN).clamp(120.0, PAGE_WIDTH);
     let stage = (
         (width - 2.0 * MARGIN).max(column),
         (height - 2.0 * theme::sp(8)).max(120.0),
     );
-    row_arranged(
+    let operations = crate::events::operations();
+    let pressed = Modifier::new().on_pointer_event(
+        rustle::PointerEventType::Press,
+        rustle::PointerEventPass::Initial,
+        move |event| {
+            if event.button == Some(rustle::PointerButton::Primary) {
+                operations.preview_pressed();
+            }
+        },
+    );
+    rustle::selection_container_with(
         Modifier::new()
             .fill_max_width()
-            .padding_xy(0.0, theme::sp(8)),
-        Arrangement::Center,
-        Alignment::Start,
+            .cursor(rustle::CursorIcon::Text)
+            .chain(pressed),
+        selection,
         || {
-            rustle::column_arranged(
-                Modifier::new().width(column),
-                Arrangement::Start,
+            row_arranged(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_xy(0.0, theme::sp(8)),
+                Arrangement::Center,
                 Alignment::Start,
                 || {
-                    Markdown::new(source, column)
-                        .links(Target::Editor(EditorEvent::PreviewLink(0)))
-                        .figures(figures, Some(path))
-                        .stage(stage.0, stage.1)
-                        .build();
+                    rustle::column_arranged(
+                        Modifier::new().width(column),
+                        Arrangement::Start,
+                        Alignment::Start,
+                        || {
+                            Markdown::new(source, column)
+                                .links(Target::Editor(EditorEvent::PreviewLink(0)))
+                                .figures(figures, Some(path))
+                                .stage(stage.0, stage.1)
+                                .build();
+                        },
+                    );
                 },
             );
         },

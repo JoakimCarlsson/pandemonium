@@ -1252,6 +1252,7 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
     };
     let lines_height = (height - STRIP).max(0.0);
     let source = !shows_rendering(viewer);
+    let split = viewer.shows_split() && viewer.document().is_some();
     let shown_text = viewer.document().filter(|_| source);
     let (columns, row) = (state.wrap_columns(), state.editor.row_height());
     let top = top_in_rows(viewer, columns, row);
@@ -1327,7 +1328,12 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
     };
     let body = || match &viewer.contents {
         _ if !source => {
-            crate::preview::rendered(viewer, &state.figures, (width, height));
+            crate::preview::rendered(
+                viewer,
+                &state.figures,
+                &state.preview_selection,
+                (width, height),
+            );
         }
         Contents::Loading => crate::preview::note("Reading the file."),
         Contents::Message(message) => crate::preview::note(message),
@@ -1397,7 +1403,7 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
                     );
                     if let Some(document) = shown_text
                         && state.editor.minimap
-                        && width >= MINIMAP_ROOM
+                        && (if split { width / 2.0 } else { width }) >= MINIMAP_ROOM
                     {
                         crate::minimap::minimap(
                             document,
@@ -1406,6 +1412,19 @@ pub fn file_view(state: &WorkspaceState, index: usize, width: f32, height: f32) 
                             row,
                             columns,
                             lines_height,
+                        );
+                    }
+                    if split {
+                        rustle::vertical_divider(
+                            Modifier::new().fill_max_height(),
+                            1.0,
+                            theme::color(Role::Border),
+                        );
+                        crate::preview::beside(
+                            viewer,
+                            &state.figures,
+                            &state.preview_selection,
+                            (width / 2.0, height),
                         );
                     }
                 },

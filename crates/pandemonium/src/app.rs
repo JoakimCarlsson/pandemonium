@@ -130,6 +130,12 @@ pub struct App {
     /// Whether the conversation said the primary button went down inside it, for the press
     /// being handled, so its selection stays.
     pressed_in_conversation: bool,
+    /// Whether the rendering of a markdown file said the primary button went down inside it,
+    /// for the press being handled, so its selection stays.
+    pressed_in_preview: bool,
+    /// Whether the text last pressed in was the rendering of a markdown file rather than the
+    /// conversation, which the keys that select all act on.
+    preview_text_last: bool,
     /// The row of the project's files or of the changed files the primary button last went down on, while nothing else was pressed since, so Ctrl+A picks every row of its list.
     list_pressed: Option<Target>,
     /// The handle on the edge of a panel being dragged, how big the panel was when the drag began, and which way the handle grows it.
@@ -348,6 +354,8 @@ impl App {
             modifiers: Modifiers::default(),
             anchor: None,
             pressed_in_conversation: false,
+            pressed_in_preview: false,
+            preview_text_last: false,
             list_pressed: None,
             sash_drag: None,
             settings_surface: None,
@@ -960,6 +968,12 @@ impl App {
     /// tells before the press reaches what it landed on.
     pub(super) fn conversation_pressed(&mut self) {
         self.pressed_in_conversation = true;
+    }
+
+    /// Notes that the primary button went down inside the rendering of a markdown file, as
+    /// the rendering tells before the press reaches what it landed on.
+    pub(super) fn preview_pressed(&mut self) {
+        self.pressed_in_preview = true;
     }
 
     /// Takes a press of the mouse's back button, or of its forward button when not `back`,

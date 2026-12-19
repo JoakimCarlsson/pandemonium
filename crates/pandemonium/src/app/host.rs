@@ -753,6 +753,7 @@ impl App {
             self.deliver();
         }
         self.pressed_in_conversation = false;
+        self.pressed_in_preview = false;
         if std::mem::take(&mut self.event_pending) {
             self.after_interface(None, |_| {});
         }
