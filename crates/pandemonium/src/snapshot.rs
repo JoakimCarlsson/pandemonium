@@ -89,7 +89,7 @@ const MOCKUPS_NARROW_WIDTH: u32 = 760;
 const MOCKUPS_NARROW_HEIGHT: u32 = 1500;
 
 /// The name of the shot of each section of the settings window, after `settings-`.
-pub const SETTINGS_SHOTS: [(&str, Section); 28] = [
+pub const SETTINGS_SHOTS: [(&str, Section); 29] = [
     ("general", Section::General),
     ("appearance", Section::Appearance),
     ("editor", Section::Editor),
@@ -105,6 +105,7 @@ pub const SETTINGS_SHOTS: [(&str, Section); 28] = [
     ("browser", Section::Browser),
     ("git", Section::Git),
     ("worktrees", Section::Worktrees),
+    ("security", Section::Security),
     ("agents", Section::Agents),
     ("agent-servers", Section::AgentServers),
     ("mcp-servers", Section::McpServers),
@@ -565,6 +566,8 @@ pub enum Shot {
     Debugging,
     /// The same file with the dock open on the list of what is wrong with the project.
     Problems,
+    /// The same file with the dock open on what the audit of the project's dependencies found.
+    Dependencies,
     /// The same file with the sidebar hidden.
     SidebarHidden,
     /// The same file with its menu open.
@@ -1506,6 +1509,97 @@ fn problems() -> WorkspaceState {
         ],
     );
     state.bottom = pm_components::dock::BottomTab::Problems;
+    state.terminal = true;
+    state
+}
+
+/// The Rust file with the dock open on an audit of the project's dependencies that found vulnerable and outdated packages.
+fn dependencies() -> WorkspaceState {
+    let mut state = code();
+    state.machine.security.dependency_audit = true;
+    let advisory = |id: &str, cve: &str, severity: &str, summary: &str, fixed: &str| {
+        pm_protocol::AuditAdvisory {
+            id: id.to_owned(),
+            cves: vec![cve.to_owned()],
+            summary: summary.to_owned(),
+            severity: severity.to_owned(),
+            fixed: vec![fixed.to_owned()],
+        }
+    };
+    let audit = pm_protocol::DependencyAudit {
+        files: vec!["Cargo.lock".to_owned(), "web/package-lock.json".to_owned()],
+        packages: 214,
+        vulnerable: vec![
+            pm_protocol::VulnerablePackage {
+                ecosystem: "crates.io".to_owned(),
+                name: "smallvec".to_owned(),
+                version: "1.6.0".to_owned(),
+                direct: true,
+                files: vec!["Cargo.lock".to_owned()],
+                advisories: vec![advisory(
+                    "GHSA-43w2-9j62-hq99",
+                    "CVE-2021-25900",
+                    "CRITICAL",
+                    "Buffer overflow in SmallVec::insert_many",
+                    "1.6.1",
+                )],
+            },
+            pm_protocol::VulnerablePackage {
+                ecosystem: "npm".to_owned(),
+                name: "axios".to_owned(),
+                version: "0.21.1".to_owned(),
+                direct: false,
+                files: vec!["web/package-lock.json".to_owned()],
+                advisories: vec![
+                    advisory(
+                        "GHSA-cph5-m8f7-6c5x",
+                        "CVE-2021-3749",
+                        "HIGH",
+                        "axios Inefficient Regular Expression Complexity vulnerability",
+                        "0.21.2",
+                    ),
+                    advisory(
+                        "GHSA-wf5p-g6vw-rhxx",
+                        "CVE-2023-45857",
+                        "MODERATE",
+                        "Axios Cross-Site Request Forgery Vulnerability",
+                        "0.28.0",
+                    ),
+                ],
+            },
+        ],
+        outdated: vec![
+            pm_protocol::OutdatedPackage {
+                ecosystem: "crates.io".to_owned(),
+                name: "time".to_owned(),
+                current: "0.1.43".to_owned(),
+                latest: "0.3.41".to_owned(),
+                major: true,
+                deprecated: None,
+            },
+            pm_protocol::OutdatedPackage {
+                ecosystem: "npm".to_owned(),
+                name: "request".to_owned(),
+                current: "2.88.2".to_owned(),
+                latest: "2.88.2".to_owned(),
+                major: false,
+                deprecated: Some("request has been deprecated".to_owned()),
+            },
+        ],
+        notes: Vec::new(),
+        failed: None,
+    };
+    let held = state.docked().map(|session| {
+        (
+            state.machine_of(session).unwrap_or_default(),
+            session.directory.clone(),
+        )
+    });
+    if let Some((host, directory)) = held {
+        state = state.with_dependency_audit(host, directory, audit);
+    }
+    state.outbox.clear();
+    state.bottom = pm_components::dock::BottomTab::Dependencies;
     state.terminal = true;
     state
 }
@@ -3652,6 +3746,7 @@ impl Shot {
             Self::Hovering => Screen::Workspace(hovering()),
             Self::Debugging => Screen::Workspace(debugging()),
             Self::Problems => Screen::Workspace(problems()),
+            Self::Dependencies => Screen::Workspace(dependencies()),
             Self::SidebarHidden => {
                 let mut state = code();
                 state.sidebar_open = false;

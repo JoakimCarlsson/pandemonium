@@ -1651,6 +1651,10 @@ pub struct WorkspaceState {
     pub problems_scroll: rustle::ScrollState,
     /// The problem of the list the reader pressed, whose place is to be shown.
     pub problem_picked: Option<usize>,
+    /// What the last audit of each folder's dependencies found, by the folder and the machine it is on.
+    pub dependency_audits: std::collections::HashMap<ProblemsKey, pm_protocol::DependencyAudit>,
+    /// How far down the dependencies tab of the dock is scrolled, in logical pixels.
+    pub dependencies_scroll: rustle::ScrollState,
     /// How many columns and lines the dock's window last held.
     pub terminal_size: (u16, u16),
     /// The name the next shell gets in this window.

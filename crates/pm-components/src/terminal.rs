@@ -141,6 +141,13 @@ pub fn terminal(state: &WorkspaceState, session: &Session, width: f32, page: f32
                             shown == BottomTab::Problems,
                             Target::Terminal(TerminalEvent::BottomProblems),
                         );
+                        pane_tab(
+                            "Dependencies",
+                            Some(crate::dependencies_panel::tally(state))
+                                .filter(|count| *count > 0),
+                            shown == BottomTab::Dependencies,
+                            Target::Terminal(TerminalEvent::BottomDependencies),
+                        );
                         if state.debug_docked() {
                             pane_tab(
                                 "Debug Console",
@@ -180,6 +187,9 @@ pub fn terminal(state: &WorkspaceState, session: &Session, width: f32, page: f32
                     });
                     match shown {
                         BottomTab::Problems => crate::problems_panel::problems_tab(state),
+                        BottomTab::Dependencies => {
+                            crate::dependencies_panel::dependencies_tab(state)
+                        }
                         BottomTab::Debug => crate::debug_panel::debug_tab(state),
                         BottomTab::Terminal => {
                             if let Some(tab) = session.terminals.get(session.terminal_active) {

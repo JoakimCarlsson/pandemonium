@@ -432,6 +432,7 @@ impl Setting {
             Self::CopyOnSelect => &mut window.terminal.copy_on_select,
             Self::AutoFetch => &mut machine.git.auto_fetch,
             Self::LocalHistory => &mut machine.history.enabled,
+            Self::DependencyAudit => &mut machine.security.dependency_audit,
             Self::GitWordDiff => &mut window.git.word_diff,
             Self::Memory => &mut machine.agents.memory,
             Self::Checkpoints => &mut machine.agents.checkpoints,

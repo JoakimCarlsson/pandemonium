@@ -90,6 +90,14 @@ impl Default for HistoryPreferences {
     }
 }
 
+/// What a server checks the projects it works on for.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecurityPreferences {
+    /// Whether it audits the dependencies each open project's lockfiles pin, when the project is opened and whenever a lockfile changes: every pinned version is checked against the OSV vulnerability database and each direct dependency's registry is asked for its newest release, so the package names and versions leave the machine. Off until the reader turns it on.
+    pub dependency_audit: bool,
+}
+
 /// What a new session starts with.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -282,6 +290,8 @@ pub struct MachineSettings {
     pub extensions: BTreeMap<String, ExtensionPreferences>,
     /// What is set for each language server, by the server's id, whichever language it reads; a server not named is as its language starts it.
     pub servers: BTreeMap<String, pm_lsp::ServerOverride>,
+    /// What it checks the projects it works on for.
+    pub security: SecurityPreferences,
 }
 
 impl MachineSettings {

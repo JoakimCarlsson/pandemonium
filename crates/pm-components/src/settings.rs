@@ -103,13 +103,15 @@ pub enum Section {
     Tools,
     /// The servers the window knows and where new projects go.
     Servers,
+    /// What the server checks the projects it works on for.
+    Security,
     /// The settings a search found, on whatever page they are.
     Results,
 }
 
 impl Section {
     /// Every section, in the order the list shows them, each followed by the ones inside it.
-    pub const ALL: [Section; 28] = [
+    pub const ALL: [Section; 29] = [
         Section::General,
         Section::Appearance,
         Section::Editor,
@@ -125,6 +127,7 @@ impl Section {
         Section::Browser,
         Section::Git,
         Section::Worktrees,
+        Section::Security,
         Section::Agents,
         Section::AgentServers,
         Section::McpServers,
@@ -151,6 +154,7 @@ impl Section {
             Self::Git => "Git",
             Self::Worktrees => "Worktrees",
             Self::Servers => "Servers",
+            Self::Security => "Security",
             Self::Results => "Search Results",
             Self::Editor => "Editor",
             Self::EditorEditing => "Editing",
@@ -183,6 +187,7 @@ impl Section {
             Self::Browser => phosphor::GLOBE,
             Self::Git | Self::Worktrees => phosphor::GIT_BRANCH,
             Self::Servers | Self::McpServers => phosphor::PLUG,
+            Self::Security => phosphor::SHIELD,
             Self::Keymap => phosphor::COMMAND,
             Self::AgentServers => phosphor::FOLDER,
             Self::ModelServers => phosphor::LIGHTNING,
