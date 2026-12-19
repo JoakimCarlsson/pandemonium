@@ -968,7 +968,18 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         Request::Diagnostics => Response::Diagnostics {
             files: crate::diagnostics::files(crate::diagnostics::SERVER),
         },
-        Request::Insights { directory } => crate::insights::answer(core, &place(&directory)),
+        Request::Insights { directory } => crate::insights::answer(core, Some(&place(&directory))),
+        Request::AllInsights => crate::insights::answer(core, None),
+        Request::TraceSessions => crate::traces::sessions(core),
+        Request::TraceSpans { session } => crate::traces::spans(session),
+        Request::ExportTraces { sessions } => crate::traces::export(core, &sessions),
+        Request::DeleteTraces { sessions } => crate::traces::delete(core, &sessions),
+        Request::RateTurn {
+            session,
+            turn,
+            good,
+            note,
+        } => crate::traces::rate(core, session, turn, good, note.as_deref()),
         Request::MachineSettings => Response::MachineSettings {
             settings: crate::machine::settings(),
         },

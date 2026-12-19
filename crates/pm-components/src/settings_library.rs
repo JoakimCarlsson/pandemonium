@@ -133,7 +133,7 @@ impl WorkspaceState {
                 .sessions
                 .get(index)
                 .map(|session| session.project.unwrap_or(0)),
-            Page::Chat | Page::History | Page::Extensions => Some(0),
+            Page::Chat | Page::History | Page::Extensions | Page::Traces => Some(0),
         }
         .filter(|project| self.projects.get(*project).is_some());
         Some((project, self.agent_now()))

@@ -377,6 +377,9 @@ impl View {
             Page::Project(project) => Saved::Project(path(project)),
             Page::History => Saved::History,
             Page::Extensions => Saved::Extensions,
+            Page::Traces => Saved::Chat {
+                host: state.chat_on.clone(),
+            },
         };
         let with_files = matches!(page, Saved::Session { .. })
             || matches!(

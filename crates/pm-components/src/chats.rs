@@ -46,7 +46,7 @@ impl WorkspaceState {
                 self.projects.get(project).and_then(Project::host)
             }
             Page::Chat => self.chat_on.clone(),
-            Page::History | Page::Extensions => None,
+            Page::History | Page::Extensions | Page::Traces => None,
         }
     }
 

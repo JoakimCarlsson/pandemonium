@@ -41,6 +41,7 @@ mod session_tools;
 mod sessions;
 mod tasks;
 mod terminals;
+mod traces;
 mod trust;
 mod uploads;
 

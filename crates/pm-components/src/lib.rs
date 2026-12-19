@@ -193,6 +193,7 @@ pub mod theme;
 pub mod tile;
 pub mod title_bar;
 pub mod tooltip;
+pub mod traces;
 pub mod trail;
 pub mod tree;
 pub mod tree_actions;

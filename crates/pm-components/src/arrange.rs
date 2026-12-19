@@ -316,7 +316,7 @@ impl WorkspaceState {
             Page::Session(position) => moved.get(position).copied().flatten().map(Page::Session),
             Page::New(project) => map.get(project).copied().flatten().map(Page::New),
             Page::Project(project) => map.get(project).copied().flatten().map(Page::Project),
-            page @ (Page::Chat | Page::History | Page::Extensions) => Some(page),
+            page @ (Page::Chat | Page::History | Page::Extensions | Page::Traces) => Some(page),
         };
         match shown {
             Some(page) => self.page = page,

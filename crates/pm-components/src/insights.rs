@@ -16,13 +16,13 @@ use crate::theme::{self, Frame, Radius, Role};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Insights {
     /// The project they were asked for, by position, and nothing before the first ask.
-    asked: Option<usize>,
+    pub(crate) asked: Option<usize>,
     /// Whether the server has yet to answer.
-    waiting: bool,
+    pub(crate) waiting: bool,
     /// Why they could not be worked out, when they could not.
-    trouble: Option<String>,
+    pub(crate) trouble: Option<String>,
     /// What was found.
-    report: InsightsReport,
+    pub(crate) report: InsightsReport,
 }
 
 impl WorkspaceState {
@@ -189,10 +189,10 @@ fn severity_look(severity: u8) -> (Role, rustle::Icon) {
     }
 }
 
-/// Emits the card of the finding at `index`: its mark, what was found, the evidence, the
-/// sessions it was seen in, and the button that asks an agent to fix it.
+/// Emits the card of `finding`: its mark, what was found, the evidence, the sessions it was
+/// seen in, and the button that asks an agent to fix it, which hands the workspace `fix`.
 #[track_caller]
-fn finding_card(index: usize, finding: &Finding) {
+fn finding_card(fix: Target, finding: &Finding) {
     let (tone, mark) = severity_look(finding.severity);
     rustle::row_arranged(
         Modifier::new()
@@ -247,22 +247,28 @@ fn finding_card(index: usize, finding: &Finding) {
                     }
                 },
             );
-            button::small_button(
-                "Fix with agent",
-                Target::Sidebar(SidebarEvent::InsightFix(index)),
-                Variant::Outline,
-            )
-            .with_icon(phosphor::SPARKLE)
-            .build();
+            button::small_button("Fix with agent", fix, Variant::Outline)
+                .with_icon(phosphor::SPARKLE)
+                .build();
         },
     );
 }
 
-/// Emits how the sessions of the project went, as the overview shows it: figures, the tools
-/// used, what to change and the costliest sessions.
+/// Emits the project overview's insights for `state`.
 #[track_caller]
 pub fn section(state: &WorkspaceState) {
-    let held = &state.insights;
+    shown(
+        &state.insights,
+        Target::Sidebar(SidebarEvent::InsightsRefresh),
+        |index| Target::Sidebar(SidebarEvent::InsightFix(index)),
+    );
+}
+
+/// Emits how the sessions `held` speaks of went: figures, the tools used, what to change and
+/// the costliest sessions; its refresh button hands the workspace `refresh`, and the fix button
+/// of the finding at a position hands it `fix` of that position.
+#[track_caller]
+pub(crate) fn shown(held: &Insights, refresh: Target, fix: impl Fn(usize) -> Target) {
     let report = &held.report;
     rustle::column_arranged(
         Modifier::new().fill_max_width(),
@@ -284,12 +290,9 @@ pub fn section(state: &WorkspaceState) {
                     if held.waiting {
                         crate::icons::spinner(3.5, Role::Muted);
                     }
-                    button::Button::icon(
-                        phosphor::ARROWS_CLOCKWISE,
-                        Target::Sidebar(SidebarEvent::InsightsRefresh),
-                    )
-                    .tooltip("Look at the sessions again")
-                    .build();
+                    button::Button::icon(phosphor::ARROWS_CLOCKWISE, refresh)
+                        .tooltip("Look at the sessions again")
+                        .build();
                 },
             );
             if let Some(trouble) = &held.trouble {
@@ -309,18 +312,43 @@ pub fn section(state: &WorkspaceState) {
                 );
                 return;
             }
-            rustle::row_arranged(
+            rustle::flow_row_with(
                 Modifier::new().fill_max_width(),
-                Arrangement::SpacedBy(theme::sp(8)),
-                Alignment::Start,
+                rustle::FlowOptions::new(theme::sp(8), theme::sp(3)),
                 || {
+                    let share = |part: u32, whole: u32| {
+                        format!("{:.1}%", part as f32 * 100.0 / whole.max(1) as f32)
+                    };
                     figure(report.sessions.to_string(), "sessions");
                     figure(report.turns.to_string(), "turns");
+                    figure(share(report.failed_turns, report.turns), "turns failed");
                     figure(report.tools.to_string(), "tool calls");
-                    let failed = report.failed as f32 * 100.0 / report.tools.max(1) as f32;
-                    figure(format!("{failed:.1}%"), "tool calls failed");
+                    figure(share(report.failed, report.tools), "tool calls failed");
                     if let Some(cost) = report.cost {
                         figure(dollars(cost), "spent");
+                    }
+                    if report.requests > 0 {
+                        figure(
+                            format!(
+                                "{:.1}s",
+                                report.model_millis as f32 / 1000.0 / report.requests as f32
+                            ),
+                            "per model request",
+                        );
+                    }
+                    if report.test_runs > 0 {
+                        figure(
+                            share(report.test_failures, report.test_runs),
+                            "test runs failed",
+                        );
+                    }
+                    figure(report.reverted_turns.to_string(), "turns taken back");
+                    figure(report.compactions.to_string(), "compactions");
+                    if report.permission_asks > 0 {
+                        figure(
+                            format!("{}/{}", report.permission_denied, report.permission_asks),
+                            "questions refused",
+                        );
                     }
                 },
             );
@@ -337,7 +365,7 @@ pub fn section(state: &WorkspaceState) {
                 );
             }
             for (index, finding) in report.findings.iter().enumerate() {
-                rustle::key(("finding", index), || finding_card(index, finding));
+                rustle::key(("finding", index), || finding_card(fix(index), finding));
             }
             if !report.costly.is_empty() {
                 rustle::column_arranged(

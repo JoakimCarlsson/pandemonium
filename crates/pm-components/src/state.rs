@@ -561,6 +561,25 @@ pub enum Outgoing {
     },
     /// Asks the server for the agents added by hand and the tool servers every agent is started with.
     LoadServers,
+    /// Asks the server which sessions keep a trace.
+    TraceSessions,
+    /// Asks the server for the spans of one session's trace.
+    TraceSpans {
+        /// The session's number.
+        session: u64,
+    },
+    /// Asks the server how every session it holds went.
+    AllInsights,
+    /// Asks the server for traces as one file, to save on this machine.
+    ExportTraces {
+        /// The sessions' numbers; every session when empty.
+        sessions: Vec<u64>,
+    },
+    /// Asks the server to delete traces.
+    DeleteTraces {
+        /// The sessions' numbers; every session when empty.
+        sessions: Vec<u64>,
+    },
     /// Asks every connected server what its sessions used over the last `days` days, today included.
     UsageReport {
         /// How many days the report covers.
@@ -1089,6 +1108,15 @@ pub enum Outgoing {
         /// The turn, by how many of the reader's turns came before it.
         turn: u64,
     },
+    /// Says what the reader thought of the reply to one of their turns of a session.
+    RateTurn {
+        /// The session, by position.
+        session: usize,
+        /// The turn, by how many of the reader's turns came before it.
+        turn: u64,
+        /// Whether the reply was good.
+        good: bool,
+    },
     /// Takes what one of the reader's turns changed back out of the files of a session.
     UndoTurn {
         /// The session, by position.
@@ -1480,6 +1508,8 @@ pub enum Page {
     History,
     /// The extensions there are to install.
     Extensions,
+    /// What crab recorded of every session.
+    Traces,
 }
 
 /// Which view of a session is showing.
@@ -1551,6 +1581,10 @@ pub struct WorkspaceState {
     pub project_search: crate::project_search::ProjectSearch,
     /// How the sessions of the project whose overview is shown went.
     pub insights: crate::insights::Insights,
+    /// What the traces page knows.
+    pub traces: crate::traces::Traces,
+    /// How far down the traces page is scrolled, in logical pixels.
+    pub traces_scroll: rustle::ScrollState,
     /// The hits of a search shown as one document, while they are.
     pub excerpts: Option<crate::excerpts::Excerpts>,
     /// The page of the web beside the work, while one is open.
@@ -2150,6 +2184,13 @@ impl WorkspaceState {
             }
             action if is_picker(action) => return self.folder_picker_pressed(action),
             Target::Sidebar(SidebarEvent::History) => self.page = Page::History,
+            Target::Sidebar(SidebarEvent::Traces) => self.traces_opened(),
+            Target::Sidebar(SidebarEvent::TracesRefresh) => self.ask_traces(),
+            Target::Sidebar(SidebarEvent::TraceSession(row)) => self.pick_trace(row),
+            Target::Sidebar(SidebarEvent::TraceBadTurn(index)) => self.pick_bad_turn(index),
+            Target::Sidebar(SidebarEvent::TraceExport(all)) => self.export_traces(all),
+            Target::Sidebar(SidebarEvent::TraceDelete(all)) => self.delete_traces(all),
+            Target::Sidebar(SidebarEvent::TraceInsightFix(index)) => self.fix_global_finding(index),
             Target::Sidebar(SidebarEvent::NewChat) => self.start_chat(),
             Target::Settings(SettingsEvent::Extensions) => return self.with_extensions_page(),
             action if crate::extensions::is_extensions(action) => {
@@ -2554,6 +2595,9 @@ impl WorkspaceState {
             Target::Chat(ChatEvent::Rewind(index)) if index < self.messages_open() => {
                 self.rewind(index);
             }
+            Target::Chat(ChatEvent::Rate(index, good)) if index < self.messages_open() => {
+                self.rate(index, good)
+            }
             Target::Chat(ChatEvent::Fork(index)) if index < self.messages_open() => {
                 self.fork(index)
             }
@@ -2701,6 +2745,35 @@ impl WorkspaceState {
         let turn = held.turn_of(index);
         self.prompt = prompt_field(&message.text);
         self.outbox.push(Outgoing::Rewind { session, turn });
+    }
+
+    /// Rates the agent's reply at `index` of the open session `good` or not, unless it is being
+    /// written or already rated so; the reply shows the rating.
+    fn rate(&mut self, index: usize, good: bool) {
+        let Page::Session(session) = self.page else {
+            return;
+        };
+        let held = &mut self.sessions[session];
+        let writing = held.status == Status::Working && index + 1 == held.messages.len();
+        let Some(turn) = held.turn_of(index).checked_sub(1) else {
+            return;
+        };
+        let Some(reply) = held
+            .messages
+            .get_mut(index)
+            .filter(|reply| !reply.from_user)
+        else {
+            return;
+        };
+        if writing || reply.rated == Some(good) {
+            return;
+        }
+        reply.rated = Some(good);
+        self.outbox.push(Outgoing::RateTurn {
+            session,
+            turn,
+            good,
+        });
     }
 
     /// Starts a session that branches off the open session's conversation after the agent's reply at `index`.
@@ -3010,7 +3083,7 @@ impl WorkspaceState {
                 self.tab = Tab::Chat;
                 index
             }
-            Page::Project(_) | Page::History | Page::Extensions => return,
+            Page::Project(_) | Page::History | Page::Extensions | Page::Traces => return,
         };
         let files = self.take_prompt();
         let held = &mut self.sessions[session];

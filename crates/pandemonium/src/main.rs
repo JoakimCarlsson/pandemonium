@@ -246,6 +246,8 @@ fn main() {
             Some("started-handed-over") => Shot::StartedHandedOver,
             Some("overview") => Shot::Overview,
             Some("insights") => Shot::Insights,
+            Some("traces") => Shot::Traces,
+            Some("traces-quality") => Shot::TracesQuality,
             Some("submodules") => Shot::Submodules,
             Some("overviewdiff") => Shot::OverviewDiff,
             Some("overviewchangemenu") => Shot::OverviewChangeMenu,

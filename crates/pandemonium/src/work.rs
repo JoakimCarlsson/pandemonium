@@ -26,6 +26,7 @@ mod import;
 mod machine;
 pub(crate) mod picture;
 mod tasks;
+mod traces;
 mod watch;
 
 /// The count of files asked for in a listing: more than any folder holds, so every file is listed, and small enough for a server of any word size to read.
@@ -122,6 +123,16 @@ enum Pending {
     McpServers,
     /// What the sessions of the server on this machine used over this many days.
     Usage(Host, u32),
+    /// Which sessions keep a trace.
+    TraceSessions,
+    /// The spans of this session's trace.
+    TraceSpans(u64),
+    /// How every session went.
+    AllInsights,
+    /// Traces as one file, to save on this machine.
+    ExportTraces,
+    /// Whether traces were deleted.
+    DeleteTraces,
     /// The files the server of this machine keeps about its own health, for the bug report being gathered.
     Diagnostics(Host),
     /// The model servers declared on this machine's server, as they stand after a change or as they were asked for.
@@ -1532,6 +1543,20 @@ impl Work {
                     },
                     Pending::Revisions(session, format!("Turn {} changes", turn + 1), Some(turn)),
                 ),
+                Outgoing::RateTurn {
+                    session,
+                    turn,
+                    good,
+                } => self.ask_session(
+                    session,
+                    |number| Request::RateTurn {
+                        session: number,
+                        turn,
+                        good,
+                        note: None,
+                    },
+                    Pending::Nothing,
+                ),
                 Outgoing::UndoTurn {
                     session,
                     turn,
@@ -2038,6 +2063,27 @@ impl Work {
                 Outgoing::Open { address } => {
                     self.followed.push(address);
                 }
+                Outgoing::TraceSessions => {
+                    self.ask(&None, Request::TraceSessions, Pending::TraceSessions)
+                }
+                Outgoing::TraceSpans { session } => self.ask(
+                    &None,
+                    Request::TraceSpans { session },
+                    Pending::TraceSpans(session),
+                ),
+                Outgoing::AllInsights => {
+                    self.ask(&None, Request::AllInsights, Pending::AllInsights)
+                }
+                Outgoing::ExportTraces { sessions } => self.ask(
+                    &None,
+                    Request::ExportTraces { sessions },
+                    Pending::ExportTraces,
+                ),
+                Outgoing::DeleteTraces { sessions } => self.ask(
+                    &None,
+                    Request::DeleteTraces { sessions },
+                    Pending::DeleteTraces,
+                ),
                 Outgoing::UsageReport { days } => {
                     for host in self.usage_hosts() {
                         self.ask(
@@ -2761,6 +2807,41 @@ impl Work {
                     model.change(|state| state.with_library_failed(reason));
                 }
             },
+            Pending::TraceSessions => {
+                let answer = match response {
+                    Response::TraceSessions { sessions } => Ok(sessions),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_trace_sessions(answer));
+            }
+            Pending::TraceSpans(session) => {
+                if let Response::TraceSpans { session, spans } = response {
+                    model.change(|state| state.with_trace_spans(session, spans));
+                } else {
+                    model.change(|state| state.with_trace_spans(session, Vec::new()));
+                }
+            }
+            Pending::AllInsights => {
+                let answer = match response {
+                    Response::Insights { report } => Ok(report),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_all_insights(answer));
+            }
+            Pending::ExportTraces => {
+                let saved = match response {
+                    Response::ExportedTraces { text } => crate::work::traces::save_export(&text),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_traces_exported(saved));
+            }
+            Pending::DeleteTraces => {
+                let answer = match response {
+                    Response::Done => Ok(()),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_traces_deleted(answer));
+            }
             Pending::Usage(host, days) => {
                 let answer = match response {
                     Response::UsageReport { report } => Ok(report),

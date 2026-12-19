@@ -35,6 +35,7 @@ mod panes;
 mod pauses;
 mod pointer;
 mod popups;
+mod rating;
 mod scrolling;
 mod scrolling_large;
 mod selection;

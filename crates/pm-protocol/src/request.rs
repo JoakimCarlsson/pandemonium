@@ -1472,6 +1472,37 @@ pub enum Request {
         /// The project's folder.
         directory: String,
     },
+    /// How every session the server holds went, across all projects; answered with `insights`.
+    AllInsights,
+    /// The sessions whose traces the server keeps; answered with `trace_sessions`.
+    TraceSessions,
+    /// The spans of the trace of one session; answered with `trace_spans`.
+    TraceSpans {
+        /// The session's number.
+        session: u64,
+    },
+    /// The traces of some sessions as one file of JSON lines, one span a line, each with its session; answered with `exported_traces`.
+    ExportTraces {
+        /// The sessions' numbers; every session with a trace when empty.
+        sessions: Vec<u64>,
+    },
+    /// Deletes the traces of some sessions, leaving their histories; answered with `done`.
+    DeleteTraces {
+        /// The sessions' numbers; every session with a trace when empty.
+        sessions: Vec<u64>,
+    },
+    /// Says what the reader thought of the reply to the reader's turn `turn` of a session, kept in the session's trace; answered with `done`.
+    RateTurn {
+        /// The session.
+        session: u64,
+        /// The turn, by how many of the reader's turns came before it.
+        turn: u64,
+        /// Whether the reply was good.
+        good: bool,
+        /// What the reader said about it.
+        #[serde(default)]
+        note: Option<String>,
+    },
 }
 
 #[cfg(test)]
