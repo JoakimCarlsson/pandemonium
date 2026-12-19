@@ -164,7 +164,10 @@ pub(crate) fn figure(bytes: &[u8], truncated: bool) -> Result<Drawing, String> {
     })
 }
 
-/// The diagram written in mermaid as `source`, drawn in the colours of `palette`, or why it could not be drawn.
+/// How many times sharper than a vector picture a diagram is drawn, so it stays sharp when zoomed in, as far as the longest side kept allows.
+const DIAGRAM_DETAIL: f32 = 4.0;
+
+/// The diagram written in mermaid as `source`, drawn in the colours of `palette` sharp enough to be zoomed in on, or why it could not be drawn.
 pub(crate) fn diagram(source: &str, palette: &Palette) -> Result<Drawing, String> {
     let mut theme = if palette.dark {
         mermaid_svg::Theme::dark()
@@ -175,9 +178,14 @@ pub(crate) fn diagram(source: &str, palette: &Palette) -> Result<Drawing, String
     theme.responsive = false;
     let svg = mermaid_svg::render_with(source, &theme)
         .map_err(|error| format!("This diagram could not be drawn: {error}"))?;
-    draw_sized(&svg, 1.0).map(|picture| Drawing {
+    let (natural_width, natural_height) = SvgPainter::from_str(&svg)
+        .map_err(|error| format!("This diagram could not be drawn: {error}"))?
+        .intrinsic_size();
+    let sharpest = (natural_width.max(natural_height) * VECTOR_DENSITY * DIAGRAM_DETAIL)
+        .min(LONGEST_SIDE as f32);
+    draw_sized(&svg, sharpest).map(|picture| Drawing {
+        density: picture.width() as f32 / natural_width.max(1.0),
         picture,
-        density: VECTOR_DENSITY,
     })
 }
 

@@ -95,3 +95,60 @@ fn selecting_across_a_wrapped_line_copies_one_line() {
     );
     assert!(!picked.contains('\n'), "{picked:?}");
 }
+
+/// A markdown file holding nothing but a diagram.
+const DIAGRAMMED: &str = "# Diagram\n\n```mermaid\nflowchart LR\n    A --> B\n```\n";
+
+/// The workspace previewing [`DIAGRAMMED`] as `README.md`, once its diagram is drawn.
+fn diagrammed() -> Rig {
+    let mut rig = Rig::new(previewing("README.md", DIAGRAMMED), SIZE);
+    for _ in 0..200 {
+        if drawn_diagram(&rig).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        rig.wait(25);
+    }
+    rig
+}
+
+/// Where the diagram of [`DIAGRAMMED`] is drawn in the window, the only picture of the file, once it is.
+fn drawn_diagram(rig: &Rig) -> Option<rustle::Rect> {
+    rig.commands().iter().find_map(|command| match command {
+        rustle::DrawCommand::Image { rect, .. } => Some(*rect),
+        _ => None,
+    })
+}
+
+/// Where the diagram of [`DIAGRAMMED`] is drawn in the window.
+fn diagram(rig: &Rig) -> rustle::Rect {
+    drawn_diagram(rig).expect("the diagram is drawn")
+}
+
+/// A diagram is dragged to pan it, zoomed about the pointer by the wheel with Control held, and put back by a double click.
+#[test]
+fn a_diagram_pans_and_zooms() {
+    let mut rig = diagrammed();
+    let first = diagram(&rig);
+    let band = pm_components::shadow_margin();
+    let at = (
+        first.origin.x + first.size.width / 2.0 - band,
+        first.origin.y + first.size.height / 2.0 - band,
+    );
+    rig.drag(at, (at.0 + 50.0, at.1 - 20.0), 5);
+    rig.wait(300);
+    let dragged = diagram(&rig);
+    assert_eq!(dragged.origin.x - first.origin.x, 50.0);
+    assert_eq!(dragged.origin.y - first.origin.y, -20.0);
+    rig.move_to(at);
+    rig.hold(CONTROL);
+    rig.wheel(-200.0);
+    rig.hold(Modifiers::NONE);
+    rig.wait(300);
+    let zoomed = diagram(&rig);
+    assert!(zoomed.size.width > dragged.size.width * 1.2, "{zoomed:?}");
+    rig.click(at);
+    rig.click(at);
+    rig.wait(300);
+    assert_eq!(diagram(&rig), first);
+}

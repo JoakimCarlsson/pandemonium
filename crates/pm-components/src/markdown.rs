@@ -12,8 +12,8 @@ use rustle::{CursorIcon, Modifier};
 use crate::CodeBox;
 use crate::events::Interactive;
 use crate::figures::{
-    Figures, diagram_key, diagram_node, figure_marks, formula_key, image_key, images_node,
-    is_diagram,
+    Drawing, Figures, diagram_key, diagram_node, diagram_viewer, figure_marks, formula_key,
+    image_key, images_node, is_diagram,
 };
 use crate::parts::{glyph, line};
 use crate::target::Target;
@@ -67,6 +67,8 @@ pub struct Markdown<'a> {
     /// The characters at the end of the source that fade in, as [`crate::pacing::Shown`]
     /// gives them: how many characters from the end each run starts, with its opacity.
     fade: Vec<(usize, f32)>,
+    /// The room across and down of the view the text is set in, which diagrams spread to, when they do.
+    stage: Option<(f32, f32)>,
 }
 
 impl<'a> Markdown<'a> {
@@ -84,6 +86,7 @@ impl<'a> Markdown<'a> {
             place: None,
             identity: None,
             fade: Vec::new(),
+            stage: None,
         }
     }
 
@@ -130,6 +133,12 @@ impl<'a> Markdown<'a> {
     }
 
     /// Fold-outs whose summaries are named from `base` on, in the order the
+    /// Diagrams spread past the text to the width of the view it is set in, `width` by `height` logical pixels of room, and first shown as large as fits that room.
+    pub fn stage(mut self, width: f32, height: f32) -> Self {
+        self.stage = Some((width, height));
+        self
+    }
+
     /// source has them as [`Target::offset`] counts them, closed but for those placed in `unfolded`.
     pub fn details(mut self, base: Target, unfolded: Vec<usize>) -> Self {
         self.details = Some(base);
@@ -176,7 +185,7 @@ impl<'a> Markdown<'a> {
             Arrangement::SpacedBy(theme::sp(3)),
             Alignment::Start,
             || {
-                rustle::skippable((whole, width.to_bits()), || {
+                rustle::skippable((whole, width.to_bits(), stage_bits(self.stage)), || {
                     let blocks = pm_markdown::parse(self.source);
                     self.emit_blocks(
                         blocks
@@ -222,7 +231,7 @@ impl<'a> Markdown<'a> {
             Arrangement::SpacedBy(theme::sp(3)),
             Alignment::Start,
             || {
-                rustle::skippable((whole, width.to_bits()), || {
+                rustle::skippable((whole, width.to_bits(), stage_bits(self.stage)), || {
                     self.emit_blocks(parsed.blocks(), &drawn);
                 });
             },
@@ -264,7 +273,7 @@ impl<'a> Markdown<'a> {
                 fade_key(&fade),
             ));
             rustle::key(key, || {
-                rustle::kept((key, width.to_bits()), || {
+                rustle::kept((key, width.to_bits(), stage_bits(self.stage)), || {
                     Layout {
                         pixels: self.pixels,
                         details: self.details,
@@ -273,6 +282,7 @@ impl<'a> Markdown<'a> {
                         links: self.links,
                         figures: self.figures,
                         place: self.place,
+                        stage: self.stage,
                         fade: Some(fade).filter(|fade| !fade.is_empty()),
                     }
                     .block(block, self.tone, width);
@@ -298,6 +308,8 @@ struct Layout<'s> {
     figures: Option<&'s Figures>,
     /// The markdown file the source is, which the paths of its images start from.
     place: Option<&'s str>,
+    /// The room across and down of the view the text is set in, which diagrams spread to, when they do.
+    stage: Option<(f32, f32)>,
     /// How the end of the running text fades in, for the text that ends the block being laid
     /// out, as [`Markdown::fade`] gives it.
     fade: Option<Vec<(usize, f32)>>,
@@ -357,12 +369,17 @@ impl Layout<'_> {
                 self.text_fading(Modifier::new(), spans, (pixels, true), tone, width, fade);
             }
             Block::List { start, items } => self.list(*start, items, tone, width),
-            Block::Code { language, text } if is_diagram(language) => self.figure(
-                text,
-                diagram_key(text),
-                "This diagram could not be drawn.",
-                width,
-            ),
+            Block::Code { language, text } if is_diagram(language) => {
+                let stage = self.stage;
+                self.figure(
+                    text,
+                    diagram_key(text),
+                    "This diagram could not be drawn.",
+                    (width, &move |drawing, width| {
+                        diagram_viewer(drawing, width, stage)
+                    }),
+                )
+            }
             Block::Code { language, text } => self.code(language, text, width),
             Block::Quote(blocks) => {
                 let inset = theme::sp(QUOTE_INDENT / 4.0 - 0.5);
@@ -393,7 +410,7 @@ impl Layout<'_> {
                 text,
                 formula_key(text),
                 "This formula could not be set.",
-                width,
+                (width, &diagram_node),
             ),
             Block::Images { images, centered } => images_node(
                 images,
@@ -587,11 +604,11 @@ impl Layout<'_> {
         .build();
     }
 
-    /// Emits the figure written as `source` and kept under `key`, drawn when its drawing has arrived, and otherwise its source as code, with `failed` under it when it could not be drawn.
+    /// Emits the figure written as `source` and kept under `key`, drawn by `shown` at most `width` logical pixels wide when its drawing has arrived, and otherwise its source as code, with `failed` under it when it could not be drawn.
     #[track_caller]
-    fn figure(&mut self, source: &str, key: u64, failed: &str, width: f32) {
+    fn figure(&mut self, source: &str, key: u64, failed: &str, (width, shown): (f32, &Shown)) {
         match self.figures.and_then(|figures| figures.get(&key)) {
-            Some(Ok(drawing)) => diagram_node(drawing, width),
+            Some(Ok(drawing)) => shown(drawing, width),
             Some(Err(_)) => {
                 let pixels = self.pixels;
                 rustle::column_arranged(
@@ -960,6 +977,14 @@ fn running_colour(inline: Inline, tone: Role) -> rustle::Color {
         Inline { link: true, .. } => theme::color(Role::Accent),
         _ => theme::color(tone),
     }
+}
+
+/// What draws an arrived figure's drawing at most the given logical pixels wide.
+type Shown = dyn Fn(&Drawing, f32);
+
+/// The room diagrams spread to, as bits a key compares exactly.
+fn stage_bits(stage: Option<(f32, f32)>) -> Option<(u32, u32)> {
+    stage.map(|(width, height)| (width.to_bits(), height.to_bits()))
 }
 
 /// A key for how the end of a text fades, `fade`, as runs from the end and their opacities.

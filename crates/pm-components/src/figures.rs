@@ -245,6 +245,192 @@ pub(crate) fn diagram_node(drawing: &Drawing, width: f32) {
     );
 }
 
+/// How many times larger than it is first shown a diagram can be zoomed.
+const DIAGRAM_ZOOM_MOST: f32 = 16.0;
+
+/// How many times smaller than it is first shown a diagram can be zoomed.
+const DIAGRAM_ZOOM_LEAST: f32 = 0.25;
+
+/// How much one press of a zoom button zooms a diagram in or out.
+const DIAGRAM_ZOOM_STEP: f32 = 1.25;
+
+/// How much one logical pixel of the wheel turned with Ctrl zooms a diagram, as the power of e it multiplies the zoom by.
+const DIAGRAM_WHEEL_ZOOM: f32 = 0.002;
+
+/// How long a diagram glides to the zoom and place a wheel turn or a button asked for, in milliseconds.
+const DIAGRAM_GLIDE: u64 = 140;
+
+/// How many times its own size a diagram is first shown at most, when the room it is given is larger than it.
+const DIAGRAM_GROWTH_MOST: f32 = 3.0;
+
+/// How far a diagram is zoomed and panned in its frame: the zoom over the size it is first shown at, and how far its top left is moved from where it is first shown, in logical pixels.
+#[derive(Clone)]
+struct DiagramView {
+    /// The zoom, 1 for the size it is first shown at.
+    zoom: rustle::State<f32>,
+    /// How far the diagram's top left is moved from where it is first shown.
+    pan: rustle::State<rustle::Offset>,
+    /// Whether the last change glides there rather than following the pointer at once.
+    glide: rustle::State<bool>,
+    /// Where in the window the pointer dragging the diagram was last, while it is held down.
+    held: std::rc::Rc<std::cell::Cell<Option<rustle::Offset>>>,
+}
+
+impl DiagramView {
+    /// Remembers the view of a diagram at this call site, as it is first shown.
+    #[track_caller]
+    fn remember() -> Self {
+        Self {
+            zoom: rustle::remember(|| 1.0),
+            pan: rustle::remember(rustle::Offset::default),
+            glide: rustle::remember(|| false),
+            held: rustle::remember(|| std::rc::Rc::new(std::cell::Cell::new(None))).get(),
+        }
+    }
+
+    /// Zooms by `factor`, kept within the zooms allowed, about `at`, a point of the frame measured from where the diagram's top left is first shown, so the part of the diagram under it stays there.
+    fn zoom_about(&self, factor: f32, at: rustle::Offset) {
+        let before = self.zoom.get();
+        let after = (before * factor).clamp(DIAGRAM_ZOOM_LEAST, DIAGRAM_ZOOM_MOST);
+        let change = after / before;
+        self.glide.set(true);
+        self.zoom.set(after);
+        self.pan.update(|pan| {
+            pan.x = at.x - (at.x - pan.x) * change;
+            pan.y = at.y - (at.y - pan.y) * change;
+        });
+    }
+
+    /// Back to the size and place the diagram is first shown at.
+    fn reset(&self) {
+        self.glide.set(true);
+        self.zoom.set(1.0);
+        self.pan.set(rustle::Offset::default());
+    }
+
+    /// Reads one event of the pointer on the frame, whose diagram is first shown with its top left at `origin` in it: the primary button held down drags the diagram, and the wheel turned with Ctrl or the logo key zooms it about the pointer. A plain wheel goes on to scroll what holds the frame. Returns whether the event was used.
+    fn handle(&self, event: &rustle::PointerInput, origin: rustle::Offset) -> bool {
+        match event.phase {
+            rustle::PointerInputPhase::Scroll if event.modifiers.ctrl || event.modifiers.meta => {
+                let at =
+                    rustle::Offset::new(event.position.x - origin.x, event.position.y - origin.y);
+                self.zoom_about((event.scroll_delta.y * DIAGRAM_WHEEL_ZOOM).exp(), at);
+                true
+            }
+            rustle::PointerInputPhase::Down => {
+                self.held.set(Some(event.window_position));
+                false
+            }
+            rustle::PointerInputPhase::Move => {
+                let Some(last) = self.held.get() else {
+                    return false;
+                };
+                let now = event.window_position;
+                self.held.set(Some(now));
+                self.glide.set(false);
+                self.pan.update(|pan| {
+                    pan.x += now.x - last.x;
+                    pan.y += now.y - last.y;
+                });
+                true
+            }
+            rustle::PointerInputPhase::Up | rustle::PointerInputPhase::Cancel => {
+                self.held.set(None);
+                false
+            }
+            rustle::PointerInputPhase::Scroll => false,
+        }
+    }
+}
+
+/// Emits `drawing`, a drawn diagram, set in text `width` logical pixels wide, and lets it be explored: dragged to pan, zoomed with Ctrl and the wheel about the pointer or with the buttons in its corner, gliding to each zoom, and put back as first shown by a double click or the reset button.
+///
+/// Without `stage` its frame is `width` wide and shows it at its own size or shrunk to fit. With `stage`, the room across and down of the view the text is set in, its frame spreads past the text to that room's width, set in the middle of the text, and first shows it as large as fits that room, up to [`DIAGRAM_GROWTH_MOST`] times its own size.
+#[track_caller]
+pub(crate) fn diagram_viewer(drawing: &Drawing, width: f32, stage: Option<(f32, f32)>) {
+    let (across, down) = drawing.size();
+    let (across, down) = (across.max(1.0), down.max(1.0));
+    let (width, fit) = match stage {
+        Some((wide, tall)) => (
+            wide.max(width),
+            (wide.max(width) / across)
+                .min(tall / down)
+                .min(DIAGRAM_GROWTH_MOST),
+        ),
+        None => (width, (width / across).min(1.0)),
+    };
+    let (shown_across, shown_down) = (across * fit, down * fit);
+    let height = shown_down;
+    let origin = rustle::Offset::new((width - shown_across) / 2.0, 0.0);
+    let view = DiagramView::remember();
+    let spec = rustle::tween(if view.glide.get() { DIAGRAM_GLIDE } else { 0 });
+    let target = view.pan.get();
+    let zoom = rustle::animate_float_as_state(view.zoom.get(), spec).get();
+    let pan_x = rustle::animate_float_as_state(target.x, spec).get();
+    let pan_y = rustle::animate_float_as_state(target.y, spec).get();
+    let picture = drawing.picture.clone();
+    let (handling, resetting) = (view.clone(), view.clone());
+    rustle::stack_aligned(
+        Modifier::new()
+            .wrap_content_width(rustle::BoxAlignment::TopCenter, true)
+            .width(width)
+            .height(height)
+            .clip()
+            .cursor(rustle::CursorIcon::Grab)
+            .pointer_input(move |event| handling.handle(event, origin))
+            .on_double_tap(move |_| resetting.reset()),
+        rustle::BoxAlignment::TopEnd,
+        || {
+            rustle::canvas(Modifier::new().fill_max_size(), move |canvas| {
+                canvas.image(
+                    &picture,
+                    origin.x + pan_x,
+                    origin.y + pan_y,
+                    shown_across * zoom,
+                    shown_down * zoom,
+                    0.0,
+                    1.0,
+                );
+            });
+            let middle = rustle::Offset::new(shown_across / 2.0, shown_down / 2.0);
+            row_arranged(
+                Modifier::new().padding(sp(1)),
+                Arrangement::SpacedBy(sp(0.5)),
+                Alignment::Center,
+                || {
+                    let inward = view.clone();
+                    diagram_button(rustle::phosphor::MAGNIFYING_GLASS_PLUS, move || {
+                        inward.zoom_about(DIAGRAM_ZOOM_STEP, middle)
+                    });
+                    let outward = view.clone();
+                    diagram_button(rustle::phosphor::MAGNIFYING_GLASS_MINUS, move || {
+                        outward.zoom_about(1.0 / DIAGRAM_ZOOM_STEP, middle)
+                    });
+                    let back = view.clone();
+                    diagram_button(rustle::phosphor::ARROW_COUNTER_CLOCKWISE, move || {
+                        back.reset()
+                    });
+                },
+            );
+        },
+    );
+}
+
+/// Emits a small square button in the corner of a diagram's frame showing `icon`, which runs `on_press` when pressed.
+#[track_caller]
+fn diagram_button(icon: rustle::Icon, on_press: impl Fn() + 'static) {
+    rustle::stack_aligned(
+        Modifier::new()
+            .size(sp(6), sp(6))
+            .background_rounded(theme::color(Role::Surface), sp(1))
+            .border(1.0, theme::color(Role::Border), sp(1))
+            .cursor(rustle::CursorIcon::Pointer)
+            .clickable(on_press),
+        rustle::BoxAlignment::Center,
+        || crate::icons::icon(icon, 4.0, Role::Muted),
+    );
+}
+
 /// How big `image` is drawn from `drawing`: the size the source asks for, the other side following the picture's shape when only one is asked, or else the drawing's own size, shrunk to `width` logical pixels.
 fn image_size(image: &Image, drawing: &Drawing, width: f32) -> (f32, f32) {
     let (across, down) = drawing.size();

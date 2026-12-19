@@ -134,7 +134,7 @@ pub fn rendered(viewer: &Viewer, figures: &Figures, (width, height): (f32, f32))
     };
     match (rendering, &viewer.contents) {
         (Rendering::Markdown, Contents::Text(document)) => {
-            page(&viewer.path, document.field.text(), figures, width);
+            page(&viewer.path, document.field.text(), figures, room);
         }
         (Rendering::Vector, Contents::Text(_)) => match &viewer.drawn {
             Some(Ok(picture)) => framed(picture, VECTOR_DENSITY, room),
@@ -153,10 +153,14 @@ pub(crate) fn note(message: &str) {
     parts::note(4, 4, message, 13, Role::Subtle);
 }
 
-/// Emits the markdown `source` of the file at `path` laid out as a page in the middle of a view `width` logical pixels wide, its links pressable and its diagrams and images drawn as `figures` holds them.
+/// Emits the markdown `source` of the file at `path` laid out as a page in the middle of a view `room` logical pixels across and down, its links pressable and its diagrams and images drawn as `figures` holds them, diagrams spread across the view.
 #[track_caller]
-fn page(path: &str, source: &str, figures: &Figures, width: f32) {
+fn page(path: &str, source: &str, figures: &Figures, (width, height): (f32, f32)) {
     let column = (width - 2.0 * MARGIN).clamp(120.0, PAGE_WIDTH);
+    let stage = (
+        (width - 2.0 * MARGIN).max(column),
+        (height - 2.0 * theme::sp(8)).max(120.0),
+    );
     row_arranged(
         Modifier::new()
             .fill_max_width()
@@ -172,6 +176,7 @@ fn page(path: &str, source: &str, figures: &Figures, width: f32) {
                     Markdown::new(source, column)
                         .links(Target::Editor(EditorEvent::PreviewLink(0)))
                         .figures(figures, Some(path))
+                        .stage(stage.0, stage.1)
                         .build();
                 },
             );

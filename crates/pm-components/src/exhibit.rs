@@ -14,7 +14,7 @@ use rustle::{Alignment, Arrangement, column_arranged, row_arranged};
 use rustle::{Icon, phosphor};
 
 use crate::button::Variant;
-use crate::figures::{Drawing, Figures, Wanted, diagram_key, diagram_node, prototype_key};
+use crate::figures::{Drawing, Figures, Wanted, diagram_key, diagram_viewer, prototype_key};
 use crate::inquiry::{Marks, marks_in};
 use crate::parts::{clipped, glyph, line};
 use crate::settings_catalog::Setting;
@@ -498,7 +498,7 @@ impl<'a> ExhibitCard<'a> {
     fn diagram(&self, inner: f32) {
         let source = fenced(&self.exhibit.content);
         match self.figures.get(&diagram_key(&self.exhibit.content)) {
-            Some(Ok(drawing)) => diagram_node(drawing, inner),
+            Some(Ok(drawing)) => diagram_viewer(drawing, inner, None),
             Some(Err(reason)) => rustle::column_arranged(
                 Modifier::new(),
                 Arrangement::SpacedBy(theme::sp(1.5)),
