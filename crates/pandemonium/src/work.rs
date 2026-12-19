@@ -171,6 +171,8 @@ enum Pending {
     Insights(usize),
     /// The submodules of the project at this position.
     Submodules(usize),
+    /// What the last audit of the dependencies of this folder found.
+    DependencyAudit(String),
     /// Whether the folder of the project at this position holds a `devcontainer.json`.
     DevContainer(usize),
     /// What the submodules of the folder of the session at this position have checked out.
@@ -2439,6 +2441,10 @@ impl Work {
                     Incoming::FolderChanged(directory) => {
                         self.folder_changed(model, &host, &directory);
                     }
+                    Incoming::DependencyAudit { directory, audit } => {
+                        let on = host.clone();
+                        model.change(|state| state.with_dependency_audit(on, directory, audit));
+                    }
                     Incoming::SignInCode { agent, url, code } => {
                         model.change(|state| state.with_sign_in_code(&agent, url, code));
                     }
@@ -3019,6 +3025,12 @@ impl Work {
             Pending::Submodules(project) => {
                 if let Response::Submodules { paths } = response {
                     model.change(|state| state.with_submodules(project, paths));
+                }
+            }
+            Pending::DependencyAudit(directory) => {
+                if let Response::DependencyAudit { audit: Some(audit) } = response {
+                    let on = host.clone();
+                    model.change(|state| state.with_dependency_audit(on, directory, audit));
                 }
             }
             Pending::Allowance(agent, login) => {

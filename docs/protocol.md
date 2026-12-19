@@ -164,7 +164,7 @@ request with exactly one `response` carrying the same `id`.
 | `create_customization` | `kind` (`skill`, `instruction` or `agent`), `scope` (`workspace` or `user`), `name`, `description`, `directory` | `created`, with `path` |
 | `watch_folders`| `directories`: `[string]`                                                                       | `done`          |
 | `machine_settings`| none                                                                                          | `machine_settings` |
-| `save_machine_settings`| `settings`: `{git, history, agents, shell, languages, workspace, extensions, servers}`              | `done`          |
+| `save_machine_settings`| `settings`: `{git, history, agents, shell, languages, workspace, extensions, servers, security}`              | `done`          |
 | `diagnostics`| none                                                                                          | `diagnostics`   |
 | `insights`   | `directory`: the project's folder                                                                | `insights`      |
 | `all_insights` | none                                                                                          | `insights`      |
@@ -265,6 +265,7 @@ request with exactly one `response` carrying the same `id`.
 | `search_files` | `directory`, `query`, `regex` (optional), `case` (optional)                                      | `definitions`   |
 | `search_chats` | `query`, `limit` (optional)                                                                     | `chats_found`, with `hits` |
 | `problems`     | `directory`                                                                                      | `problems`      |
+| `dependency_audit` | `directory`                                                                                  | `dependency_audit` |
 | `blame`        | `directory`, `path`, `line`                                                                      | `blamed`        |
 | `highlights`   | `directory`, `path`, `version`, `position`                                                       | `highlights`    |
 | `signature`    | `directory`, `path`, `version`, `position`                                                       | `signature`     |
@@ -697,6 +698,13 @@ otherwise).
   `.pandemonium`, `node_modules`, `target`, `.git/objects` and `.git/logs` are
   left out, and changes coming close together are told once, at most every
   1.5 seconds while the folder keeps changing.
+  While `security.dependency_audit` is on in the machine settings, the server
+  also keeps the dependencies of each watched folder audited, and tells every
+  connection watching it with `dependency_audit`.
+- **`dependency_audit`:** what the last audit of a folder's dependencies found,
+  for a client that connects again after missing the `dependency_audit`
+  message; `null` while auditing is off or before the folder's first audit
+  ended.
 - **`diagnostics`:** the files the server keeps about its own health, for a
   bug report the window saves on its own machine: `facts.json`, with the
   server's name (`pandemonium-server`), version, operating system and
@@ -1193,7 +1201,7 @@ embedded context, and anything else as a link to the stored file.
 | `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, recommended, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider (for no provider before a conversation is open), and `source` is `Environment`, `Project`, `User`, `Recommended` or `Main`; `recommended` is the model the harness recommends for the slot; `providers`: `[{provider, model, backups, resolved, source, recommended}]`, one per signed-in provider and per provider with an assignment of its own, where `resolved` and `source` say what a conversation of that provider uses and where it comes from (`Main` when it falls to the conversation's model), filled with no conversation open too; a page showing one provider reads its entry; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
 | `library`    | `product`, `items`, `withheld`, as described under `library` above |
 | `tool_sets`  | `product`, `sets`, `withheld`, as described under `library` above |
-| `machine_settings` | `settings`: `{git, history, agents, shell, languages, extensions, servers}`, as `save_machine_settings` takes them |
+| `machine_settings` | `settings`: `{git, history, agents, shell, languages, workspace, extensions, servers, security}`, as `save_machine_settings` takes them; `security.dependency_audit` turns the dependency audit on, off by default |
 | `diagnostics` | `files`: `[{name, text}]`, in the order they go into the report |
 | `insights` | `report`: `{sessions, turns, failed_turns, tools, failed, requests, failed_requests, model_millis, tool_millis, compactions, permission_asks, permission_denied, reverted_turns, test_runs, test_failures, cost, kinds: [{kind, calls, failed, millis}], findings: [{kind, severity, title, detail, sessions: [{session, title, count}], prompt}], costly: [{session, title, cost, turns}], slowest: [{tool, target, millis, session}]}`, worked out by the agent's harness from the traces it keeps beside the history of each session the server holds whose project is the folder (`history.spans.jsonl`), without asking a model; sessions without a trace are left out. `kind` of a finding is `failing_command` (one command failing again and again, its last error as `detail`), `retries` (the same command, or edits of one file, failing three or more times in one turn), `repeated_prompt` (the same instruction typed in three or more sessions), `turn_errors` (turns ending with the same error), `always_allowed` (a call the reader allowed three or more times when asked), `reverted_turns` (turns whose files the reader put back or undid) or `slow_command` (a command taking a minute or more on average); `severity` runs from 1 to 3; `prompt` is what to ask an agent so it is fixed for good. `cost` and `costly[].cost` are in millionths of a US dollar at list prices, `cost` null when nothing was priced |
 | `insights` (`quality`) | The report also holds `quality`: `{turns, groups: [{dimension, value, counts}], failure_classes: [{class, turns, sessions}], bad_turns: [{session, title, turn, prompt, why, note, ended, cost}]}`, each `counts` (and `turns`) `{turns, accepted, failed, corrected, reverted, retried, rated_good, rated_bad, tool_calls, failed_tools, cost, millis}`. A turn is accepted when it answered and the reader neither corrected it, took it back, ran it again nor rated it bad; `dimension` is `version`, `model`, `mode`, `effort` or `project`; `why` holds the turn's failure class and what the reader did to it |
@@ -1244,6 +1252,7 @@ embedded context, and anything else as a link to the stored file.
 | `highlights` | `spans`: the stretches of the file where the thing at `position` is used |
 | `blamed`     | `blame`: `{id, author, when, summary}`, who last changed the line as the file is on disk; `id` is empty for a line not committed, `when` seconds since the Unix epoch |
 | `problems`   | `problems`: `[{path, diagnostic}]`, what the language servers last said is wrong with each file of the folder, open or not, the worst first |
+| `dependency_audit` | `audit`: what the last audit of the folder's dependencies found, as the `dependency_audit` message carries it, or null |
 | `signature`  | `signature`: `{label, active, documentation, others}` or null; `active` is the byte range of `label` naming the parameter the place is at, `others` how many more signatures there are |
 | `edited`     | `files`: `[{path, changes: [{span, text}]}]` |
 | `action_taken` | `files`: as of `edited`; `shown`: the documents the language server asked to have shown while it carried the change out, each a link target as in `document_links`, a web address to open or a file to go to; sent instead of `edited` when there are any, such as the page of documentation a command opens. A page the server serves on its own machine is only reachable from a client on that machine |
@@ -1675,11 +1684,22 @@ browser helper that take them are in [browser.md](browser.md#adding-screenshots-
 { "type": "diagnostics", "directory": "~/code/app", "path": "src/main.rs", "version": 4, "diagnostics": [{ "span": { "start": { "line": 3, "character": 8 }, "end": { "line": 3, "character": 12 } }, "severity": "error", "message": "…", "source": "rustc" }] }
 { "type": "extensions_changed", "extensions": [{ "id": "rust", "name": "Rust", "kind": "language", "installed": true, … }] }
 { "type": "folder_changed", "directory": "~/code/app" }
+{ "type": "dependency_audit", "directory": "~/code/app", "audit": { "files": ["Cargo.lock"], "packages": 214, "vulnerable": [{ "ecosystem": "crates.io", "name": "smallvec", "version": "1.6.0", "direct": true, "files": ["Cargo.lock"], "advisories": [{ "id": "GHSA-43w2-9j62-hq99", "cves": ["CVE-2021-25900"], "summary": "Buffer overflow in SmallVec::insert_many", "severity": "CRITICAL", "fixed": ["1.6.1"] }] }], "outdated": [{ "ecosystem": "crates.io", "name": "time", "current": "0.1.43", "latest": "0.3.41", "major": true, "deprecated": null }], "notes": [], "failed": null } }
 ```
 
 - `folder_changed`: a folder the connection watches with `watch_folders`
   changed, named as the connection named it. The window reads the git panel of
   the session shown again when it gets one.
+- `dependency_audit`: the dependencies of a folder the connection watches were
+  audited, while `security.dependency_audit` is on: when the folder was first
+  watched or the setting was turned on, and whenever a lockfile in it changed.
+  It lists the lockfiles read (`Cargo.lock`, npm, Yarn, pnpm and Bun
+  lockfiles, pip requirements, Poetry, uv, PDM and Pipenv lockfiles, `go.mod`,
+  `Gemfile.lock`, `composer.lock`, NuGet's `packages.lock.json`,
+  `gradle.lockfile`, `pubspec.lock`, `mix.lock`), the package versions with
+  advisories in the OSV database, most severe first, and the direct
+  dependencies behind their newest release or deprecated. `failed` says why an
+  audit could not be made.
 
 - `diagnostics`: what a language server finds wrong with a file the connection
   opened, replacing what it found before. `severity` is `error`, `warning`,

@@ -71,6 +71,13 @@ impl Work {
                     );
                     self.ask(
                         &host,
+                        Request::DependencyAudit {
+                            directory: directory.clone(),
+                        },
+                        Pending::DependencyAudit(directory.clone()),
+                    );
+                    self.ask(
+                        &host,
                         Request::Submodules { directory },
                         Pending::Submodules(project),
                     );

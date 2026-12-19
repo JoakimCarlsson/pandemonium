@@ -208,6 +208,7 @@ pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, token: &str) {
     crate::browser_tools::forget(&connection);
     core.documents.forget(&connection);
     core.folders.forget(&connection);
+    core.audits.sync(core);
 }
 
 /// Regression coverage for messages larger than a client's frame limit.

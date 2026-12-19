@@ -394,6 +394,8 @@ pub(crate) struct Core {
     pub(crate) installs: Installs,
     /// The folders clients watch.
     pub(crate) folders: Folders,
+    /// The auditors of the dependencies of the folders clients watch.
+    pub(crate) audits: crate::audits::Audits,
 }
 
 impl Core {
@@ -410,6 +412,7 @@ impl Core {
             documents: Documents::new(),
             installs: Installs::default(),
             folders: Folders::new(),
+            audits: crate::audits::Audits::default(),
         })
     }
 

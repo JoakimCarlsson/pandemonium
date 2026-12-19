@@ -1511,6 +1511,11 @@ pub enum Request {
         #[serde(default)]
         note: Option<String>,
     },
+    /// What the last audit of a folder's dependencies found; answered with `dependency_audit`.
+    DependencyAudit {
+        /// The folder.
+        directory: String,
+    },
 }
 
 #[cfg(test)]

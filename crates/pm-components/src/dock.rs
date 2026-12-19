@@ -19,6 +19,8 @@ pub enum BottomTab {
     Problems,
     /// The program being debugged.
     Debug,
+    /// What the audit of the project's dependencies found.
+    Dependencies,
     /// The shells.
     #[default]
     Terminal,
@@ -380,6 +382,7 @@ impl WorkspaceState {
             Target::Terminal(TerminalEvent::BottomTerminal) => self.show_terminal_tab(),
             Target::Terminal(TerminalEvent::BottomProblems)
             | Target::Terminal(TerminalEvent::BottomProblemsCount) => self.show_problems(),
+            Target::Terminal(TerminalEvent::BottomDependencies) => self.show_dependencies(),
             Target::Terminal(TerminalEvent::MaximizeTerminal) => {
                 self.sizes
                     .terminal_maximized

@@ -1,6 +1,7 @@
 //! The messages between a window, or any other client, and the server that owns the agents.
 
 mod address;
+mod audit;
 mod bytes;
 mod chat_search;
 mod credential;
@@ -23,6 +24,7 @@ pub use address::{
     CONTAINER_SCHEME, DIRECT_SCHEME, Route, SSH_SCHEME, TUNNEL_SCHEME, WSL_SCHEME, escape_folder,
     host_of, is_destination, route_of, unescape_folder,
 };
+pub use audit::{AuditAdvisory, DependencyAudit, OutdatedPackage, VulnerablePackage};
 pub use chat_search::{ChatField, ChatHit};
 pub use credential::{Build, Credential, Target};
 pub use debug::{DebugAction, DebugAdapter, DebugFile, DebugInfo, DebugProcess, DebugScenario};
@@ -39,7 +41,7 @@ pub use insights::{
 pub use machine::{
     AgentPreferences, BUDGET_OFF, ExtensionPreferences, FETCH_MINUTES, GitPreferences,
     HISTORY_DAYS, HISTORY_MEGABYTES, HistoryPreferences, LanguagePreferences, MachineSettings,
-    ShellPreferences, WorkspacePreferences,
+    SecurityPreferences, ShellPreferences, WorkspacePreferences,
 };
 pub use message::{ClientMessage, ServerMessage};
 pub use pm_agent_library as library;

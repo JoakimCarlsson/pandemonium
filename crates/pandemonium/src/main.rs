@@ -104,6 +104,7 @@ fn main() {
             Some("hovering") => Shot::Hovering,
             Some("debugging") => Shot::Debugging,
             Some("problems") => Shot::Problems,
+            Some("dependencies") => Shot::Dependencies,
             Some("sidebar-hidden") => Shot::SidebarHidden,
             Some("editormenu") => Shot::EditorMenu,
             Some("references") => Shot::References,

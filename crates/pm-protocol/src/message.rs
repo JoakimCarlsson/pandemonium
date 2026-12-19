@@ -169,6 +169,13 @@ pub enum ServerMessage {
         /// The code to enter.
         code: String,
     },
+    /// The dependencies of a folder the connection watches were audited, while auditing is on: when the folder was first watched or auditing was turned on, and whenever a lockfile in it changed. Sent to every connection watching the folder; `dependency_audit` asks for the last one after connecting again.
+    DependencyAudit {
+        /// The folder, as the connection named it.
+        directory: String,
+        /// What the audit found.
+        audit: crate::DependencyAudit,
+    },
 }
 
 #[cfg(test)]

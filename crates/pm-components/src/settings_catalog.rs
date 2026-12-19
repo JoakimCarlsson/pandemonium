@@ -219,6 +219,8 @@ settings! {
     HistoryDays,
     /// How many megabytes of those states a project may take up.
     HistorySize,
+    /// Whether the server audits the dependencies of each open project.
+    DependencyAudit,
     /// What a new session's branch is called.
     BranchTemplate,
     /// Where worktrees are made.
@@ -407,6 +409,7 @@ impl Setting {
             | Self::GitGutterMarks
             | Self::GitWordDiff
             | Self::GitHosts => Section::Git,
+            Self::DependencyAudit => Section::Security,
             Self::BranchTemplate | Self::WorktreeFolder | Self::WorktreeInclude => {
                 Section::Worktrees
             }
@@ -450,6 +453,7 @@ impl Setting {
             | Self::LocalHistory
             | Self::HistoryDays
             | Self::HistorySize
+            | Self::DependencyAudit
             | Self::BranchTemplate
             | Self::WorktreeFolder
             | Self::WorktreeInclude
@@ -822,6 +826,10 @@ impl Setting {
             Self::HistoryDays => (
                 "Keep local history for",
                 "How many days a saved state is kept before it is removed.",
+            ),
+            Self::DependencyAudit => (
+                "Dependency audit",
+                "Check the lockfiles of each open project for packages with known vulnerabilities (CVEs and other advisories) and for outdated or deprecated dependencies, when a project opens and whenever a lockfile changes. The package names and versions are sent to the OSV database and to the package registries. Results show in the Dependencies tab of the dock.",
             ),
             Self::HistorySize => (
                 "Local history size",

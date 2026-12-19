@@ -247,6 +247,27 @@ impl Folders {
     pub(crate) fn forget(&self, connection: &Arc<Connection>) {
         self.watch(connection, Vec::new());
     }
+
+    /// The connections watching the folder `directory`, as they name it.
+    pub(crate) fn watchers(&self, directory: &str) -> Vec<Arc<Connection>> {
+        let Ok(watching) = self.watching.lock() else {
+            return Vec::new();
+        };
+        watching
+            .wanted
+            .iter()
+            .filter(|(_, directories)| directories.contains(directory))
+            .map(|(connection, _)| connection.clone())
+            .collect()
+    }
+
+    /// Every folder some connection watches, as connections name them.
+    pub(crate) fn directories(&self) -> Vec<String> {
+        let Ok(watching) = self.watching.lock() else {
+            return Vec::new();
+        };
+        watching.folders.keys().cloned().collect()
+    }
 }
 
 impl Watching {

@@ -963,6 +963,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         },
         Request::WatchFolders { directories } => {
             core.folders.watch(connection, directories);
+            core.audits.sync(core);
             Response::Done
         }
         Request::Diagnostics => Response::Diagnostics {
@@ -987,6 +988,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             settings.extensions = crate::machine::settings().extensions;
             let answer = crate::machine::save(&settings);
             core.documents.settings_changed(&settings);
+            core.audits.sync(core);
             answer
         }
         Request::LatestRelease { channel } => crate::releases::latest(&channel),
@@ -1679,6 +1681,9 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         } => match pm_git::blame(&place(&directory), &path, line) {
             Ok(blame) => Response::Blamed { blame },
             Err(reason) => failed(reason),
+        },
+        Request::DependencyAudit { directory } => Response::DependencyAudit {
+            audit: core.audits.last(&directory),
         },
         Request::Problems { directory } => Response::Problems {
             problems: core.documents.hub.problems(&place(&directory)),

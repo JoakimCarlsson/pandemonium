@@ -129,6 +129,13 @@ pub enum Incoming {
         /// The code to enter.
         code: String,
     },
+    /// The dependencies of a folder this client watches were audited.
+    DependencyAudit {
+        /// The folder, as the client named it.
+        directory: String,
+        /// What the audit found.
+        audit: pm_protocol::DependencyAudit,
+    },
     /// Something an agent did, numbered within its session.
     Event {
         /// The session.
@@ -601,6 +608,9 @@ fn converse(
                     }
                     ServerMessage::SignInCode { agent, url, code } => {
                         let _ = reporter.send(Incoming::SignInCode { agent, url, code });
+                    }
+                    ServerMessage::DependencyAudit { directory, audit } => {
+                        let _ = reporter.send(Incoming::DependencyAudit { directory, audit });
                     }
                     ServerMessage::Ready { .. } | ServerMessage::Denied { .. } => {}
                 }

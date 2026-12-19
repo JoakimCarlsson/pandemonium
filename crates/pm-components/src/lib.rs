@@ -72,6 +72,7 @@ pub mod continue_chat;
 pub mod conversation_commands;
 pub mod debug;
 pub mod debug_panel;
+pub mod dependencies_panel;
 pub mod diff;
 pub mod diff_syntax;
 pub mod dock;

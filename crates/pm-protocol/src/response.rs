@@ -682,6 +682,11 @@ pub enum Response {
         /// The lines: each a span, with the number of its session as `session`.
         text: String,
     },
+    /// What the last audit of a folder's dependencies found, after a `dependency_audit`.
+    DependencyAudit {
+        /// The audit; nothing while auditing is off or before the folder's first audit ended.
+        audit: Option<crate::DependencyAudit>,
+    },
 }
 
 #[cfg(test)]

@@ -585,6 +585,8 @@ pub enum TerminalEvent {
     TerminalClose(usize),
     /// The button pinning a shell, or unpinning it, by its place among the shells.
     TerminalPin(usize),
+    /// The dock's tab listing what the audit of the project's dependencies found.
+    BottomDependencies,
 }
 
 /// A press of a control of the debug tab.

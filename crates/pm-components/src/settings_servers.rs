@@ -545,6 +545,9 @@ fn summary(section: Section) -> &'static str {
         Section::Worktrees => {
             "How the server names the branches of sessions, where it makes their worktrees and what it copies into them."
         }
+        Section::Security => {
+            "What the server checks the projects open on it for. Package names and versions leave the machine only while a check is on."
+        }
         Section::Agents => {
             "Tailor how agents work in your projects: what new sessions start with, what happens when an agent finishes, the agents that can be started and the tools they are given."
         }
