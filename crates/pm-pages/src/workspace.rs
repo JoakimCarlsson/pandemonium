@@ -227,7 +227,7 @@ fn project_menu(open: ProjectMenu) {
     }
 }
 
-/// Emits the session menu: its checkout, title, read status and archive action. A chat has no branch to copy, and can also be removed for good, with its scratch folder.
+/// Emits the session menu: its checkout, title, read status and archive action, and the action that deletes it for good. A chat has no branch to copy, and can also be removed, with its scratch folder.
 #[track_caller]
 fn session_menu(state: &WorkspaceState, open: SessionMenu) {
     let held = state.sessions.get(open.session);
@@ -282,17 +282,23 @@ fn session_menu(state: &WorkspaceState, open: SessionMenu) {
             Target::Menu(MenuEvent::SessionMenuClose),
             false,
         );
-    if chat {
+    let menu = if chat {
         menu.item(
             "Remove",
             None,
             Target::Menu(MenuEvent::SessionMenuRemove),
             false,
         )
-        .build();
     } else {
-        menu.build();
-    }
+        menu
+    };
+    menu.item(
+        "Delete",
+        None,
+        Target::Menu(MenuEvent::SessionMenuDelete),
+        false,
+    )
+    .build();
 }
 
 /// Emits what the settings window, `width` logical pixels across, shows while settings are open: the title bar that closes it, the sections and the one chosen, the menu of a server and the menu of a field of the window; emits nothing while settings are closed.

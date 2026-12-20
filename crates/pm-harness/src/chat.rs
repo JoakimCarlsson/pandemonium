@@ -621,6 +621,10 @@ fn opening(
         before: given.before,
         defaults: given.defaults,
         exhibits: true,
+        files: false,
+        terminals: false,
+        additional_directories: Vec::new(),
+        system_prompt: None,
     };
     (opening, languages)
 }

@@ -294,6 +294,10 @@ pub enum Shot {
     History,
     /// The history page scrolled to its oldest session.
     HistoryScrolled,
+    /// The history page with a closed session's menu open, which has the action that deletes it for good.
+    HistoryDeleteMenu,
+    /// The history page with the question of whether to delete a closed session for good open.
+    HistoryDeleting,
     /// The workspace with the menu of a project open.
     ProjectMenu,
     /// The workspace with a project dragged over another.
@@ -366,6 +370,8 @@ pub enum Shot {
     InquiringMockupsMissing,
     /// A conversation whose agent waits for an answer among three that have mockups, the first recommended and the second picked, with sample pictures standing in for the ones the browser helper renders; in a narrow window with the review panel closed, where the tiles sit one to a row, when the flag is set.
     InquiringMockups(bool),
+    /// A conversation whose agent waits on the second of two questions, the first answered with a pick and an answer typed as the reader's own, which the second does not show, with the control that goes back; in a narrow window when the flag is set.
+    InquiringSecond(bool),
     /// A conversation whose reader answered a form of questions.
     Answered,
     /// A conversation whose turn ended while two subagents and a command were still running.
@@ -4427,17 +4433,14 @@ impl Shot {
             ),
             Self::New => Screen::Workspace(WorkspaceState::new(&projects())),
             Self::Empty => Screen::default(),
+            Self::HistoryDeleteMenu => {
+                Screen::Workspace(history_page().with_session_menu(CLOSED_IN_HISTORY, (420.0, 230.0)))
+            }
+            Self::HistoryDeleting => {
+                Screen::Workspace(history_page().asked(Prompt::Delete(CLOSED_IN_HISTORY)))
+            }
             Self::History | Self::HistoryScrolled => {
-                let mut state = workspace().handle(Event::Sidebar(SidebarEvent::History));
-                let template = state.sessions[0].clone();
-                let now = pm_components::age::now();
-                for index in 0..36 {
-                    let mut session = template.clone();
-                    session.home = false;
-                    session.title = format!("History session {}", index + 1);
-                    session.updated_at = now.saturating_sub(index * 6 * 60 * 60 * 1000);
-                    state.sessions.push(session);
-                }
+                let state = history_page();
                 if self == Self::HistoryScrolled {
                     state.history_scroll.scroll_to_end();
                 }
@@ -4617,6 +4620,11 @@ impl Shot {
             Self::InquiringMockupsMissing => {
                 Screen::Workspace(without_browser_helper(inquiring_mockups(false)))
             }
+            Self::InquiringSecond(narrow) => {
+                let mut state = inquiring_second();
+                state.review = !narrow && state.review;
+                Screen::Workspace(state)
+            }
             Self::InquiringMockups(narrow) => {
                 let mut state = inquiring_mockups(true);
                 state.review = !narrow && state.review;
@@ -4680,6 +4688,7 @@ impl Shot {
                         output: None,
                         agent: None,
                         worktree: None,
+                        terminal: None,
                     }));
                 }
                 let (reply, position, _) = state.sessions[session].subagents().into_iter()
@@ -6110,6 +6119,7 @@ fn restored() -> WorkspaceState {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     };
     let done = |id: &str, output: &str, diff: Option<Diff>| {
         HarnessEvent::Tool(Tool {
@@ -6123,6 +6133,7 @@ fn restored() -> WorkspaceState {
             parent: None,
             agent: None,
             worktree: None,
+            terminal: None,
         })
     };
     let prompted = |text: &str, turn: u64| HarnessEvent::Prompted {
@@ -6288,6 +6299,7 @@ fn live(turn: Turn) -> WorkspaceState {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     };
     let mut state = WorkspaceState::new(&projects())
         .handle(Event::Field(FieldEvent::Typed {
@@ -6535,6 +6547,7 @@ fn worktrees() -> Vec<HarnessEvent> {
         parent: None,
         agent: None,
         worktree: apart(merge),
+        terminal: None,
     };
     let applied = Merge::Applied {
         files: ["src/session.rs", "src/root.rs", "src/lib.rs"]
@@ -6766,11 +6779,17 @@ fn prepare(
         (NARROW_WIDTH, NARROW_HEIGHT)
     } else if shot.in_settings_window() {
         (SETTINGS_WIDTH, SETTINGS_HEIGHT)
-    } else if matches!(shot, Shot::InquiringMockups(true)) {
+    } else if matches!(
+        shot,
+        Shot::InquiringMockups(true) | Shot::InquiringSecond(true)
+    ) {
         (MOCKUPS_NARROW_WIDTH, MOCKUPS_NARROW_HEIGHT)
     } else if matches!(
         shot,
-        Shot::Inquiring | Shot::InquiringMockups(false) | Shot::InquiringMockupsMissing
+        Shot::Inquiring
+            | Shot::InquiringMockups(false)
+            | Shot::InquiringMockupsMissing
+            | Shot::InquiringSecond(false)
     ) {
         (WIDTH, 1000)
     } else if shot.in_picker_window() {
@@ -7020,6 +7039,7 @@ fn exhibited(kind: pm_harness::ExhibitKind, pictured: bool) -> WorkspaceState {
         parent: None,
         agent: None,
         worktree: None,
+        terminal: None,
     };
     let state = [
         HarnessEvent::Tool(call),
@@ -7124,6 +7144,58 @@ fn inquiring_mockups(pictured: bool) -> WorkspaceState {
         );
         state.with_figure(key, Ok(mock_page(640, 400, *hue)))
     })
+}
+
+/// Where, among the sessions of [`history_page`], the closed one that the history shots act on is.
+const CLOSED_IN_HISTORY: usize = 6;
+
+/// The workspace on the history page with overflowing session groups, one of them closed.
+fn history_page() -> WorkspaceState {
+    let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::History));
+    let template = state.sessions[0].clone();
+    let now = pm_components::age::now();
+    for index in 0..36 {
+        let mut session = template.clone();
+        session.home = false;
+        session.title = format!("History session {}", index + 1);
+        session.updated_at = now.saturating_sub(index * 6 * 60 * 60 * 1000);
+        state.sessions.push(session);
+    }
+    state.sessions[CLOSED_IN_HISTORY].closed = true;
+    state
+}
+
+/// A conversation whose agent waits on the second of two questions, after the first was answered with a pick and typed text.
+fn inquiring_second() -> WorkspaceState {
+    let state = live(Turn::Working);
+    let session = state.open_index().unwrap();
+    let question = |text: &str, multiple: bool| Question {
+        header: text.to_owned(),
+        text: text.to_owned(),
+        multiple,
+        alternatives: ["Sidebar", "Top tabs", "Single page"]
+            .map(|label| Alternative {
+                label: label.to_owned(),
+                description: String::new(),
+                mockup: None,
+            })
+            .to_vec(),
+    };
+    let inquiry = Inquiry {
+        ticket: 1,
+        questions: vec![
+            question("Which layout should the settings window use?", false),
+            question("Which sections should it open with?", true),
+        ],
+    };
+    let state = state
+        .heard(session, HarnessEvent::Inquire(inquiry))
+        .handle(Event::Chat(ChatEvent::InquiryPick(0)));
+    state
+        .other_field()
+        .unwrap()
+        .set_text("Whatever fits a small screen");
+    state.handle(Event::Chat(ChatEvent::Next))
 }
 
 /// A picture that fades from red to blue, for a snapshot of a preview.

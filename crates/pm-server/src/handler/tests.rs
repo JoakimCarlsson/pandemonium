@@ -205,7 +205,7 @@ fn a_chat_works_in_a_scratch_folder_of_its_own() {
 /// holds a `rated_bad` outcome for the turn the harness saved, with the reader's note.
 #[test]
 fn a_rated_reply_lands_in_the_sessions_trace() {
-    const RATED: u64 = 4_000_000_301;
+    const RATED: u64 = 4_000_000_701;
     let (repository, worktree) = repository_with_worktree("rate-turn-test");
     let core = Core::new();
     let mut session = session_in(&repository, &worktree);
@@ -267,4 +267,106 @@ fn a_rated_reply_lands_in_the_sessions_trace() {
     assert_eq!(rated.text("crab.feedback.note"), Some("broke the tests"));
     forget(RATED);
     let _ = std::fs::remove_dir_all(repository.parent().expect("parent"));
+}
+
+/// Gives the session numbered `number` what a session keeps on disk besides its description: a log, a saved conversation named `title` and a file attached to a prompt; returns the folder of the session.
+fn kept_on_disk(number: u64, session: &Session, title: &str) -> PathBuf {
+    sessions::save_meta(number, &session.meta);
+    sessions::append(number, 1, &pm_harness::Event::Failed("boom".to_owned()));
+    let folder = sessions::history_folder(number).expect("folder");
+    pm_harness::rename_saved(sessions::HISTORY, &folder, title).expect("saved conversation");
+    let upload = pm_store::data_directory()
+        .expect("data folder")
+        .join("uploads")
+        .join(number.to_string());
+    std::fs::create_dir_all(&upload).expect("upload folder");
+    std::fs::write(upload.join("note"), "attached").expect("upload");
+    folder
+}
+
+/// Deleting a session closes it as discarding does, which ends its shells and removes its worktree, then leaves nothing of it behind: not its folder with the saved conversation, not what was attached to its prompts, and not its place among the sessions held; a session it started still loads, and a session unknown or deleted already is refused.
+#[test]
+fn deleting_a_session_leaves_nothing_of_it_behind() {
+    const DELETED: u64 = 4_000_000_501;
+    const STARTED: u64 = 4_000_000_502;
+    let (repository, worktree) = repository_with_worktree("delete-session-test");
+    let core = Core::new();
+    let mut deleted = session_in(&repository, &worktree);
+    deleted.busy = true;
+    let mut started = session_in(&repository, &repository);
+    started.meta.head = None;
+    started.meta.branch = None;
+    started.meta.started_by = Some(DELETED);
+    let folder = kept_on_disk(DELETED, &deleted, "Doomed");
+    let started_folder = kept_on_disk(STARTED, &started, "Started by it");
+    {
+        let mut sessions = core.sessions.lock().expect("sessions");
+        sessions.insert(DELETED, deleted);
+        sessions.insert(STARTED, started);
+    }
+    let inside = shell_in(&core, &worktree, None);
+    let upload = pm_store::data_directory()
+        .expect("data folder")
+        .join("uploads")
+        .join(DELETED.to_string());
+    assert!(folder.join("meta.json").is_file() && upload.is_dir());
+
+    assert!(matches!(delete_session(&core, DELETED), Response::Done));
+
+    assert!(!folder.exists(), "the folder of the session is gone");
+    assert!(
+        pm_harness::saved_summary(sessions::HISTORY, &folder)
+            .expect("listing")
+            .is_none(),
+        "the saved conversation is gone"
+    );
+    assert!(!upload.exists(), "what was attached is gone");
+    assert!(!worktree.exists(), "the worktree is removed");
+    assert!(gone(&core, inside), "the shell in the worktree is ended");
+    assert!(core.info(DELETED).is_none(), "the session is not held");
+    assert!(
+        sessions::load_all()
+            .iter()
+            .all(|(number, _, _)| *number != DELETED)
+    );
+    let loaded = sessions::load_all();
+    let child = loaded
+        .iter()
+        .find(|(number, _, _)| *number == STARTED)
+        .expect("the session it started still loads");
+    assert_eq!(child.1.started_by, Some(DELETED));
+    assert_eq!(child.1.title, "Started by it");
+    assert!(started_folder.is_dir());
+    assert!(core.info(STARTED).is_some());
+    assert!(matches!(
+        delete_session(&core, DELETED),
+        Response::Failed { .. }
+    ));
+
+    forget(STARTED);
+    let _ = std::fs::remove_dir_all(
+        pm_store::data_directory()
+            .expect("data folder")
+            .join("uploads")
+            .join(STARTED.to_string()),
+    );
+    let _ = std::fs::remove_dir_all(worktree.parent().expect("parent"));
+}
+
+/// A session that was closed before is deleted without touching its worktree again, which was taken away when it was closed, even when the project it was made from is gone.
+#[test]
+fn a_closed_session_is_deleted_without_its_worktree() {
+    const CLOSED: u64 = 4_000_000_503;
+    let core = Core::new();
+    let mut closed = session_in(Path::new("/gone/repository"), Path::new("/gone/worktree"));
+    closed.meta.closed = true;
+    let folder = kept_on_disk(CLOSED, &closed, "Old");
+    core.sessions
+        .lock()
+        .expect("sessions")
+        .insert(CLOSED, closed);
+
+    assert!(matches!(delete_session(&core, CLOSED), Response::Done));
+    assert!(!folder.exists());
+    assert!(core.info(CLOSED).is_none());
 }

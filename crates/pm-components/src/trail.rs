@@ -117,6 +117,30 @@ impl WorkspaceState {
         Some(document.position_of(document.field.caret()))
     }
 
+    /// Brings the places that show a session up to date after sessions went or moved: `moved` says, for each old position, the new one, or nothing for a session that is gone, whose places are forgotten.
+    pub(crate) fn reposition_trail(&mut self, moved: &[Option<usize>]) {
+        let showing = self.trail.at;
+        let mut places = Vec::new();
+        let mut at = 0;
+        for (index, mut place) in std::mem::take(&mut self.trail.places)
+            .into_iter()
+            .enumerate()
+        {
+            if let Page::Session(position) = place.page {
+                let Some(new) = moved.get(position).copied().flatten() else {
+                    continue;
+                };
+                place.page = Page::Session(new);
+            }
+            if index <= showing {
+                at = places.len();
+            }
+            places.push(place);
+        }
+        self.trail.places = places;
+        self.trail.at = at;
+    }
+
     /// Whether the place showing is not the one the trail ends at, so that [`WorkspaceState::track`] has something to record.
     pub fn untracked(&self) -> bool {
         self.trail.differs(&self.place_now())

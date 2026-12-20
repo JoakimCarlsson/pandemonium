@@ -121,8 +121,11 @@ impl Work {
         );
     }
 
-    /// Asks for the grammars of the languages stretches of the open files are written in that no grammar here answers to yet.
+    /// Asks for the grammars of the languages stretches of the open files are written in that no grammar here answers to yet. Offline work, which no window of a real app owns, leaves the process-wide list of wanted names alone, as another rig running beside it in the same process is who asked for them and must not see them taken and its screen changed.
     pub(super) fn ask_wanted_grammars(&mut self, model: &Model) {
+        if self.offline.is_some() {
+            return;
+        }
         let wanted = pm_treesitter::registry::take_wanted();
         if !wanted.is_empty() {
             model.change(|state| state.grammars_wanted(wanted));

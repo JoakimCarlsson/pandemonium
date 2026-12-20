@@ -223,6 +223,11 @@ impl Ledger {
         }
     }
 
+    /// The highest number of a session a report was ever kept for, or nought when there is none.
+    pub(crate) fn highest(&self) -> u64 {
+        self.baselines.keys().copied().max().unwrap_or(0)
+    }
+
     /// Whether a report of the session numbered `session` was ever kept.
     pub(crate) fn knows(&self, session: u64) -> bool {
         self.baselines.contains_key(&session)
@@ -275,13 +280,6 @@ impl Ledger {
         self.append(LEDGER, &lines);
         self.keep(session, spent);
         entries
-    }
-
-    /// Has the session numbered `to` count on from the last report of the session numbered `from`, whose conversation it starts with a copy of, so that what the one already paid is not entered again for the other; nothing happens when `from` has no report.
-    pub(crate) fn inherit(&mut self, from: u64, to: u64) {
-        if let Some(spent) = self.baselines.get(&from).cloned() {
-            self.keep(to, &spent);
-        }
     }
 
     /// Every line of the ledger, in the order they were written.
@@ -407,9 +405,9 @@ pub(crate) fn backfill(session: u64, meta: &Meta, log: &[(u64, Event)]) {
     }
 }
 
-/// Has the session numbered `to` count on from the last report of the session numbered `from`, whose saved conversation it was given a copy of.
-pub(crate) fn inherit(from: u64, to: u64) {
-    with_shared(|ledger| ledger.inherit(from, to));
+/// The highest number of a session the ledger ever heard of, or nought; a session deleted for good leaves its records here, and its number must not be given to a new session, which would count its spending with the deleted one's.
+pub(crate) fn highest() -> u64 {
+    with_shared(|ledger| ledger.highest()).unwrap_or(0)
 }
 
 /// The report of the last `days` days, today included, with the sessions named as `known` says; its days with nothing in them when there is no ledger.
@@ -577,25 +575,6 @@ mod tests {
         assert_eq!(grown.len(), 1);
         assert_eq!(grown[0].requests, 1);
         assert_eq!(again.entries().len(), 4);
-        let _ = std::fs::remove_dir_all(folder);
-    }
-
-    /// A session given a copy of another's conversation counts on from the other's report.
-    #[test]
-    fn a_branch_counts_on_from_its_source() {
-        let folder = scratch("branch");
-        let mut ledger = Ledger::open(folder.clone());
-        ledger.record(1, "", 1_000, &spent(vec![model("a", 4, true)]));
-        ledger.inherit(1, 2);
-        ledger.inherit(9, 10);
-        assert!(!ledger.knows(10));
-        assert!(
-            ledger
-                .record(2, "", 2_000, &spent(vec![model("a", 4, true)]))
-                .is_empty()
-        );
-        let grown = ledger.record(2, "", 3_000, &spent(vec![model("a", 6, true)]));
-        assert_eq!(grown[0].requests, 2);
         let _ = std::fs::remove_dir_all(folder);
     }
 

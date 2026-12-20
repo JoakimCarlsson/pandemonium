@@ -183,6 +183,8 @@ enum Pending {
     Start(usize),
     /// The session with this number on the server answering was asked to close.
     Close(u64),
+    /// The session with this number on the server answering was asked to delete itself for good.
+    Delete(u64),
     /// The folder of the session at this position was looked at.
     Inspect(usize),
     /// What the folder of the session at this position is, and where it stands.
@@ -1379,6 +1381,21 @@ impl Work {
                         show_in_file_manager(&placement.directory);
                     }
                 }
+                Outgoing::Delete { session } => match self.numbers.get(&session).cloned() {
+                    Some((host, number)) => self.ask(
+                        &host,
+                        Request::DeleteSession { session: number },
+                        Pending::Delete(number),
+                    ),
+                    None => {
+                        if self.starting(session) {
+                            self.cancel_start(session);
+                        }
+                        model.update(|screen| {
+                            *screen = std::mem::take(screen).deleted_elsewhere(session);
+                        });
+                    }
+                },
                 Outgoing::Close { session, discard } => match self.numbers.get(&session).cloned() {
                     Some((host, number)) => self.ask(
                         &host,
@@ -2400,6 +2417,14 @@ impl Work {
                         started,
                         failure,
                     } => self.chat_continued(model, &host, chat, started, failure),
+                    Incoming::SessionDeleted(number) => {
+                        if let Some(position) = self.positions.get(&(host.clone(), number)).copied()
+                        {
+                            model.update(|screen| {
+                                *screen = std::mem::take(screen).deleted_elsewhere(position)
+                            });
+                        }
+                    }
                     Incoming::SessionClosed(number) => {
                         if let Some(position) = self.positions.get(&(host.clone(), number)).copied()
                         {
@@ -3117,6 +3142,17 @@ impl Work {
             Pending::Continue(number) => {
                 if let Response::Failed { message } = response {
                     self.chat_continued(model, host, number, None, Some(message));
+                }
+            }
+            Pending::Delete(number) => {
+                if let Some(position) = self.positions.get(&(host.clone(), number)).copied() {
+                    model.change(|state| match response {
+                        Response::Done => state.removed_session(position),
+                        Response::Failed { message } => {
+                            state.git_failed(&format!("Could not delete the session: {message}"))
+                        }
+                        _ => state,
+                    });
                 }
             }
             Pending::Close(number) => {

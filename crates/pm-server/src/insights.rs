@@ -12,9 +12,7 @@ use pm_protocol::{
 
 /// The file the harness keeps the trace of session `number` in.
 pub(crate) fn trace_file(number: u64) -> Option<PathBuf> {
-    crate::sessions::history_folder(number).map(|folder| {
-        omc_trace::spans_path(&folder.join(format!("{}.jsonl", crate::sessions::HISTORY)))
-    })
+    crate::sessions::history_file(number).map(|history| omc_trace::spans_path(&history))
 }
 
 /// The folder `path` names, without a slash at its end, so two spellings of one folder match.

@@ -77,26 +77,33 @@ fn folder(number: u64) -> Option<PathBuf> {
 /// The id the harness keeps a session's saved history under, which makes its file `history.jsonl` in the session's folder.
 pub(crate) const HISTORY: &str = "history";
 
+/// The file the harness keeps the saved history of the session numbered `number` in, for the files that go with it, such as its trace; to find out whether it exists and what it holds, ask [`saved_summary`].
+pub(crate) fn history_file(number: u64) -> Option<PathBuf> {
+    folder(number).map(|folder| folder.join(format!("{HISTORY}.jsonl")))
+}
+
 /// The folder the harness keeps the saved history of the session numbered `number` in, which is the session's own folder.
 pub(crate) fn history_folder(number: u64) -> Option<PathBuf> {
     folder(number)
 }
 
-/// Whether the harness has a saved history for the session numbered `number`.
-pub(crate) fn has_history(number: u64) -> bool {
-    folder(number).is_some_and(|folder| folder.join(format!("{HISTORY}.jsonl")).is_file())
+/// What the harness holds about the saved history of the session numbered `number`, read without replaying it; nothing when it has none or cannot tell.
+pub(crate) fn saved_summary(number: u64) -> Option<pm_harness::SavedConversation> {
+    let folder = history_folder(number)?;
+    pm_harness::saved_summary(HISTORY, &folder).ok().flatten()
 }
 
-/// Copies the saved history of the session numbered `from` to the session numbered `to`, so that the one continues from where the other was without sharing it afterwards; nothing happens when there is none.
-pub(crate) fn copy_history(from: u64, to: u64) {
-    let (Some(source), Some(target)) = (folder(from), folder(to)) else {
+/// Whether the harness has a saved history for the session numbered `number`.
+pub(crate) fn has_history(number: u64) -> bool {
+    saved_summary(number).is_some()
+}
+
+/// Gives the session numbered `to` a copy of the whole saved history of the session numbered `from`, through the harness, so that the one continues from where the other was without sharing it afterwards. What `from` cost stays with it, so the copy starts at nothing and its spending is counted from its first report. Nothing happens when `from` has none.
+pub(crate) fn branch_history(from: u64, to: u64) {
+    let (Some(source), Some(target)) = (history_folder(from), history_folder(to)) else {
         return;
     };
-    if pm_store::create_private_directory(&target).is_err() {
-        return;
-    }
-    let name = format!("{HISTORY}.jsonl");
-    let _ = std::fs::copy(source.join(&name), target.join(&name));
+    let _ = pm_harness::fork_saved(HISTORY, &source, HISTORY, &target, None);
 }
 
 /// Writes `meta` as the description of the session numbered `number`.
@@ -136,11 +143,8 @@ fn on_disk(event: &Event) -> Option<Event> {
     })
 }
 
-/// Hands a session from before the harness kept conversations to the harness, which then holds its conversation, and cuts the copy out of its log on disk; the log as it is when the harness cannot take it, or when there is nothing to hand over.
+/// Hands a session from before the harness kept conversations to the harness, which then holds its conversation, and cuts the copy out of its log on disk; the log as it is when the harness cannot take it, or when there is nothing to hand over. The caller has found that the harness holds no history for the session yet.
 fn migrate(number: u64, meta: &Meta, log: Vec<(u64, Event)>) -> Vec<(u64, Event)> {
-    if has_history(number) {
-        return log;
-    }
     let (Some(folder), Some(imported)) = (
         history_folder(number),
         crate::conversation::to_import(&log, &meta.title),
@@ -171,6 +175,22 @@ fn migrate(number: u64, meta: &Meta, log: Vec<(u64, Event)>) -> Vec<(u64, Event)
     log
 }
 
+/// Deletes the session numbered `number` for good: the harness's saved conversation with everything it keeps for it, then the session's folder with the description, the log, the trace and everything else in it. Nothing happens for what is gone already.
+///
+/// # Errors
+///
+/// Fails with the reason when the harness refuses, as when an agent still has the conversation open, or when the folder cannot be removed.
+pub(crate) fn delete(number: u64) -> Result<(), String> {
+    let Some(folder) = folder(number) else {
+        return Ok(());
+    };
+    pm_harness::delete_saved(HISTORY, &folder)?;
+    match std::fs::remove_dir_all(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Adds `event`, numbered `seq`, to the end of the log of the session numbered `number`, unless the harness saves it with the conversation; a turn the reader prompted is kept without its words, since only whether its files were kept is the log's to say.
 pub(crate) fn append(number: u64, seq: u64, event: &Event) {
     let Some(event) = on_disk(event) else {
@@ -197,23 +217,52 @@ pub(crate) fn append(number: u64, seq: u64, event: &Event) {
 /// A session kept on disk: its number, its description and its log.
 pub(crate) type Stored = (u64, Meta, Vec<(u64, Event)>);
 
-/// `log` and `meta` with the conversation and the name taken from the harness's saved history of the session numbered `number`, when the harness has one it can read; otherwise as they are.
-fn from_harness(number: u64, log: Vec<(u64, Event)>, mut meta: Meta) -> (Vec<(u64, Event)>, Meta) {
-    if !has_history(number) {
-        return (log, meta);
-    }
-    let Some(folder) = history_folder(number) else {
+/// `log` and `meta` with the conversation taken from the harness's saved history of the session numbered `number` and the name from its `summary`, when the harness has a history it can read; otherwise as they are.
+fn from_harness(
+    number: u64,
+    log: Vec<(u64, Event)>,
+    mut meta: Meta,
+    summary: Option<pm_harness::SavedConversation>,
+) -> (Vec<(u64, Event)>, Meta) {
+    let (Some(summary), Some(folder)) = (summary, history_folder(number)) else {
         return (log, meta);
     };
+    if let Some(title) = summary.title.filter(|title| !title.is_empty()) {
+        meta.title = title;
+    }
     match pm_harness::saved_conversation(HISTORY, &folder) {
-        Ok(saved) => {
-            if let Some(title) = saved.title.clone().filter(|title| !title.is_empty()) {
-                meta.title = title;
-            }
-            (crate::conversation::from_saved(&log, &saved), meta)
-        }
+        Ok(saved) => (crate::conversation::from_saved(&log, &saved), meta),
         Err(_) => (log, meta),
     }
+}
+
+/// Serialises the loading of sessions, so that two loads never migrate the same session at once, one importing it while the other reads what the first has half written.
+static LOADING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The session numbered `number` as it is kept on disk, migrated to the harness when it predates it; nothing when it has no readable description, or when its folder is gone or not yet written.
+pub(crate) fn load_one(number: u64) -> Option<Stored> {
+    let _loading = LOADING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = folder(number)?;
+    let meta: Meta =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("meta.json")).ok()?).ok()?;
+    let log = std::fs::read_to_string(folder.join("events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Line>(line).ok())
+        .map(|line| (line.seq, line.event))
+        .collect();
+    let mut summary = saved_summary(number);
+    let log = if summary.is_none() {
+        let migrated = migrate(number, &meta, log);
+        summary = saved_summary(number);
+        migrated
+    } else {
+        log
+    };
+    let (log, meta) = from_harness(number, log, meta, summary);
+    Some((number, meta, log))
 }
 
 /// Every session kept on disk.
@@ -226,23 +275,11 @@ pub(crate) fn load_all() -> Vec<Stored> {
     };
     let mut found: Vec<Stored> = entries
         .flatten()
-        .filter_map(|entry| {
-            let number: u64 = entry.file_name().to_str()?.parse().ok()?;
-            let meta: Meta = serde_json::from_str(
-                &std::fs::read_to_string(entry.path().join("meta.json")).ok()?,
-            )
-            .ok()?;
-            let log = std::fs::read_to_string(entry.path().join("events.jsonl"))
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Line>(line).ok())
-                .map(|line| (line.seq, line.event))
-                .collect();
-            let log = migrate(number, &meta, log);
-            let (log, meta) = from_harness(number, log, meta);
-            Some((number, meta, log))
-        })
+        .filter_map(|entry| load_one(entry.file_name().to_str()?.parse().ok()?))
         .collect();
     found.sort_by_key(|(number, _, _)| *number);
     found
 }
+
+#[cfg(test)]
+mod tests;

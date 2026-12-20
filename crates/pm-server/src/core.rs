@@ -456,7 +456,8 @@ impl Core {
                 sessions.insert(number, session);
             }
         }
-        self.next.store(highest + 1, Ordering::Relaxed);
+        self.next
+            .store(highest.max(crate::ledger::highest()) + 1, Ordering::Relaxed);
     }
 
     /// Sends `message` to every connected client except `except`.
@@ -471,6 +472,23 @@ impl Core {
                 continue;
             }
             let _ = connection.outbox.send(message.clone());
+        }
+    }
+
+    /// Forgets the session numbered `number`: drops it from the sessions held and from what each connected client is watching, so that nothing is told about it again.
+    pub(crate) fn forget_session(&self, number: u64) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.remove(&number);
+        }
+        let connections = self
+            .connections
+            .lock()
+            .map(|held| held.clone())
+            .unwrap_or_default();
+        for connection in connections {
+            if let Ok(mut attached) = connection.attached.lock() {
+                attached.remove(&number);
+            }
         }
     }
 

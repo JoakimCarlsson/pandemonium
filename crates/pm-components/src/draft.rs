@@ -33,7 +33,7 @@ impl Draft {
             inquiry,
             step: 0,
             picks: vec![Vec::new(); count],
-            others: vec![TextFieldState::default(); count],
+            others: (0..count).map(|_| TextFieldState::default()).collect(),
             folded: false,
         }
     }
@@ -102,6 +102,13 @@ impl WorkspaceState {
         self.draft().map(|draft| &draft.others[draft.step])
     }
 
+    /// What pressing the key that goes back a question presses, while a form is open, not folded and past its first question.
+    pub fn inquiry_back_hotkey(&self) -> Option<Target> {
+        self.draft()
+            .filter(|draft| !draft.folded && draft.step > 0)
+            .map(|_| Target::Chat(ChatEvent::Back))
+    }
+
     /// What pressing the key for the number `digit` presses, while a form is open and not folded.
     pub fn inquiry_hotkey(&self, digit: usize) -> Option<Target> {
         let draft = self.draft().filter(|draft| !draft.folded)?;
@@ -134,6 +141,11 @@ impl WorkspaceState {
         }
         match id {
             Target::Chat(ChatEvent::Next) => self.advance(true),
+            Target::Chat(ChatEvent::Back) => {
+                if let Some(draft) = self.draft_mut() {
+                    draft.step = draft.step.saturating_sub(1);
+                }
+            }
             Target::Chat(ChatEvent::Skip) => self.advance(false),
             Target::Chat(ChatEvent::Close) => self.hand_over(false),
             Target::Chat(ChatEvent::Fold) => {
@@ -282,5 +294,121 @@ mod tests {
         assert!(state.press_inquiry(Target::Chat(ChatEvent::MockupOpen(2))));
         assert_eq!(state.browser.as_ref().unwrap().tabs.len(), tabs);
         assert!(!state.press_inquiry(Target::Chat(ChatEvent::MockupOpen(3))));
+    }
+
+    /// The sample workspace with its first session open and waiting on three questions, the middle one taking several answers when `multiple`, each with two answers.
+    fn asked_three(multiple: bool) -> WorkspaceState {
+        let question = |text: &str, multiple: bool| Question {
+            header: text.to_owned(),
+            text: text.to_owned(),
+            multiple,
+            alternatives: ["A", "B"]
+                .map(|label| Alternative {
+                    label: label.to_owned(),
+                    description: String::new(),
+                    mockup: None,
+                })
+                .to_vec(),
+        };
+        let mut state = WorkspaceState::sample();
+        state.page = Page::Session(0);
+        state.hear_in_place(
+            0,
+            Event::Inquire(Inquiry {
+                ticket: 9,
+                questions: vec![
+                    question("One?", false),
+                    question("Two?", multiple),
+                    question("Three?", false),
+                ],
+            }),
+        );
+        state
+    }
+
+    /// Presses `event` of the open form, which must be one of the form's.
+    fn press(state: &mut WorkspaceState, event: ChatEvent) {
+        assert!(state.press_inquiry(Target::Chat(event)));
+    }
+
+    /// The picks and the own answer of each reply of the answers queued, as the agent is told them.
+    fn sent(state: &WorkspaceState) -> Option<Vec<(Vec<String>, String)>> {
+        state.outbox.iter().find_map(|sent| match sent {
+            Outgoing::Answer {
+                ticket: 9,
+                replies: Some(replies),
+                ..
+            } => Some(
+                replies
+                    .iter()
+                    .map(|reply| (reply.picks.clone(), reply.other.clone()))
+                    .collect(),
+            ),
+            _ => None,
+        })
+    }
+
+    /// What the reader typed as their own answer is kept with its question: the next question starts empty and the first has it again after going back.
+    #[test]
+    fn typed_text_belongs_to_its_question() {
+        let mut state = asked_three(false);
+        state.other_field().unwrap().set_text("mine");
+        press(&mut state, ChatEvent::Next);
+        assert_eq!(state.other_field().unwrap().text(), "");
+        state.other_field().unwrap().set_text("second");
+        press(&mut state, ChatEvent::Back);
+        assert_eq!(state.other_field().unwrap().text(), "mine");
+        press(&mut state, ChatEvent::Next);
+        assert_eq!(state.other_field().unwrap().text(), "second");
+    }
+
+    /// Going back shows the question with its answers in place and changeable, going forward keeps the later answers, and the replies are what the reader last chose for each question, for a single and a multiple choice alike.
+    #[test]
+    fn going_back_keeps_answers_and_sends_the_last_choices() {
+        for multiple in [false, true] {
+            let mut state = asked_three(multiple);
+            press(&mut state, ChatEvent::InquiryPick(0));
+            press(&mut state, ChatEvent::Next);
+            press(&mut state, ChatEvent::InquiryPick(0));
+            press(&mut state, ChatEvent::InquiryPick(1));
+            state.other_field().unwrap().set_text("extra");
+            press(&mut state, ChatEvent::Next);
+            press(&mut state, ChatEvent::Back);
+            assert_eq!(state.draft().unwrap().step, 1);
+            let second = if multiple { vec![0, 1] } else { vec![1] };
+            assert_eq!(state.draft().unwrap().picks[1], second);
+            assert_eq!(state.other_field().unwrap().text(), "extra");
+            press(&mut state, ChatEvent::Back);
+            assert_eq!(state.draft().unwrap().picks[0], vec![0]);
+            press(&mut state, ChatEvent::InquiryPick(1));
+            assert_eq!(state.draft().unwrap().picks[0], vec![1]);
+            press(&mut state, ChatEvent::Next);
+            press(&mut state, ChatEvent::Next);
+            press(&mut state, ChatEvent::InquiryPick(1));
+            press(&mut state, ChatEvent::Next);
+            assert!(state.draft().is_none());
+            let both = |labels: &[&str]| labels.iter().map(|label| (*label).to_owned()).collect();
+            let wanted = vec![
+                (both(&["B"]), String::new()),
+                (
+                    if multiple {
+                        both(&["A", "B"])
+                    } else {
+                        both(&["B"])
+                    },
+                    "extra".to_owned(),
+                ),
+                (both(&["B"]), String::new()),
+            ];
+            assert_eq!(sent(&state), Some(wanted));
+        }
+    }
+
+    /// There is nothing before the first question to go back to, so going back there changes nothing.
+    #[test]
+    fn the_first_question_has_no_back() {
+        let mut state = asked_three(false);
+        press(&mut state, ChatEvent::Back);
+        assert_eq!(state.draft().unwrap().step, 0);
     }
 }

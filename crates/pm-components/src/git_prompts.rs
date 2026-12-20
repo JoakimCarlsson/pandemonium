@@ -73,6 +73,8 @@ pub enum Prompt {
     Unsaved(usize),
     /// Whether to close the session at this position, which has changes that are not committed, and remove its worktree with them; for a chat, whether to remove it with its scratch folder.
     Close(usize),
+    /// Whether to delete the session at this position for good, with its conversation and everything saved for it.
+    Delete(usize),
     /// What to call the session at this position now.
     Rename(usize),
     /// Whether to close the window while agents are working.
@@ -141,6 +143,12 @@ impl WorkspaceState {
             self.close_session(position, true, true);
             return;
         }
+        if let Prompt::Delete(position) = prompt {
+            if position < self.sessions.len() {
+                self.outbox.push(Outgoing::Delete { session: position });
+            }
+            return;
+        }
         if prompt == Prompt::Quit {
             self.quitting = true;
             return;
@@ -189,6 +197,7 @@ impl WorkspaceState {
             }
             Prompt::Stashes(_)
             | Prompt::Close(_)
+            | Prompt::Delete(_)
             | Prompt::Rename(_)
             | Prompt::Quit
             | Prompt::Branch(_) => {}
@@ -483,6 +492,17 @@ pub fn prompt(state: &WorkspaceState, open: &Prompt) {
                 format!("Close {name} without saving?"),
                 "It has changes that are not saved. They are lost when it is closed.",
                 "Discard",
+            )
+        }
+        Prompt::Delete(position) => {
+            let title = state
+                .sessions
+                .get(*position)
+                .map_or("this session", |session| session.title.as_str());
+            question(
+                format!("Delete {title} for good?"),
+                "Its conversation and everything saved for it are deleted, with its worktree and the changes in it, and for a chat its folder. This cannot be undone.",
+                "Delete",
             )
         }
         Prompt::Close(position) => {

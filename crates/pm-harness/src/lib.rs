@@ -39,7 +39,9 @@ pub use event::{
 };
 pub use event::{Exhibit, ExhibitKind};
 pub use files::{FileNews, TurnChange};
-pub use history::{import_saved, rename_saved, saved_conversation};
+pub use history::{
+    delete_saved, fork_saved, import_saved, rename_saved, saved_conversation, saved_summary,
+};
 pub use language::LanguageServers;
 pub use limits::allowance;
 pub use listing::harness_tools;
@@ -49,6 +51,7 @@ pub use omc_wire::Conversation;
 pub use omc_wire::Event as WireEvent;
 pub use omc_wire::FusionLeg;
 pub use omc_wire::PastTurn;
+pub use omc_wire::SavedConversation;
 pub use omc_wire::{Imported, ImportedTurn};
 pub use omc_wire::{Reach, SignIn, ToolServer};
 pub use omc_wire::{Server as ModelServer, ServerWire};

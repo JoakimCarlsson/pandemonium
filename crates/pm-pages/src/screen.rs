@@ -174,6 +174,12 @@ impl Screen {
             Self::Workspace(state) => state.menu,
         }
     }
+    /// The screen with the session at `position` gone for good, as when another client deleted it or the server no longer holds it.
+    pub fn deleted_elsewhere(self, position: usize) -> Self {
+        match self {
+            Self::Workspace(state) => Self::Workspace(state.removed_session(position)),
+        }
+    }
 
     /// The screen with the session at `position` closed, by the server or because no server holds it.
     pub fn closed_elsewhere(self, position: usize) -> Self {
