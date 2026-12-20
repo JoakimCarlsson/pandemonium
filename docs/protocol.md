@@ -136,6 +136,7 @@ request with exactly one `response` carrying the same `id`.
 | `stop_subagent`| `session`, `subagent`                                                                            | `done`          |
 | `stop_background`| `session`, `background`                                                                        | `done`          |
 | `close_session`| `session`, `discard`?                                                                           | `done`, or `uncommitted` |
+| `delete_session`| `session`                                                                                      | `done`          |
 | `rename_session`| `session`, `title`                                                                              | `done`          |
 | `set`          | `session`, `setting`, `value`                                                                    | `done`          |
 | `attach`       | `session`, `after`                                                                               | `done`          |
@@ -387,6 +388,15 @@ otherwise).
   opened again; with `discard: true` the shells in it are ended and the folder
   is removed with everything in it, unless another open session works in it. A later `prompt` opens a closed session
   again, and fails when its folder was removed. Other clients are told with `session_closed`.
+- **`delete_session`:** deletes a session for good, which cannot be undone. It does what `close_session` does with `discard: true`: stops
+  the session's agent and waits for its process to exit, ends its shells, removes its worktree (and the branch when
+  nothing would be lost), its dev container and a chat's scratch folder, unless another open session works in the same folder. A
+  session that was closed already has only a chat's scratch folder left to remove. It then has the harness delete the saved conversation with
+  everything the harness keeps for it, removes the folder the server keeps the session in with its log, its trace
+  and its title, removes the files attached to its prompts and forgets the session, so that `sessions` no longer lists it. What the
+  session cost stays in the usage ledger, and new sessions are numbered after it so that its number is never used again. Sessions it
+  started keep their `started_by` and load as before. Fails with the reason, the session then closed but still listed, when the
+  worktree, the container or the saved conversation cannot be removed. Other clients are told with `session_deleted`.
 - **`rename_session`:** keeps `title` as the session's title, trimmed, and fails when it is empty.
   Every client watching the session is told with a `Titled` event, the one that asked included. The
   title belongs to the conversation: the server hands it to the harness, which saves it with the
@@ -1272,6 +1282,7 @@ sent to the client that made the change.
 ```json
 { "type": "session_added", "info": { "session": 2, "agent": "codex", … } }
 { "type": "session_closed", "session": 2 }
+{ "type": "session_deleted", "session": 2 }
 { "type": "projects_changed", "paths": ["~/code/app", "~/code/lib"] }
 { "type": "browser_sites_changed", "sites": { "zoom": {}, "visits": [] } }
 ```
@@ -1281,6 +1292,8 @@ sent to the client that made the change.
   it.
 - `session_closed`: another client closed a session. The client takes it out of
   what is going on.
+- `session_deleted`: another client deleted a session for good. The client takes it
+  out of the sidebar, the history and every tab, and forgets it.
 - `projects_changed`: another client saved the projects. The client adds the
   ones it does not have. Removing a project is not sent yet.
 - `browser_sites_changed`: another client changed what the browser remembers

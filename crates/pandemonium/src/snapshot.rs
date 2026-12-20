@@ -294,6 +294,10 @@ pub enum Shot {
     History,
     /// The history page scrolled to its oldest session.
     HistoryScrolled,
+    /// The history page with a closed session's menu open, which has the action that deletes it for good.
+    HistoryDeleteMenu,
+    /// The history page with the question of whether to delete a closed session for good open.
+    HistoryDeleting,
     /// The workspace with the menu of a project open.
     ProjectMenu,
     /// The workspace with a project dragged over another.
@@ -4429,17 +4433,14 @@ impl Shot {
             ),
             Self::New => Screen::Workspace(WorkspaceState::new(&projects())),
             Self::Empty => Screen::default(),
+            Self::HistoryDeleteMenu => {
+                Screen::Workspace(history_page().with_session_menu(CLOSED_IN_HISTORY, (420.0, 230.0)))
+            }
+            Self::HistoryDeleting => {
+                Screen::Workspace(history_page().asked(Prompt::Delete(CLOSED_IN_HISTORY)))
+            }
             Self::History | Self::HistoryScrolled => {
-                let mut state = workspace().handle(Event::Sidebar(SidebarEvent::History));
-                let template = state.sessions[0].clone();
-                let now = pm_components::age::now();
-                for index in 0..36 {
-                    let mut session = template.clone();
-                    session.home = false;
-                    session.title = format!("History session {}", index + 1);
-                    session.updated_at = now.saturating_sub(index * 6 * 60 * 60 * 1000);
-                    state.sessions.push(session);
-                }
+                let state = history_page();
                 if self == Self::HistoryScrolled {
                     state.history_scroll.scroll_to_end();
                 }
@@ -7143,6 +7144,25 @@ fn inquiring_mockups(pictured: bool) -> WorkspaceState {
         );
         state.with_figure(key, Ok(mock_page(640, 400, *hue)))
     })
+}
+
+/// Where, among the sessions of [`history_page`], the closed one that the history shots act on is.
+const CLOSED_IN_HISTORY: usize = 6;
+
+/// The workspace on the history page with overflowing session groups, one of them closed.
+fn history_page() -> WorkspaceState {
+    let mut state = workspace_sample().handle(Event::Sidebar(SidebarEvent::History));
+    let template = state.sessions[0].clone();
+    let now = pm_components::age::now();
+    for index in 0..36 {
+        let mut session = template.clone();
+        session.home = false;
+        session.title = format!("History session {}", index + 1);
+        session.updated_at = now.saturating_sub(index * 6 * 60 * 60 * 1000);
+        state.sessions.push(session);
+    }
+    state.sessions[CLOSED_IN_HISTORY].closed = true;
+    state
 }
 
 /// A conversation whose agent waits on the second of two questions, after the first was answered with a pick and typed text.

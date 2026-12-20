@@ -939,6 +939,8 @@ pub enum MenuEvent {
     ProjectMenuRemove,
     /// The row of a session's menu that closes it.
     SessionMenuClose,
+    /// The row of a session's menu that deletes it for good, with its conversation and everything saved for it.
+    SessionMenuDelete,
     /// The row of a session's menu that copies the branch it is on.
     SessionMenuCopyBranch,
     /// The row of a session's menu that copies the folder it works in.

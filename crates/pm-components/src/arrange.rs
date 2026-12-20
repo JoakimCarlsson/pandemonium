@@ -39,6 +39,7 @@ pub fn is_session_menu_item(id: Target) -> bool {
     [
         Target::Menu(MenuEvent::SessionMenuRead),
         Target::Menu(MenuEvent::SessionMenuClose),
+        Target::Menu(MenuEvent::SessionMenuDelete),
         Target::Menu(MenuEvent::SessionMenuRemove),
         Target::Menu(MenuEvent::SessionMenuCopyPath),
         Target::Menu(MenuEvent::SessionMenuCopyBranch),
@@ -137,6 +138,10 @@ impl WorkspaceState {
                 self.outbox.push(Outgoing::OpenFolder {
                     session: open.session,
                 });
+                self
+            }
+            Target::Menu(MenuEvent::SessionMenuDelete) => {
+                self.ask(Prompt::Delete(open.session));
                 self
             }
             Target::Menu(MenuEvent::SessionMenuRemove) => {
@@ -312,7 +317,7 @@ impl WorkspaceState {
             }
         }
         self.sessions = kept;
-        self.remap_debug(&moved);
+        self.reposition_sessions(&moved);
         let shown = match self.page {
             Page::Session(position) => moved.get(position).copied().flatten().map(Page::Session),
             Page::New(project) => map.get(project).copied().flatten().map(Page::New),
@@ -323,6 +328,18 @@ impl WorkspaceState {
             Some(page) => self.page = page,
             None => self.start_anew(),
         }
+        self.branches_of = self
+            .branches_of
+            .and_then(|project| map.get(project).copied().flatten());
+        self.continuing = crate::continue_chat::Choice::default();
+        self.project_drag = None;
+        self.sync_context();
+    }
+
+    /// Brings everything that holds a session's position up to date after sessions went or moved: `moved` says, for each old position, the new one, or nothing for a session that is gone; tells the window's own bookkeeping in the same way.
+    fn reposition_sessions(&mut self, moved: &[Option<usize>]) {
+        self.remap_debug(moved);
+        self.reposition_trail(moved);
         self.opened = self
             .opened
             .iter()
@@ -330,14 +347,47 @@ impl WorkspaceState {
                 Some((moved.get(*session).copied().flatten()?, *reply, *step))
             })
             .collect();
-        self.branches_of = self
-            .branches_of
-            .and_then(|project| map.get(project).copied().flatten());
-        self.continuing = crate::continue_chat::Choice::default();
         if moved.iter().enumerate().any(|(old, new)| *new != Some(old)) {
-            self.outbox.push(Outgoing::Reindexed(moved));
+            self.outbox.push(Outgoing::Reindexed(moved.to_vec()));
         }
-        self.project_drag = None;
+    }
+
+    /// The state with the session at `position` gone for good, as when it was deleted on its server: it leaves the sidebar, the history and every tab, its pinned shells move to its project's page, and, when it was the page showing, the page that closing it would show takes its place.
+    pub fn removed_session(mut self, position: usize) -> Self {
+        self.remove_session(position);
+        self
+    }
+
+    /// Removes the session at `position` and everything that held its place, as [`WorkspaceState::removed_session`] says.
+    pub(crate) fn remove_session(&mut self, position: usize) {
+        let Some(held) = self.sessions.get(position) else {
+            return;
+        };
+        let (project, machine) = (held.project, held.machine.clone());
+        self.keep_pinned_shells(position);
+        let gone = self.sessions.remove(position);
+        self.outbox.extend(
+            gone.terminals
+                .iter()
+                .map(|tab| Outgoing::CloseTerminal { tab: tab.id }),
+        );
+        let moved: Vec<Option<usize>> = (0..=self.sessions.len())
+            .map(|old| match old.cmp(&position) {
+                std::cmp::Ordering::Less => Some(old),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(old - 1),
+            })
+            .collect();
+        self.reposition_sessions(&moved);
+        self.session_menu = None;
+        match self.page {
+            Page::Session(shown) if shown == position => match project {
+                Some(project) => self.start_in(project, None),
+                None => self.start_chat_on(machine),
+            },
+            Page::Session(shown) if shown > position => self.page = Page::Session(shown - 1),
+            _ => {}
+        }
         self.sync_context();
     }
 }
@@ -358,4 +408,85 @@ pub fn project_menu(menu: crate::Menu) -> crate::Menu {
         Target::Menu(MenuEvent::ProjectMenuRemove),
         false,
     )
+}
+
+#[cfg(test)]
+/// Tests for deleting sessions for good.
+mod tests {
+    use super::*;
+    use crate::areas::GitEvent;
+    use crate::events::Event;
+
+    /// Pressing Delete in a session's menu asks first and says nothing to the server; confirming asks the server to delete that session, and the session stays until the server has.
+    #[test]
+    fn deleting_a_session_asks_before_it_tells_the_server() {
+        let mut state = WorkspaceState::sample()
+            .with_session_menu(1, (0.0, 0.0))
+            .handle(Event::Menu(MenuEvent::SessionMenuDelete));
+        assert_eq!(state.git.prompt, Some(Prompt::Delete(1)));
+        assert!(
+            !state
+                .outbox
+                .iter()
+                .any(|sent| matches!(sent, Outgoing::Delete { .. }))
+        );
+        let count = state.sessions.len();
+        state = state.handle(Event::Git(GitEvent::PromptConfirm));
+        assert!(state.git.prompt.is_none());
+        assert!(
+            state
+                .outbox
+                .iter()
+                .any(|sent| matches!(sent, Outgoing::Delete { session: 1 }))
+        );
+        assert_eq!(state.sessions.len(), count);
+    }
+
+    /// A session removed because it was deleted leaves the list, the sessions after it move up by one and the window's bookkeeping is told so, and the page showing a later session follows it.
+    #[test]
+    fn a_removed_session_leaves_the_others_in_order() {
+        let mut state = WorkspaceState::sample();
+        let count = state.sessions.len();
+        assert!(count >= 3);
+        let titles: Vec<String> = state
+            .sessions
+            .iter()
+            .map(|session| session.title.clone())
+            .collect();
+        state.page = Page::Session(2);
+        state = state.removed_session(1);
+        assert_eq!(state.sessions.len(), count - 1);
+        assert_eq!(state.sessions[1].title, titles[2]);
+        assert_eq!(state.page, Page::Session(1));
+        let moved = state.outbox.iter().find_map(|sent| match sent {
+            Outgoing::Reindexed(moved) => Some(moved.clone()),
+            _ => None,
+        });
+        let mut expected: Vec<Option<usize>> = vec![Some(0), None];
+        expected.extend((2..count).map(|old| Some(old - 1)));
+        assert_eq!(moved, Some(expected));
+        assert_eq!(
+            state.clone().removed_session(count).sessions.len(),
+            count - 1
+        );
+    }
+
+    /// The page showing the session that was removed gives way to the page that starts new work in its project, or to a chat when it has none, and walking back through the places visited reaches the sessions that are left by their new positions.
+    #[test]
+    fn removing_the_session_shown_shows_another_page() {
+        let mut state = WorkspaceState::sample();
+        state.page = Page::Session(2);
+        state.track();
+        state.page = Page::Session(1);
+        state.track();
+        let project = state.sessions[1].project;
+        state = state.removed_session(1);
+        assert_eq!(
+            state.page,
+            project.map_or(Page::Chat, Page::New),
+            "the page that closing it would show"
+        );
+        state = state.navigated(-1);
+        assert_eq!(state.page, Page::Session(1));
+    }
 }

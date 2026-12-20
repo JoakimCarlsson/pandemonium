@@ -49,6 +49,8 @@ pub enum Incoming {
     SessionAdded(pm_protocol::SessionInfo),
     /// Another client closed the session with this number.
     SessionClosed(u64),
+    /// Another client deleted the session with this number for good.
+    SessionDeleted(u64),
     /// How continuing a chat in a project, which this client asked for, went.
     ChatContinued {
         /// The chat that was continued.
@@ -545,6 +547,9 @@ fn converse(
                     }
                     ServerMessage::SessionClosed { session } => {
                         let _ = reporter.send(Incoming::SessionClosed(session));
+                    }
+                    ServerMessage::SessionDeleted { session } => {
+                        let _ = reporter.send(Incoming::SessionDeleted(session));
                     }
                     ServerMessage::ChatContinued {
                         chat,

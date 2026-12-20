@@ -98,16 +98,12 @@ pub(crate) fn has_history(number: u64) -> bool {
     saved_summary(number).is_some()
 }
 
-/// Copies the saved history of the session numbered `from` to the session numbered `to`, so that the one continues from where the other was without sharing it afterwards; nothing happens when there is none.
-pub(crate) fn copy_history(from: u64, to: u64) {
-    let (Some(source), Some(target)) = (folder(from), folder(to)) else {
+/// Gives the session numbered `to` a copy of the whole saved history of the session numbered `from`, through the harness, so that the one continues from where the other was without sharing it afterwards. What `from` cost stays with it, so the copy starts at nothing and its spending is counted from its first report. Nothing happens when `from` has none.
+pub(crate) fn branch_history(from: u64, to: u64) {
+    let (Some(source), Some(target)) = (history_folder(from), history_folder(to)) else {
         return;
     };
-    if pm_store::create_private_directory(&target).is_err() {
-        return;
-    }
-    let name = format!("{HISTORY}.jsonl");
-    let _ = std::fs::copy(source.join(&name), target.join(&name));
+    let _ = pm_harness::fork_saved(HISTORY, &source, HISTORY, &target, None);
 }
 
 /// Writes `meta` as the description of the session numbered `number`.
@@ -177,6 +173,22 @@ fn migrate(number: u64, meta: &Meta, log: Vec<(u64, Event)>) -> Vec<(u64, Event)
         let _ = std::fs::remove_file(&staged);
     }
     log
+}
+
+/// Deletes the session numbered `number` for good: the harness's saved conversation with everything it keeps for it, then the session's folder with the description, the log, the trace and everything else in it. Nothing happens for what is gone already.
+///
+/// # Errors
+///
+/// Fails with the reason when the harness refuses, as when an agent still has the conversation open, or when the folder cannot be removed.
+pub(crate) fn delete(number: u64) -> Result<(), String> {
+    let Some(folder) = folder(number) else {
+        return Ok(());
+    };
+    pm_harness::delete_saved(HISTORY, &folder)?;
+    match std::fs::remove_dir_all(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// Adds `event`, numbered `seq`, to the end of the log of the session numbered `number`, unless the harness saves it with the conversation; a turn the reader prompted is kept without its words, since only whether its files were kept is the log's to say.

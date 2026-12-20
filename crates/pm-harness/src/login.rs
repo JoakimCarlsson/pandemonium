@@ -52,6 +52,8 @@ impl Agent {
             exhibits: false,
             files: false,
             terminals: false,
+            additional_directories: Vec::new(),
+            system_prompt: None,
         }))?;
         harness.send(&Command::Login {
             provider: self.provider.to_owned(),

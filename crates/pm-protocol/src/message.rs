@@ -59,6 +59,11 @@ pub enum ServerMessage {
         /// The session.
         session: u64,
     },
+    /// Another client deleted a session for good. Sent to every client but the one that deleted it.
+    SessionDeleted {
+        /// The session.
+        session: u64,
+    },
     /// Another client changed the projects. Sent to every client but the one that changed them.
     ProjectsChanged {
         /// The projects now, oldest first.
@@ -240,5 +245,18 @@ mod tests {
         })
         .unwrap();
         assert_eq!(text["ModelFallback"]["to"], "b");
+    }
+
+    /// The message that a session was deleted is written under its own name and read back as it was.
+    #[test]
+    fn a_deleted_session_is_told_by_its_own_message() {
+        let message = ServerMessage::SessionDeleted { session: 7 };
+        let text = serde_json::to_string(&message).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["type"], "session_deleted");
+        assert_eq!(
+            serde_json::from_str::<ServerMessage>(&text).unwrap(),
+            message
+        );
     }
 }

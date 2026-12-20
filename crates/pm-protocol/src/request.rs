@@ -201,6 +201,11 @@ pub enum Request {
         #[serde(default)]
         discard: bool,
     },
+    /// Deletes a session for good: closes it as `CloseSession` does with `discard` set, then deletes the conversation the harness saved for it and the folder the server kept it in, and forgets it. It cannot be undone; every other client is told with `SessionDeleted`.
+    DeleteSession {
+        /// The session.
+        session: u64,
+    },
     /// Gives a session a new title, which every client watching it is told of as a `Titled` event.
     RenameSession {
         /// The session.
@@ -1564,6 +1569,17 @@ mod tests {
         }
         let saved = serde_json::to_value(Request::SaveModelServer { server: gateway() }).unwrap();
         assert_eq!(saved["server"]["wire"], "responses");
+    }
+
+    /// The request to delete a session for good is written under its own name and read back as it was.
+    #[test]
+    fn deleting_a_session_round_trips() {
+        let request = Request::DeleteSession { session: 7 };
+        let text = serde_json::to_string(&request).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["request"], "delete_session");
+        assert_eq!(value["session"], 7);
+        assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
     }
 
     /// A request about the model slots is written under its own name with its change, and read back as it was; one without a session or change reads as asking for the slots alone.

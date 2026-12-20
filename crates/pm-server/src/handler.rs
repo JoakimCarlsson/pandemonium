@@ -455,6 +455,8 @@ pub(crate) fn start_seated(
 /// Stops the agent of session `number` and waits for it to exit, notes the end of the commands it left running, ends the shells that belong to it and those that work in its worktree except those pinned, removes the worktree it made when no other open session works in it, deletes the branch it made there when nothing would be lost, and marks it closed.
 ///
 /// A worktree with changes that are not committed is kept and the request answered with `Uncommitted`, unless `discard` is set. The scratch folder of a chat is kept, so that the chat can be opened again, unless `discard` is set: then the shells in it are ended and it is removed with everything in it, when no other open session works in it.
+///
+/// The worktree and the container of a session that is closed already are left alone, as they were taken away when it was closed; the scratch folder of a chat is removed when `discard` is set whether or not the chat was closed before.
 pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response {
     let (chat, ended, removal, enclosed, scratch) = {
         let Ok(mut sessions) = core.sessions.lock() else {
@@ -469,8 +471,8 @@ pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response
                 && !session.meta.closed
                 && session.meta.directory == held.meta.directory
         });
-        let worktree = held.meta.head.is_some() && !shared;
-        let container = held.meta.container && !shared;
+        let worktree = held.meta.head.is_some() && !shared && !held.meta.closed;
+        let container = held.meta.container && !shared && !held.meta.closed;
         let scratch = held.meta.chat && discard && !shared;
         if worktree && !discard && !pm_git::changes(&folder).is_empty() {
             return Response::Uncommitted;
@@ -541,6 +543,22 @@ pub(crate) fn close_session(core: &Core, number: u64, discard: bool) -> Response
     Response::Done
 }
 
+/// Deletes the session numbered `number` for good: closes it as [`close_session`] does with `discard` set, so that its agent is stopped and its worktree, branch, container and chat folder go the one way they always go, then has the harness delete the conversation it saved, removes the folder the server kept the session in and the files attached to its prompts, and forgets it. What it cost stays in the usage ledger.
+///
+/// Fails with the reason when the session is unknown or cannot be closed, or when the harness or the disk refuses to let go of what is left; the session is then closed but still held, and can be deleted again.
+pub(crate) fn delete_session(core: &Core, number: u64) -> Response {
+    let closed = close_session(core, number, true);
+    if !matches!(closed, Response::Done) {
+        return closed;
+    }
+    if let Err(reason) = sessions::delete(number) {
+        return failed(format!("could not delete the session: {reason}"));
+    }
+    uploads::remove(number);
+    core.forget_session(number);
+    Response::Done
+}
+
 /// Starts a session that branches off the conversation of session `source` after the reader's turn `turn`, counted from nought, and its reply: it works in the same folder, its agent is not started until it is handed a prompt, and that agent is then told the conversation so far.
 fn fork_session(core: &Core, connection: &Arc<Connection>, source: u64, turn: u64) -> Response {
     let branch = {
@@ -571,8 +589,7 @@ fn fork_session(core: &Core, connection: &Arc<Connection>, source: u64, turn: u6
         branch
     };
     let number = core.next_session();
-    crate::sessions::copy_history(source, number);
-    crate::ledger::inherit(source, number);
+    crate::sessions::branch_history(source, number);
     hold_session_as(core, Some(connection), number, branch);
     announce(core, Some(connection), number);
     match core.info(number) {
@@ -1054,6 +1071,13 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             container,
             scratch,
         ),
+        Request::DeleteSession { session } => {
+            let deleted = delete_session(core, session);
+            if matches!(deleted, Response::Done) {
+                core.broadcast(&ServerMessage::SessionDeleted { session }, Some(connection));
+            }
+            deleted
+        }
         Request::CloseSession { session, discard } => {
             let closed = close_session(core, session, discard);
             if matches!(closed, Response::Done) {

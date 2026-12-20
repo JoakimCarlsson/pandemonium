@@ -885,6 +885,11 @@ pub enum Outgoing {
         /// Whether the worktree goes even though it has changes that are not committed.
         discard: bool,
     },
+    /// Deletes the session at this position for good: its agent is stopped, its worktree and everything the server and the harness saved for it are removed, and it leaves the window once the server has done it.
+    Delete {
+        /// The session, by position.
+        session: usize,
+    },
     /// Tells the window's own bookkeeping that the sessions moved: for each old position, the new one, or nothing for a session that is gone.
     Reindexed(Vec<Option<usize>>),
     /// Starts the agent of a new session, in a worktree off `base` when one is given, and hands it the words.

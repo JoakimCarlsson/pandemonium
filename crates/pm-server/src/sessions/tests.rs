@@ -63,3 +63,48 @@ fn a_session_loads_the_same_from_its_log_and_from_the_harness() {
     pm_harness::rename_saved(HISTORY, &history_folder(NUMBER).expect("folder"), "New").unwrap();
     assert_eq!(loaded(), ("New".to_owned(), 1, true));
 }
+
+/// Branching a session gives the new one the same turns through the harness and leaves the original as it was, and branching one that has no saved history does nothing and does not fail.
+#[test]
+fn branching_copies_the_saved_history_and_leaves_the_original() {
+    const SOURCE: u64 = 4_000_000_402;
+    const BRANCH: u64 = 4_000_000_403;
+    const EMPTY: u64 = 4_000_000_404;
+    let remove = || {
+        for number in [SOURCE, BRANCH, EMPTY] {
+            if let Some(folder) = folder(number) {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+    };
+    remove();
+    let imported = pm_harness::Imported {
+        title: Some("Source".to_owned()),
+        settings: Vec::new(),
+        offered: Vec::new(),
+        commands: Vec::new(),
+        window: None,
+        turns: vec![pm_harness::ImportedTurn {
+            id: "t1".to_owned(),
+            prompt: "fix it".to_owned(),
+            files: Vec::new(),
+            said: "done".to_owned(),
+            end: None,
+        }],
+    };
+    let source = history_folder(SOURCE).expect("folder");
+    pm_harness::import_saved(HISTORY, &source, &imported).unwrap();
+
+    branch_history(SOURCE, BRANCH);
+    branch_history(EMPTY, BRANCH + 100);
+
+    let read = |number: u64| {
+        pm_harness::saved_conversation(HISTORY, &history_folder(number).expect("folder")).unwrap()
+    };
+    let (original, branch) = (read(SOURCE), read(BRANCH));
+    assert_eq!(original.turns.len(), 1);
+    assert_eq!(branch.turns.len(), original.turns.len());
+    assert_eq!(branch.title, original.title);
+    assert!(!has_history(BRANCH + 100));
+    remove();
+}

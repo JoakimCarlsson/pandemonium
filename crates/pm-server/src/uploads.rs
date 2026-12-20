@@ -39,6 +39,20 @@ pub(crate) fn store(session: u64, attachments: &[Attachment]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Removes every file attached to a prompt of the session numbered `session`, with the folders they were kept in; nothing happens when there are none.
+pub(crate) fn remove(session: u64) {
+    let Some(folder) =
+        pm_store::data_directory().map(|root| root.join(FOLDER).join(session.to_string()))
+    else {
+        return;
+    };
+    if let Err(error) = std::fs::remove_dir_all(&folder)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("could not remove uploads {}: {error}", folder.display());
+    }
+}
+
 /// Deletes uploads belonging to a discarded prompt and their individual folders.
 pub(crate) fn discard(paths: &[String]) {
     for path in paths {

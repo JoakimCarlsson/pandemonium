@@ -39,7 +39,9 @@ pub use event::{
 };
 pub use event::{Exhibit, ExhibitKind};
 pub use files::{FileNews, TurnChange};
-pub use history::{delete_saved, import_saved, rename_saved, saved_conversation, saved_summary};
+pub use history::{
+    delete_saved, fork_saved, import_saved, rename_saved, saved_conversation, saved_summary,
+};
 pub use language::LanguageServers;
 pub use limits::allowance;
 pub use listing::harness_tools;

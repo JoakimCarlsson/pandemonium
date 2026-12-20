@@ -623,6 +623,8 @@ fn opening(
         exhibits: true,
         files: false,
         terminals: false,
+        additional_directories: Vec::new(),
+        system_prompt: None,
     };
     (opening, languages)
 }
