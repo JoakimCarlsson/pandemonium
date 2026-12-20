@@ -128,11 +128,15 @@ fn the_split_button_shows_source_and_rendering() {
 /// A markdown file holding nothing but a diagram.
 const DIAGRAMMED: &str = "# Diagram\n\n```mermaid\nflowchart LR\n    A --> B\n```\n";
 
-/// The workspace previewing [`DIAGRAMMED`] as `README.md`, once its diagram is drawn.
+/// The workspace previewing [`DIAGRAMMED`] as `README.md`, once its diagram is drawn and
+/// the work has nothing left in flight. The diagram is drawn on threads, and is asked for
+/// again when the colours it is drawn in are first set, so a second drawing of it arrives
+/// after the first and replaces it, which puts the view of it back as first shown; this
+/// waits for that, for a minute at most, which a loaded machine can need.
 fn diagrammed() -> Rig {
     let mut rig = Rig::new(previewing("README.md", DIAGRAMMED), SIZE);
-    for _ in 0..200 {
-        if drawn_diagram(&rig).is_some() {
+    for _ in 0..2400 {
+        if drawn_diagram(&rig).is_some() && !rig.app.borrow().work.busy() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));

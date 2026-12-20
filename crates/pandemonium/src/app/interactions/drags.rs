@@ -242,7 +242,18 @@ fn files_from_outside_land_in_the_folder_under_them() {
     rig.drop_files(to, vec![path]);
     assert_eq!(landing(&rig), None);
     assert!(rig.state(|state| state.attachments.is_empty()));
-    let asked = rig.app.borrow_mut().work.asked();
+    let mut asked = Vec::new();
+    for _ in 0..2400 {
+        asked.extend(rig.app.borrow_mut().work.asked());
+        if asked
+            .iter()
+            .any(|(_, request)| format!("{request:?}").contains("Import"))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        rig.settle();
+    }
     assert!(
         asked
             .iter()

@@ -205,7 +205,7 @@ fn a_chat_works_in_a_scratch_folder_of_its_own() {
 /// holds a `rated_bad` outcome for the turn the harness saved, with the reader's note.
 #[test]
 fn a_rated_reply_lands_in_the_sessions_trace() {
-    const RATED: u64 = 4_000_000_301;
+    const RATED: u64 = 4_000_000_701;
     let (repository, worktree) = repository_with_worktree("rate-turn-test");
     let core = Core::new();
     let mut session = session_in(&repository, &worktree);

@@ -236,6 +236,35 @@ fn from_harness(
     }
 }
 
+/// Serialises the loading of sessions, so that two loads never migrate the same session at once, one importing it while the other reads what the first has half written.
+static LOADING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The session numbered `number` as it is kept on disk, migrated to the harness when it predates it; nothing when it has no readable description, or when its folder is gone or not yet written.
+pub(crate) fn load_one(number: u64) -> Option<Stored> {
+    let _loading = LOADING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = folder(number)?;
+    let meta: Meta =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("meta.json")).ok()?).ok()?;
+    let log = std::fs::read_to_string(folder.join("events.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Line>(line).ok())
+        .map(|line| (line.seq, line.event))
+        .collect();
+    let mut summary = saved_summary(number);
+    let log = if summary.is_none() {
+        let migrated = migrate(number, &meta, log);
+        summary = saved_summary(number);
+        migrated
+    } else {
+        log
+    };
+    let (log, meta) = from_harness(number, log, meta, summary);
+    Some((number, meta, log))
+}
+
 /// Every session kept on disk.
 pub(crate) fn load_all() -> Vec<Stored> {
     let Some(root) = pm_store::data_directory().map(|root| root.join(FOLDER)) else {
@@ -246,29 +275,7 @@ pub(crate) fn load_all() -> Vec<Stored> {
     };
     let mut found: Vec<Stored> = entries
         .flatten()
-        .filter_map(|entry| {
-            let number: u64 = entry.file_name().to_str()?.parse().ok()?;
-            let meta: Meta = serde_json::from_str(
-                &std::fs::read_to_string(entry.path().join("meta.json")).ok()?,
-            )
-            .ok()?;
-            let log = std::fs::read_to_string(entry.path().join("events.jsonl"))
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Line>(line).ok())
-                .map(|line| (line.seq, line.event))
-                .collect();
-            let mut summary = saved_summary(number);
-            let log = if summary.is_none() {
-                let migrated = migrate(number, &meta, log);
-                summary = saved_summary(number);
-                migrated
-            } else {
-                log
-            };
-            let (log, meta) = from_harness(number, log, meta, summary);
-            Some((number, meta, log))
-        })
+        .filter_map(|entry| load_one(entry.file_name().to_str()?.parse().ok()?))
         .collect();
     found.sort_by_key(|(number, _, _)| *number);
     found

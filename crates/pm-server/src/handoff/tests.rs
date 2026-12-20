@@ -12,7 +12,7 @@ use super::*;
 use crate::sessions::Meta;
 
 /// The number the chat of these tests goes by, which no real session has.
-const CHAT: u64 = 4_000_000_501;
+const CHAT: u64 = 4_000_000_801;
 
 /// Removes what a test left of the chat numbered `CHAT` in the app's data folder when it goes out of scope, even when the test fails.
 struct Forget;

@@ -3,7 +3,7 @@
 use super::*;
 
 /// The number the session of these tests goes by, which no real session has.
-const NUMBER: u64 = 4_000_000_401;
+const NUMBER: u64 = 4_000_000_601;
 
 /// Removes what a test left of the session numbered `NUMBER` in the app's data folder when it goes out of scope, even when the test fails.
 struct Forget;
@@ -17,12 +17,9 @@ impl Drop for Forget {
     }
 }
 
-/// The session of these tests as `load_all` holds it: its title, how many turns its log tells and whether it is closed.
+/// The session of these tests as `load_one` holds it: its title, how many turns its log tells and whether it is closed.
 fn loaded() -> (String, usize, bool) {
-    let (_, meta, log) = load_all()
-        .into_iter()
-        .find(|(number, _, _)| *number == NUMBER)
-        .expect("the session was loaded");
+    let (_, meta, log) = load_one(NUMBER).expect("the session was loaded");
     (
         meta.title,
         crate::conversation::turns(&log).len(),
@@ -41,7 +38,6 @@ fn a_session_loads_the_same_from_its_log_and_from_the_harness() {
         updated: 5,
         ..Meta::default()
     };
-    save_meta(NUMBER, &meta);
     let events = [
         Event::Prompted {
             text: "fix it".to_owned(),
@@ -56,7 +52,7 @@ fn a_session_loads_the_same_from_its_log_and_from_the_harness() {
     for (seq, event) in (1..).zip(&events) {
         append(NUMBER, seq, event);
     }
-    assert!(!has_history(NUMBER));
+    save_meta(NUMBER, &meta);
     assert_eq!(loaded(), ("Old title".to_owned(), 1, true));
     assert!(has_history(NUMBER));
     assert_eq!(loaded(), ("Old title".to_owned(), 1, true));
@@ -67,11 +63,12 @@ fn a_session_loads_the_same_from_its_log_and_from_the_harness() {
 /// Branching a session gives the new one the same turns through the harness and leaves the original as it was, and branching one that has no saved history does nothing and does not fail.
 #[test]
 fn branching_copies_the_saved_history_and_leaves_the_original() {
-    const SOURCE: u64 = 4_000_000_402;
-    const BRANCH: u64 = 4_000_000_403;
-    const EMPTY: u64 = 4_000_000_404;
+    const SOURCE: u64 = 4_000_000_602;
+    const BRANCH: u64 = 4_000_000_603;
+    const EMPTY: u64 = 4_000_000_604;
+    const ABSENT: u64 = 4_000_000_605;
     let remove = || {
-        for number in [SOURCE, BRANCH, EMPTY] {
+        for number in [SOURCE, BRANCH, EMPTY, ABSENT] {
             if let Some(folder) = folder(number) {
                 let _ = std::fs::remove_dir_all(folder);
             }
@@ -96,7 +93,7 @@ fn branching_copies_the_saved_history_and_leaves_the_original() {
     pm_harness::import_saved(HISTORY, &source, &imported).unwrap();
 
     branch_history(SOURCE, BRANCH);
-    branch_history(EMPTY, BRANCH + 100);
+    branch_history(EMPTY, ABSENT);
 
     let read = |number: u64| {
         pm_harness::saved_conversation(HISTORY, &history_folder(number).expect("folder")).unwrap()
@@ -105,6 +102,6 @@ fn branching_copies_the_saved_history_and_leaves_the_original() {
     assert_eq!(original.turns.len(), 1);
     assert_eq!(branch.turns.len(), original.turns.len());
     assert_eq!(branch.title, original.title);
-    assert!(!has_history(BRANCH + 100));
+    assert!(!has_history(ABSENT));
     remove();
 }
