@@ -1,7 +1,7 @@
 //! An embedded Chromium that paints web pages offscreen, run in a helper program of its own.
 //!
 //! The engine is large, so it is not linked into the window: `pandemonium-browser`
-//! (the Electron app in `helpers/electron-browser`) holds it, and the reader
+//! (the Rust program in `crates/pm-browser-helper`, which embeds the Chromium Embedded Framework) holds it, and the reader
 //! downloads it when they turn the browser on. An [`Engine`] starts that helper; a [`View`] is
 //! one page the helper paints into shared files, handed back as [`Frame`]s the
 //! renderer can show as a picture. This crate knows nothing of windows, GPUs or

@@ -9,7 +9,7 @@ use crate::error::Error;
 use crate::install;
 use crate::link::Link;
 use crate::render::Rendered;
-use crate::wire::{PARTITIONS, Request, SEALED_PAGES};
+use crate::wire::{PARTITIONS, PASSWORDS, Request, SEALED_PAGES};
 
 /// How long the helper is given, once connected, to say what it supports and that it is ready; one that says nothing in that time is taken to support nothing beyond what every helper does.
 const READY_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -218,6 +218,11 @@ impl Engine {
     /// Whether the helper opens pages in the profile [`crate::View::open_in`] names, as it announced when it started; an older helper does not, and would open them in its shared profile.
     pub fn partitions(&self) -> bool {
         self.link.supports(PARTITIONS).unwrap_or(false)
+    }
+
+    /// Whether the helper offers to keep the logins the reader sends and fills them in, as it announced when it started; an older helper does not, and ignores [`Engine::set_privacy`]'s `save_passwords`.
+    pub fn passwords(&self) -> bool {
+        self.link.supports(PASSWORDS).unwrap_or(false)
     }
 
     /// The renders asked for with [`Engine::render_html`] that ended since the last call.

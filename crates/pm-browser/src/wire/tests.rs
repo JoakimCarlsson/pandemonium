@@ -1,4 +1,4 @@
-//! Tests that the messages about the reader's safety and about adding a page to the prompt keep the shapes the helper writes and reads, as `helpers/electron-browser/src/types.js` says.
+//! Tests that the messages about the reader's safety and about adding a page to the prompt keep the shapes the helper writes and reads, as `crates/pm-browser-helper/src/dispatch.rs` says.
 
 use super::{CaptureKind, CertificateInfo, DownloadState, Event, Request};
 

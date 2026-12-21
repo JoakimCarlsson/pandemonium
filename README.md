@@ -23,7 +23,7 @@ Pandemonium treats them as the real work.
   the tools, with Claude, Codex, GitHub Copilot, OpenRouter and Ollama built in.
 - **Agents keep going.** Close the window, sleep the laptop or lose the
   connection, and the agents carry on. Reconnect and catch up.
-- **Fast and native.** Rendered on the GPU with wgpu. No web view, no Electron.
+- **Fast and native.** Rendered on the GPU with wgpu. No web view.
 
 [Install](#installing) · [How it works](#how-it-works) ·
 [Architecture](docs/architecture.md) · [Releases](https://github.com/JoakimCarlsson/pandemonium/releases)
@@ -57,8 +57,7 @@ welcome as [issues](https://github.com/JoakimCarlsson/pandemonium/issues).
   Tailscale or through an ssh tunnel. A project added as `ssh://host/folder`
   lives on `host`. A phone is only another client.
 - **GPU-native.** Rendered with wgpu, windowed through rustle, and built as
-  [rustle](https://github.com/JoakimCarlsson/rustle) composables. No web view,
-  no Electron.
+  [rustle](https://github.com/JoakimCarlsson/rustle) composables. No web view.
 - **Agents show, not only tell.** An agent can put a Mermaid diagram or a
   self-contained HTML prototype into the conversation, and give the answers of
   a question mockups that are shown side by side to compare. Diagrams are drawn
@@ -196,8 +195,10 @@ $env:PANDEMONIUM_CHANNEL = "preview"; irm https://raw.githubusercontent.com/Joak
 
 You need a recent stable Rust toolchain (edition 2024) and a GPU that wgpu is
 happy with. Agents are fetched with `npx` on first run, so Node helps too. The
-embedded browser's helper is an Electron app, so `make run` and `make install`
-use `npm` to fetch it; see [docs/browser.md](docs/browser.md).
+embedded browser's helper is a Rust program built on the Chromium Embedded
+Framework, so building it needs CMake, Ninja and a C++ compiler, and the first
+build downloads about 325 MB of the framework into `~/.cache/hermit/cef`; see
+[docs/browser.md](docs/browser.md).
 
 The interface is built on [rustle](https://github.com/JoakimCarlsson/rustle),
 named by git URL in the manifests. Until rustle is published, clone it beside

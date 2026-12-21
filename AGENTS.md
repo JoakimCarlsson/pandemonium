@@ -129,6 +129,21 @@ Phosphor constants (`rustle::phosphor::X`) used directly, never through a
 name enum of our own; only artwork that arrives while the app runs is
 rasterised here.
 
+## Building against a local hermit
+
+`pm-browser-helper` depends on `hermit-engine` and `hermit-agent` by git
+branch. To build against the hermit checkout instead, the same git-ignored
+`.cargo/config.toml` points both crates at it:
+
+```toml
+[patch."https://github.com/JoakimCarlsson/hermit"]
+hermit-agent = { path = "../../assisant/hermit/crates/hermit-agent" }
+hermit-engine = { path = "../../assisant/hermit/crates/hermit-engine" }
+```
+
+The rules for `Cargo.lock` and for releasing are the ones above: never commit
+its local-path lines, and turn the override off before a release.
+
 ## Verification
 
 - Put build output and snapshots in the git-ignored `build/` directory. Set

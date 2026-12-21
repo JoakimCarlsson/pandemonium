@@ -2,16 +2,22 @@
 
 The browser pane shows web pages beside an agent's work, such as the dev
 server it is building. It is opt-in: Settings, under Browser, turns it on and
-downloads the engine once, about 120 MB.
+downloads the engine once, about 400 MB.
 
 ## Parts
 
 - `pm-browser` is the client crate the window links. An `Engine` starts the
   helper, a `View` is one page, and `install` downloads and unpacks the helper.
   It knows nothing of windows, GPUs or Chromium.
-- `helpers/electron-browser` is the helper, `pandemonium-browser`: an Electron
-  app. Electron carries Chromium with the H.264 and AAC decoders, so video that
-  Chromium alone cannot play works in the pane.
+- `crates/pm-browser-helper` is the helper, `pandemonium-browser`: a Rust
+  program on the Chromium Embedded Framework through `hermit-engine`. Chromium
+  carries the H.264 and AAC decoders the framework's build has, so the video the
+  pane plays is the video that build plays.
+
+  Parts of this document below describe the helper's behaviour in terms of the
+  JavaScript program it replaced; the behaviour is the same, but file and
+  function names there are those of that program and are being brought up to
+  date.
 - `pm-components` draws the pane, and `crates/pandemonium/src/app/browser.rs`
   carries what the pane asks for to the helper.
 - `pm-server` hosts the MCP endpoint that gives agents the `browser_*` tools;
@@ -975,20 +981,20 @@ never } }`. An offer nobody answers closes after two minutes
 (`PasswordOfferClosed`).
 
 Logins are kept by origin in `passwords.json` under the helper's profile,
-readable by its owner alone, by `src/vault.js`. Each login, user name and
-password together, is sealed with Electron's `safeStorage`, whose key the
-system's keychain holds: the Keychain on macOS, DPAPI on Windows, and on Linux
-the Secret Service or KWallet. Only the origin is written in the clear.
+readable by its owner alone, by `passwords/vault.rs`. Each login, user name and
+password together, is sealed with AES-256-GCM under a fresh nonce and a random
+key that the system's keychain holds: the Keychain on macOS, the Credential
+Manager on Windows, and on Linux the Secret Service. Only the origin is written
+in the clear.
 
-Where the keychain protects nothing, when `safeStorage` is unavailable or, on
-Linux, its backend is `basic_text` (a desktop without a keyring, where it would
-fall back to a key every install shares), the logins are kept instead in
-`passwords-primary.json`, sealed by a primary password the reader chooses
-(`src/primary.js`). Its key is derived with scrypt (N 2^15, r 8, p 1, a random
-16-byte salt) and seals each login with AES-256-GCM under a fresh nonce.
-`passwords-primary.key.json` holds the salt, the cost and a verifier, a known
-text sealed with the key, never the password or the key. The helper logs which
-of the two it uses when it starts.
+Where there is no keychain, such as a desktop without a keyring, the logins are
+kept instead in `passwords-primary.json`, sealed by a primary password the
+reader chooses (`passwords/primary.rs`). Its key is derived with scrypt (N
+2^15, r 8, p 1, a random 16-byte salt) and seals each login with AES-256-GCM
+under a fresh nonce. `passwords-primary.key.json` holds the salt, the cost and a
+verifier, a known text sealed with the key, never the password or the key. The
+helper logs which of the two it uses when it starts. `PANDEMONIUM_BROWSER_KEYCHAIN=off`
+makes it behave as if there were no keychain.
 
 The key lives in the helper's memory only, so the vault is locked whenever the
 helper starts. When a login is to be saved, or a login field takes the keyboard
@@ -1418,62 +1424,41 @@ and each line is cut to one line. The bubble of the sent message shows the
 captures as chips, finding the section by its first line as it does for
 elements and ignoring headings inside a fence.
 
-The helper is plain JavaScript typed with JSDoc. `tsconfig.json` in the helper's
-folder checks it in strict mode (`npx tsc -p tsconfig.json`), and CI runs the
-same check. The message shapes are defined once in `src/types.js`, mirroring
-`crates/pm-browser/src/wire.rs`.
+The helper is a Rust program, `crates/pm-browser-helper`, built on the
+`hermit-engine` crate of the hermit repository, a git dependency on its `main`
+branch that the workspace patches locally. `hermit-engine` embeds Chromium
+through the Chromium Embedded Framework (CEF). The message shapes are defined
+once in `crates/pm-browser/src/wire.rs` and `chrome.rs`, which the helper
+reads and writes.
+
+The first build downloads the CEF runtime, about 325 MB, into
+`~/.cache/hermit/cef` and needs CMake, Ninja
+and a C++ compiler.
 
 ## Running it from a checkout
 
-`make run` installs Electron into `helpers/electron-browser/node_modules` with
-`npm`, then starts the window on its own data folder with
-`PANDEMONIUM_BROWSER_HELPER` pointing at the helper. Turn the browser on in
-Settings and open it with the Open Browser command.
+`make run` builds the helper into `build/debug/pandemonium-browser`, then
+starts the window on its own data folder with `PANDEMONIUM_BROWSER_HELPER`
+pointing at it. Turn the browser on in Settings and open it with the Open
+Browser command.
 
-`make install` bundles the helper the way a release does and installs it beside
-the window in `~/.local/bin`.
+`make install` builds the window and the release helper, bundles the helper the
+way a release does (`scripts/bundle-browser.sh`), unpacks it into
+`~/.local/lib/pandemonium-browser` (`PANDEMONIUM_LIB_DIR` names another parent)
+and links it as `pandemonium-browser` beside the window in `~/.local/bin`, where
+the window looks first. Nothing is downloaded.
 
-## Testing the helper end to end
+Both targets build against the local hermit checkout through the git-ignored
+`.cargo/config.toml` patch described in `AGENTS.md`, so a pushed hermit is not
+needed.
 
-`make browser-e2e` runs the tests in `helpers/electron-browser/e2e` (`npm run
-e2e` there) against the real helper. `e2e/harness.js` starts it as
-`Engine::start` does: a loopback listener, a token in
-`PANDEMONIUM_BROWSER_TOKEN`, `--control`, `--surfaces` and `--profile` in a
-scratch folder under `~/.cache/scratch/pandemonium`, the token as the first
-line, then `Features` and `Ready`. The tests speak the line protocol to it and
-read the surface files as the window does. `e2e/fixtures.js` serves the pages
-from two local servers, one on `127.0.0.1` and one on `localhost`, so a frame of
-the second is cross-site and runs in a process of its own. The helper sees a
-home folder of its own, so downloads land in the scratch folder on Linux.
+## Testing the helper
 
-They cover painting at scales 1 and 2, resizing and rescaling, a page larger
-than the screen, clicks and typing in the top frame and in same-origin and
-cross-origin frames, a box laid over part of a cross-origin frame, before
-and after it moves, the delay of the last of a burst of 300 pointer moves,
-copy, cut, paste and undo, Control+/ and keys of other layouts, loading,
-`LoadFailed`, `History`, `Stop`, a killed renderer and its reload, popups,
-dialogs, the menu of a right click, downloads, find, zoom and an agent's
-screenshot. `e2e/scale.test.js` checks, at scale 2, the pixel ratio and layout
-width of the top frame and of a cross-origin frame, where presses land and the
-size of what is painted: at a reader's zoom of 500%, with an agent's viewport of
-its own pixel ratio, with a mobile one, which also has its cross-origin frame
-report its ratio, through a change of device and a reset, and in an adopted
-popup with each of them. With `PANDEMONIUM_E2E_SHOTS` set to a folder it also writes each picture
-it checks there as raw BGRA, named with its size, to look at. An agent's tool makes what the page does for the next five seconds
-count as the agent's (`GRACE` in `src/restriction.js`), so tests of the
-reader's own popups and dialogs wait that out (`Helper#readerTurn`).
-
-Without a display on Linux the target runs them under `xvfb-run` with a
-1024 by 768 screen and `XDG_SESSION_TYPE=x11`, so the launcher's
-`--ozone-platform-hint=auto` picks X11; Chromium's headless platform paints
-nothing useful. `PANDEMONIUM_E2E_ARGS` adds engine switches and
-`PANDEMONIUM_BROWSER_HELPER` names another helper to test. CI runs them on
-Linux and macOS.
-
-Known limit: a window that a page opens with `window.open` never paints. Electron
-45 gives it no offscreen view of its own size, so it lays out at 0 by 0; its
-address, title, `window.opener` and closing work. The test of its painting is
-marked to do.
+The helper's smoke tests live in `crates/pm-browser-helper/tests`. They start
+the real helper through `pm_browser::Engine` and need a display, so run them
+with `make test-browser`, which is `xvfb-run -a cargo test -p
+pm-browser-helper -p pm-browser`. Set `PANDEMONIUM_BROWSER_HELPER` to run them
+against a packed helper instead of the one the build made.
 
 ## Where the window finds the helper
 
@@ -1486,21 +1471,24 @@ same version number may be an older release.
 
 ## Releases
 
-`scripts/bundle-browser.sh <archive>` packs Electron and the helper's files for
+`scripts/bundle-browser.sh <archive>` packs the release build of the helper
+(from `build/release`, or `PANDEMONIUM_BROWSER_BUILD`) with the CEF runtime for
 the system it runs on and writes the archive's `.sha256`. Linux and Windows keep
-English as the only locale; macOS keeps Electron's app whole, since changing it
-would break its signature. The release workflow builds
+English as the only locale. The release workflow builds
 `pandemonium-browser-<os>-<arch>.tar.gz` for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
 `macos-aarch64` and `windows-x86_64` and attaches them with their checksums; the
 window downloads the one for its system from the release of its own version and
 checks the checksum. `PANDEMONIUM_BROWSER_URL` names a folder or address to use
-instead.
+instead. The Linux archive is about 370 MB, 1.5 GB unpacked, almost all of it
+`libcef.so`.
 
-The helper's packages other than Electron, such as the blocker of ads and
-trackers, go in `node_modules` beside its files.
+On Linux and Windows the archive holds the helper itself, named
+`pandemonium-browser`, with `libcef`, its resources and `locales/en-US.pak`
+beside it. On macOS it holds a `pandemonium-browser` launcher script beside
+`pandemonium-browser.app`, which carries the framework and the four subprocess
+bundles CEF starts, signed ad hoc.
 
-Linux and macOS start the helper through a `pandemonium-browser` launcher script
-beside an `electron` folder. On Windows the archive is Electron itself, with
-`electron.exe` renamed `pandemonium-browser.exe` and the helper in
-`resources/app`, which Electron runs without a launcher. The helper hides its
-Dock icon on macOS.
+What the helper does not do yet: it answers no `ScreenShare` question (a page
+that asks to share the screen is refused by the engine) and ignores
+`ChooseScreen`; a download is reported through the `Chrome` report `Download`
+and the `Download` event is never sent.
