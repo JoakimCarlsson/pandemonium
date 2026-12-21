@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hermit_agent::{Answer, Caller as AgentCaller, HostFeed, Step, ToolOptions, ToolSet};
-use pm_browser::wire::{Caller, RecordedStep, ToolResult};
+use pm_browser::wire::{Caller, RecordedStep, ToolResult, WINDOW_SESSION};
 use serde_json::{Map, Value, json};
 use tokio::runtime::{Builder, Runtime};
 
@@ -168,12 +168,48 @@ fn save_picture(agent: &Agent, page: u32, png: &[u8]) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
-/// The window's answer to call `call` made of `answer`.
-fn result_of(agent: &Agent, call: u64, page: u32, tool: &str, answer: Answer) -> ToolResult {
+/// The text of a tool answer without the markers that fence page content, nor the token count after them, nor the blank lines around.
+fn unfenced(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines
+        .last()
+        .is_some_and(|last| last.starts_with("[~") && last.ends_with("tokens]"))
+    {
+        lines.pop();
+    }
+    if lines
+        .last()
+        .is_some_and(|last| last.starts_with("[/UNTRUSTED"))
+    {
+        lines.pop();
+    }
+    if lines
+        .first()
+        .is_some_and(|first| first.starts_with("[UNTRUSTED"))
+    {
+        lines.remove(0);
+    }
+    lines.join("\n").trim().to_string()
+}
+
+/// The window's answer to call `call` made of `answer`; `window` says the window asked for it itself, which gets the bare text rather than the fenced one.
+fn result_of(
+    agent: &Agent,
+    call: u64,
+    page: u32,
+    tool: &str,
+    window: bool,
+    answer: Answer,
+) -> ToolResult {
+    let text = if window {
+        unfenced(&answer.text)
+    } else {
+        answer.text.clone()
+    };
     ToolResult {
         call,
         ok: answer.ok,
-        text: cut(&answer.text),
+        text: cut(&text),
         image: answer.image.and_then(|png| save_picture(agent, page, &png)),
         step: answer.step.map(|step| step_of(step, Some(tool))),
     }
@@ -198,6 +234,7 @@ pub fn run(
     if let Ok(mut touched) = agent.touched.lock() {
         touched.insert(page);
     }
+    let window = caller.session == WINDOW_SESSION;
     agent.runtime.spawn(async move {
         let answer = agent
             .tools
@@ -207,7 +244,7 @@ pub fn run(
                 pinned(&arguments, page),
             )
             .await;
-        done(result_of(agent, call, page, &tool, answer));
+        done(result_of(agent, call, page, &tool, window, answer));
     });
 }
 

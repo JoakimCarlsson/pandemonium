@@ -41,17 +41,6 @@ impl Args {
 /// The environment variable that adds engine switches for diagnosis and tests.
 pub const SWITCHES_VARIABLE: &str = "PANDEMONIUM_BROWSER_SWITCHES";
 
-/// The environment variable that, when set to anything but `0` or nothing, lets the helper serve developer tools: the engine then listens for its DevTools frontend on a loopback port of its own.
-///
-/// Any program of the machine that can reach that port can read and drive every page of the helper, so it is off unless the window asks for it.
-pub const DEVTOOLS_VARIABLE: &str = "PANDEMONIUM_BROWSER_DEVTOOLS";
-
-/// Whether `value` of [`DEVTOOLS_VARIABLE`] asks for developer tools.
-#[must_use]
-pub fn devtools_wanted(value: Option<&str>) -> bool {
-    value.is_some_and(|value| !value.is_empty() && value != "0")
-}
-
 /// A loopback port nothing listens on, for the engine's DevTools server, or nothing when none can be found.
 #[must_use]
 pub fn free_port() -> Option<u16> {
@@ -75,15 +64,6 @@ pub fn switches_from(text: &str) -> Vec<(String, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Developer tools are asked for by anything but an empty value or `0`.
-    #[test]
-    fn devtools_are_opt_in() {
-        assert!(!devtools_wanted(None));
-        assert!(!devtools_wanted(Some("")));
-        assert!(!devtools_wanted(Some("0")));
-        assert!(devtools_wanted(Some("1")));
-    }
 
     /// A free port is a real, unprivileged one.
     #[test]

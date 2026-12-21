@@ -411,6 +411,9 @@ impl PageListener for PageView {
         if let Some((_, document)) = &self.sealed {
             return sealed::allows(navigation, document);
         }
+        if inspector::reaches(&navigation.url) && !state::with(self.page, |state| state.tools) {
+            return false;
+        }
         if !safety::allows(navigation) {
             return false;
         }

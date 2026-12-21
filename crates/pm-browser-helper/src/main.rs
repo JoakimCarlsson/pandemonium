@@ -52,9 +52,7 @@ use std::sync::Arc;
 use hermit_engine::embed::{self, Config};
 use pm_browser::wire::{CONTENT_BLOCKING, Event, PARTITIONS, PASSWORDS, SEALED_PAGES};
 
-use crate::args::{
-    Args, DEVTOOLS_VARIABLE, SWITCHES_VARIABLE, devtools_wanted, free_port, switches_from,
-};
+use crate::args::{Args, SWITCHES_VARIABLE, free_port, switches_from};
 use crate::control::{Reporter, connect, read_requests};
 use crate::dispatch::Dispatcher;
 
@@ -83,10 +81,7 @@ fn main() -> ExitCode {
     };
     let mut config = Config::windowless(&args.profile);
     config.switches.push(("no-zygote".to_string(), None));
-    let devtools_port = devtools_wanted(std::env::var(DEVTOOLS_VARIABLE).ok().as_deref())
-        .then(free_port)
-        .flatten();
-    if let Some(port) = devtools_port {
+    if let Some(port) = free_port() {
         config.remote_debugging_port = port;
         config.switches.push((
             "remote-allow-origins".to_string(),

@@ -1,13 +1,15 @@
 //! Developer tools, shown as a page of the pane.
 //!
 //! The engine cannot draw the tools of a windowless page into a view of its
-//! own: it always makes a window of the system for them. So the helper, when the
-//! window allows it with [`crate::args::DEVTOOLS_VARIABLE`], has the engine serve
-//! its DevTools frontend on a loopback port and opens that frontend, aimed at the
-//! inspected page, as an ordinary page of the pane. The helper learns the
-//! inspected page's target from the page's own protocol. Everything here runs on
-//! the engine's UI thread, apart from the port, which is set before the engine
-//! starts.
+//! own: it makes a window of the system for them. So the helper has the engine
+//! serve its DevTools frontend on a loopback port of its own, chosen at random
+//! when the helper starts since the engine takes the port only then, and opens
+//! that frontend, aimed at the inspected page, as an ordinary page of the pane.
+//! The helper learns the inspected page's target from the page's own protocol.
+//! The engine accepts a connection from a page's script only when its origin is
+//! the frontend's, and the helper keeps every other page from navigating to the
+//! port. Everything here runs on the engine's UI thread, apart from the port,
+//! which is set before the engine starts.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,7 +26,7 @@ use crate::page::PageView;
 use crate::surface::Surface;
 use crate::{cdp, state};
 
-/// The loopback port the engine serves its DevTools frontend on, once the helper was started with developer tools allowed.
+/// The loopback port the engine serves its DevTools frontend on.
 static PORT: OnceLock<u16> = OnceLock::new();
 
 thread_local! {
@@ -35,6 +37,22 @@ thread_local! {
 /// Notes that the engine serves its DevTools frontend on `port`, so pages can show developer tools.
 pub fn serve_on(port: u16) {
     let _ = PORT.set(port);
+}
+
+/// Whether `url` is an address on the port the engine serves its DevTools frontend on.
+#[must_use]
+pub fn reaches(url: &str) -> bool {
+    let Some(port) = PORT.get() else {
+        return false;
+    };
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    authority
+        .rsplit_once(':')
+        .is_some_and(|(_, given)| given.parse::<u16>().ok() == Some(*port))
 }
 
 /// The address of the frontend that shows the page the engine knows as `target`, served on `port`.
@@ -63,8 +81,8 @@ fn give_up(reporter: &Reporter, page: u32) {
 /// Opens the developer tools of `of` as the new page `page`, `size` in logical pixels at display `scale`.
 ///
 /// The window is told the page closed when the tools cannot be opened: when
-/// the helper was not started with developer tools allowed, or when `of` is
-/// not open or is itself a sealed document or developer tools.
+/// no port could be found for the engine, or when `of` is not open or is
+/// itself a sealed document or developer tools.
 pub fn open(
     reporter: &Reporter,
     surfaces: &Path,

@@ -1869,7 +1869,7 @@ impl App {
         self.web.next_call += 1;
         let local = self.web.next_call;
         let caller = Caller {
-            session: "recipes".to_owned(),
+            session: pm_browser::wire::WINDOW_SESSION.to_owned(),
             name: "Recipes".to_owned(),
         };
         page.tool(local, "browser_run", &arguments.to_string(), &caller);

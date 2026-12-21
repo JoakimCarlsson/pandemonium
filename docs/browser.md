@@ -230,8 +230,13 @@ them. When the page does not cancel that event, an editable region gets the
 HTML with `document.execCommand('insertHTML')` and a plain field gets the text.
 With nothing on the clipboard the window falls back to the engine's own paste.
 The picker and the
-agent tools use the page's DevTools protocol through Electron's debugger. The
-developer tools are Electron's own, painted into a second page.
+agent tools use the page's DevTools protocol through the engine. The developer
+tools are the engine's own frontend, served on a loopback port the helper
+chooses at random when it starts and opened as a second page; the engine
+accepts script connections to it only from that frontend's origin, and no
+other page may navigate to the port. Any program of the machine can still
+reach that port, since the engine offers no way to open it later or to keep
+it from programs that send no origin.
 
 ### Keyboard, pointer and input methods
 
