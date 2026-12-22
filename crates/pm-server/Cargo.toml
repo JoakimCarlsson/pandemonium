@@ -12,9 +12,9 @@ path = "src/main.rs"
 getrandom = "0.4.3"
 mio = { version = "1.2.4", features = ["os-poll", "net"] }
 notify = "9"
-omc-audit = { git = "https://github.com/JoakimCarlsson/oh-my-crab", tag = "0.1.11" }
-omc-diagnostics = { git = "https://github.com/JoakimCarlsson/oh-my-crab", tag = "0.1.11" }
-omc-trace = { git = "https://github.com/JoakimCarlsson/oh-my-crab", tag = "0.1.11" }
+omc-audit = { git = "https://github.com/JoakimCarlsson/oh-my-crab", tag = "0.2.0" }
+omc-diagnostics = { git = "https://github.com/JoakimCarlsson/oh-my-crab", tag = "0.2.0" }
+omc-trace = { git = "https://github.com/JoakimCarlsson/oh-my-crab", tag = "0.2.0" }
 pm-harness.workspace = true
 pm-agent-library.workspace = true
 pm-buffer.workspace = true

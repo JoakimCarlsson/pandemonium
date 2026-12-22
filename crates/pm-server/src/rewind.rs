@@ -26,8 +26,8 @@ impl Session {
             .ok_or_else(|| format!("no files were kept before turn {}", turn + 1))
     }
 
-    /// Starts the agent of this session, numbered `number`, when it is not running, or runs as another login than the session's, so that it can be asked about files, and returns what that noted, the end of the commands an agent dropped for running as another login left running among it.
-    fn ready_agent(&mut self, number: u64) -> Told {
+    /// Starts the agent of this session, numbered `number`, when it is not running, or runs as another login than the session's, so that it can be asked about files and tells its models and context, and returns what that noted, the end of the commands an agent dropped for running as another login left running among it.
+    pub(crate) fn ready_agent(&mut self, number: u64) -> Told {
         let mut told = if self.running_as != self.meta.login {
             self.drop_agent(number)
         } else {
