@@ -32,6 +32,9 @@ mod watch;
 /// The count of files asked for in a listing: more than any folder holds, so every file is listed, and small enough for a server of any word size to read.
 const FILE_LIMIT: usize = u32::MAX as usize;
 
+/// How long the agents' answer about what the reader can change, the models among it, is used before they are asked again.
+const REDISCOVER_AFTER: Duration = Duration::from_secs(10 * 60);
+
 /// What failing to carry out `change` is called.
 fn entry_failure(change: &EntryChange) -> &'static str {
     match change {
@@ -872,8 +875,8 @@ pub struct Work {
     jobs: Receiver<Job>,
     /// Handed to each thread.
     reporter: Sender<Job>,
-    /// Whether the agents on this machine have been asked what they let the reader change.
-    discovered: bool,
+    /// When the agents on this machine were last asked what they let the reader change.
+    discovered: Option<Instant>,
     /// The ids of the agents the server lists, in the order the window lists them.
     agents: Vec<String>,
     /// The machine and the server's number of the shell of each tab.
@@ -937,7 +940,7 @@ impl Work {
             unclaimed: HashMap::new(),
             jobs,
             reporter,
-            discovered: false,
+            discovered: None,
             agents: pm_harness::agents()
                 .iter()
                 .map(|agent| agent.id.to_owned())
@@ -1220,12 +1223,15 @@ impl Work {
         );
     }
 
-    /// Asks each agent on this machine what it lets the reader change, once per launch.
+    /// Asks each agent on this machine what it lets the reader change, at launch and again once [`REDISCOVER_AFTER`] has passed, so that models released since are offered for new sessions.
     pub fn discover(&mut self) {
-        if self.discovered {
+        if self
+            .discovered
+            .is_some_and(|asked| asked.elapsed() < REDISCOVER_AFTER)
+        {
             return;
         }
-        self.discovered = true;
+        self.discovered = Some(Instant::now());
         for agent in self.agents.clone() {
             self.ask(
                 &None,

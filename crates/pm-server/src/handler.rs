@@ -642,12 +642,12 @@ fn with_session(core: &Core, number: u64, action: impl FnOnce(&mut Session)) -> 
     }
 }
 
-/// Subscribes `connection` to a session and replays what it missed after `after`.
+/// Subscribes `connection` to a session, replays what it missed after `after`, and starts the session's agent when it is not running, so that its models and context are told without waiting for a prompt.
 fn attach(core: &Core, connection: &Arc<Connection>, number: u64, after: u64) -> Response {
-    let Ok(sessions) = core.sessions.lock() else {
+    let Ok(mut sessions) = core.sessions.lock() else {
         return failed("the server is shutting down");
     };
-    let Some(session) = sessions.get(&number) else {
+    let Some(session) = sessions.get_mut(&number) else {
         return failed(format!("no session is numbered {number}"));
     };
     if let Ok(mut attached) = connection.attached.lock() {
@@ -660,6 +660,13 @@ fn attach(core: &Core, connection: &Arc<Connection>, number: u64, after: u64) ->
             event: event.clone(),
         });
     }
+    let told = if session.chat.is_none() && !session.meta.closed && session.directory.is_dir() {
+        session.ready_agent(number)
+    } else {
+        Told::new()
+    };
+    drop(sessions);
+    core.tell_all(told);
     Response::Done
 }
 
