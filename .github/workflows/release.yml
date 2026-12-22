@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ['[0-9]+.[0-9]+.[0-9]+*']
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
 
 run-name: Release ${{ github.ref_name }}
 
@@ -13,6 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   TAG: ${{ github.ref_name }}
+  CEF_PATH: ${{ github.workspace }}/.cef
 
 jobs:
   build:
@@ -22,11 +23,36 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, browser: linux-x86_64, electron-arch: x64 }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, browser: linux-aarch64, electron-arch: arm64 }
-          - { target: x86_64-apple-darwin, os: macos-latest, browser: macos-x86_64, electron-arch: x64 }
-          - { target: aarch64-apple-darwin, os: macos-latest, browser: macos-aarch64, electron-arch: arm64 }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest, browser: windows-x86_64, electron-arch: x64 }
+          - {
+              target: x86_64-unknown-linux-gnu,
+              os: ubuntu-22.04,
+              browser: linux-x86_64,
+              cef: cef_linux_x86_64,
+            }
+          - {
+              target: aarch64-unknown-linux-gnu,
+              os: ubuntu-22.04-arm,
+              browser: linux-aarch64,
+              cef: cef_linux_aarch64,
+            }
+          - {
+              target: x86_64-apple-darwin,
+              os: macos-latest,
+              browser: macos-x86_64,
+              cef: cef_macos_x86_64,
+            }
+          - {
+              target: aarch64-apple-darwin,
+              os: macos-latest,
+              browser: macos-aarch64,
+              cef: cef_macos_aarch64,
+            }
+          - {
+              target: x86_64-pc-windows-msvc,
+              os: windows-latest,
+              browser: windows-x86_64,
+              cef: cef_windows_x86_64,
+            }
     defaults:
       run:
         shell: bash
@@ -47,7 +73,17 @@ jobs:
 
       - name: Install system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev cmake ninja-build clang
+
+      - name: Install Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - uses: actions/cache@v6
+        with:
+          path: .cef
+          key: cef-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cef-${{ matrix.target }}-
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -57,13 +93,15 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - run: cargo build -p pandemonium -p pm-server --locked --profile dist --target ${{ matrix.target }}
+      - run: cargo build -p pandemonium -p pm-server -p pm-browser-helper --locked --profile dist --target ${{ matrix.target }}
 
       - name: Bundle the embedded browser
         if: matrix.browser != ''
         env:
-          npm_config_arch: ${{ matrix.electron-arch }}
-        run: scripts/bundle-browser.sh build/dist/pandemonium-browser-${{ matrix.browser }}.tar.gz
+          PANDEMONIUM_BROWSER_BUILD: target/${{ matrix.target }}/dist
+        run: |
+          export PANDEMONIUM_BROWSER_RUNTIME="$(ls -d "$CEF_PATH"/*/${{ matrix.cef }} | tail -n1)"
+          scripts/bundle-browser.sh build/dist/pandemonium-browser-${{ matrix.browser }}.tar.gz
 
       - name: Package
         run: |

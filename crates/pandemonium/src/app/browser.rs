@@ -141,7 +141,7 @@ struct Shown {
 /// What the placeholders of previews say when the helper is still too old for sealed documents after it was downloaded again: what to do instead, which depends on where the helper comes from.
 fn still_outdated() -> String {
     if pm_browser::install::named() {
-        return "The browser PANDEMONIUM_BROWSER_HELPER names cannot render sealed pages. Point it at helpers/electron-browser/pandemonium-browser-electron in a current checkout.".to_owned();
+        return "The browser PANDEMONIUM_BROWSER_HELPER names cannot render sealed pages. Point it at build/debug/pandemonium-browser in a current checkout, which make browser-helper builds.".to_owned();
     }
     format!(
         "The browser released for {} cannot render sealed pages. In a checkout, run make install, or start the window with make run.",
@@ -243,7 +243,7 @@ fn origin_parts(address: &str) -> Option<(String, String, String)> {
     Some((scheme, host.to_ascii_lowercase(), port.to_owned()))
 }
 
-/// Whether the restriction on agent browsing lets an agent open `url`: always when it is off or the blank page; otherwise only an address of `localhost`, `127.0.0.1` or `[::1]`, or of an origin in `origins`, as `helpers/electron-browser/src/origins.js` decides for the tools the helper runs.
+/// Whether the restriction on agent browsing lets an agent open `url`: always when it is off or the blank page; otherwise only an address of `localhost`, `127.0.0.1` or `[::1]`, or of an origin in `origins`, as `crates/pm-browser-helper/src/agent/origins.rs` decides for the tools the helper runs.
 fn origin_allowed(url: &str, restricted: bool, origins: &[String]) -> bool {
     if !restricted || url.trim().eq_ignore_ascii_case("about:blank") {
         return true;
@@ -1714,7 +1714,7 @@ impl App {
                 };
                 let outcome = pm_browser::install::install(&|step| match step {
                     pm_browser::install::Step::Downloading(bytes) => say(format!(
-                        "Downloading the embedded browser: {} of about 120 MB.",
+                        "Downloading the embedded browser: {} of about 400 MB.",
                         bytes / 1_000_000
                     )),
                     pm_browser::install::Step::Verifying => {
@@ -1728,7 +1728,7 @@ impl App {
             });
             self.web.installing = Some(receiver);
             self.model.update(|state| {
-                state.browser_notice("Downloading the embedded browser, about 120 MB...");
+                state.browser_notice("Downloading the embedded browser, about 400 MB...");
             });
             downloading = true;
         }
@@ -1869,7 +1869,7 @@ impl App {
         self.web.next_call += 1;
         let local = self.web.next_call;
         let caller = Caller {
-            session: "recipes".to_owned(),
+            session: pm_browser::wire::WINDOW_SESSION.to_owned(),
             name: "Recipes".to_owned(),
         };
         page.tool(local, "browser_run", &arguments.to_string(), &caller);

@@ -5149,7 +5149,7 @@ fn browser_settings_sample(section: Section) -> WorkspaceState {
     ];
     state = state.with_window_settings(window);
     state.set_browser_status(Some(
-        "Downloading the embedded browser: 42 of about 120 MB.".to_owned(),
+        "Downloading the embedded browser: 42 of about 400 MB.".to_owned(),
     ));
     state
 }

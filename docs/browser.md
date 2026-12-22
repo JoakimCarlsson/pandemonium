@@ -2,16 +2,17 @@
 
 The browser pane shows web pages beside an agent's work, such as the dev
 server it is building. It is opt-in: Settings, under Browser, turns it on and
-downloads the engine once, about 120 MB.
+downloads the engine once, about 400 MB.
 
 ## Parts
 
 - `pm-browser` is the client crate the window links. An `Engine` starts the
   helper, a `View` is one page, and `install` downloads and unpacks the helper.
   It knows nothing of windows, GPUs or Chromium.
-- `helpers/electron-browser` is the helper, `pandemonium-browser`: an Electron
-  app. Electron carries Chromium with the H.264 and AAC decoders, so video that
-  Chromium alone cannot play works in the pane.
+- `crates/pm-browser-helper` is the helper, `pandemonium-browser`: a Rust
+  program on the Chromium Embedded Framework through `hermit-engine`. Chromium
+  carries the H.264 and AAC decoders the framework's build has, so the video the
+  pane plays is the video that build plays.
 - `pm-components` draws the pane, and `crates/pandemonium/src/app/browser.rs`
   carries what the pane asks for to the helper.
 - `pm-server` hosts the MCP endpoint that gives agents the `browser_*` tools;
@@ -43,11 +44,11 @@ neither does the window: it hands them to the renderer as BGRA
 without the tag holds RGBA and is drawn as such. The helper writes into a file
 only the rows that changed since that file was last written: the paint's dirty
 rectangle joined with the one of the paint before, since the files take turns
-(`dirtyRows` in `src/surface.js`).
+(`dirty_rows` in `crates/pm-browser-helper/src/surface.rs`).
 
 Each `Painted` report also carries the paint's dirty rectangle in device
-pixels (`dirty`, left, top, width and height; `dirtyRect` in
-`src/surface.js`), and the window remembers the rectangles of the last 32
+pixels (`dirty`, left, top, width and height; `dirty_bounds` in
+`crates/pm-browser-helper/src/surface.rs`), and the window remembers the rectangles of the last 32
 paints (`crates/pm-browser/src/damage.rs`); the first paint into new files
 counts as changing everything, and a report without the field as well. The
 window copies into the pixels of the picture before last once the renderer no
@@ -67,117 +68,35 @@ swaps in the new files and their size under one lock; until a paint into them
 arrives it keeps showing the last picture at the old size, and if it cannot
 map them it shows that picture rather than reading the wrong files.
 
-The window reads reports as bytes up to each newline and the helper splits
-requests the same way (`src/lines.js`), so a character whose bytes arrive in
-two chunks is never broken.
+The helper reads requests a line at a time and skips a line that is blank or not
+a request (`read_requests` in `crates/pm-browser-helper/src/control.rs`); each
+report is written as one whole line under a lock, so reports never interleave.
 
 ### Display scale
 
-`Open`, `OpenTools`, `OpenHtml`, `RenderHtml` and `Resize` carry the pane's
-display `scale` (device pixels per logical pixel), kept between 1 and 4
-(`displayScale` in `src/surface.js`). A page on a 2x display paints twice its
-logical size in each direction. The surface files hold device pixels (`pixels`
-in `src/surface.js` takes the bitmap at the image's sharpest scale), and the
-window draws the frame cropped to the pane's logical size, so it shows sharp.
-The requests of the window stay in logical pixels.
+`Open`, `OpenTools`, `OpenHtml`, `RenderHtml`, `AdoptPopup` and `Resize` carry
+the pane's display `scale` (device pixels per logical pixel). The helper gives it
+to the engine with the size (`BrowserOptions::new`, `embed::resize`), which
+keeps a scale of at least 1 and paints `width * scale` by `height * scale`
+pixels. A page on a 2x display paints twice its logical size in each direction.
+The surface files hold those device pixels (`Surface::write`), and the window
+draws the frame cropped to the pane's logical size, so it shows sharp. The
+requests of the window stay in logical pixels: the helper passes the positions
+of pointer and wheel requests, `InspectAt` and `DropFiles` to the engine as they
+come, and the engine applies the scale.
 
-The engine fixes an offscreen window's device scale when it makes the window and
-has no way to change it later. Under Wayland it ignores any scale but 1 while
-Chromium's `WaylandFractionalScaleV1` feature is on, so the helper turns that
-feature off (`main.js`); the windows are offscreen and never shown, so the
-desktop's fractional scaling of real windows does not matter to them.
-Every window paints at 1 (`ENGINE_SCALE` in `src/surface.js`), except that of a
-mobile viewport (below), and is sized
-in device pixels, the pane's logical size times its scale (`Page#fitWindow`;
-the size is set again once the window exists, since X11 shrinks a new window
-to the screen),
-and the page's zoom carries the scale: the contents' zoom is the pane's scale
-times the reader's zoom (`Page#carryScale`, `rendering` in `src/emulation.js`),
-so the page lays out at the logical size and reports and renders at a pixel
-ratio of the scale. The zoom, unlike an emulated pixel ratio, reaches
-cross-origin frames, which run in processes of their own:
-`Emulation.setDeviceMetricsOverride` changes the top frame alone, and a frame's
-target refuses it ("can only be executed on top-level targets"), so with it
-such a frame reports a pixel ratio of 1 and is painted blurry. The contents'
-zoom mode is `isolated`, so the zoom stays through navigation and no other page
-of the site takes it; the helper puts it back after a navigation when the
-engine dropped it, as it does for a zoom set before the first document comes up
-(`Page#holdZoom`).
+When a `Resize` brings another scale, as when the window moves to another
+display, `Dispatcher::handle` hands the new size and scale to `embed::resize` and
+the engine lays the page out again at the new ratio; the page keeps its state.
+The reader's zoom is the engine's zoom of the page (`embed::set_zoom_factor`, in
+`zoom.rs`), 1 when the page opens, and steps through the stops 25%, 33%, 50%,
+67%, 75%, 80%, 90%, 100%, 110%, 125%, 150%, 175%, 200%, 250%, 300%, 400% and
+500% at any scale.
 
-The engine holds the contents' zoom to 25%–500%. When the pane's scale times
-the reader's zoom goes past that, as at scale 2 above 250%, the zoom stays at
-the limit and an override that follows the window (width and height 0) carries
-the rest: its `deviceScaleFactor` and its `scale` are both what is left over,
-so the top frame lays out at the window's size over the scale times the
-reader's zoom and reports that times its pixel ratio. Cross-origin frames get
-the zoom alone, so at scale 2 and 500% they lay out right and render at a
-pixel ratio of 5, scaled up by 2. The reader's zoom, as `Zoom`, `SetZoom` and
-`Zoomed` carry it, is the zoom the reader chose (`Page#readerZoom`), through
-the whole range of 25% to 500% at any scale.
-
-The developer tools and sealed pages render at the pane's scale through
-`Emulation.setDeviceMetricsOverride` with width and height 0 (the size follows
-the window) and `deviceScaleFactor` and `scale` both the pane's scale
-(`paneMetrics` in `src/emulation.js`), through a debugger the helper attaches
-once the scale is above 1. When a `Resize` brings another scale, as when the
-window moves to another display, the window is sized again and the zoom or the
-override set again (`Page#applyScale`), so frames come out at `width * scale`
-by `height * scale`, as sharp as a page opened at that scale, and the page keeps
-its state. `RenderHtml` sizes and renders its window the same way.
-
-The window is in device pixels, so the helper turns every point it sends into
-them: pointer and wheel positions of the window and the points of `InspectAt`
-and `CopyImageAt` are multiplied by the scale (`toWindow` in `src/input.js`),
-and the point of a right click is divided by it. The points of agents' clicks,
-hovers and drags are CSS pixels of the top frame, as the boxes of elements are,
-so they are multiplied by the reader's zoom as well (`windowPoint` in
-`src/agent.js`). Wheel distances stay as they are, since the engine scrolls
-them in CSS pixels.
-
-An agent's viewport (`browser_resize`, `browser_emulate`) sizes the window to
-the viewport's size times the pane's scale, and the same split renders it
-(`rendering`, `Page#emulateViewport`): the zoom carries the viewport's pixel
-ratio, or the pane's, times the reader's zoom as far as the engine takes it, and
-the override follows the window with what is left as its `deviceScaleFactor`,
-the layout's share as its `scale` and the viewport's size as the screen's. A
-viewport with a pixel ratio of its own that is not mobile therefore reaches
-cross-origin frames: at scale 2, ratio 3 is a zoom of 3 with an override of
-ratio 1 and `scale` 2/3, and the top frame and its cross-origin frames both
-report 3 and lay out at the viewport's size. Points of the window reach the top
-frame's target in CSS pixels times the override's `scale`, which is the
-window's pixels over the contents' zoom (`Router#inside`, `Page#topUnits`).
-
-A mobile viewport cannot use the zoom: while the engine emulates a phone it
-ignores the zoom in the top frame but still zooms cross-origin frames by it,
-which then lay out too large. Its zoom stays 1 and the override carries its
-pixel ratio times the reader's zoom. Cross-origin frames then render at the
-window's own device scale: a frame's target refuses the override, and
-`enableDeviceEmulation` of Electron reaches the top frame alone. So when an
-agent turns on a mobile viewport whose ratio is not 1, the page moves into a
-new window painted at that ratio (`engineScale` in `src/emulation.js`,
-`Page#rebuild`), and back into one painted at 1 when the viewport stops being
-mobile or is reset. The old window is closed without `PageClosed`, the new one
-is watched as the old one was, and the page's history is handed over
-(`navigationHistory.restore`), which loads its document again: what the
-document held in memory, such as typed text, is lost, as the console and
-network the recorder kept are. A popup an adopted tab shows cannot move, since
-its window belongs to its opener, so its cross-origin frames keep a ratio of 1
-under a mobile viewport.
-
-The moved window is the device size over the ratio, rounded up
-(`Page#windowSize`); what it paints past the device size is cut off
-(`Page#paint`). Its override gives the layout size itself, the viewport's size
-over the reader's zoom, with `dontSetVisibleSize` so the engine keeps the
-window's size, and `scale` the pane's scale times the reader's zoom over the
-window's ratio, which shrinks the layout into it: at scale 2, a 300 by 200
-viewport of ratio 3 is a window of 200 by 134 painted at 3, of which 600 by 400
-is kept, and the top frame and its cross-origin frames both report 3. A
-reader's zoom does not move the page again: the cross-origin frames keep the
-ratio and are scaled up by the zoom. Points
-of the window reach the top frame's target over the window's ratio as well
-(`Page#topUnits`), and Electron's own input events, menus and the points of
-`InspectAt` and `CopyImageAt` are in the window's pixels, the pane's scale over
-that ratio (`Page#inputScale`).
+An agent's viewport (`browser_resize`, `browser_emulate`) is an emulation that
+`hermit-agent` keeps for the page and sends again after each navigation of the
+main frame. A `Resize` of the pane drops it, so the helper sends it again
+(`browser_agent::resized`) and the page keeps the emulated size.
 
 Right after the token the helper sends `Features { features }`, the names of
 what it can do beyond what every helper does, and then `Ready`. The window reads
@@ -185,11 +104,14 @@ both before it hands the engine out (`Engine::start` waits up to ten seconds),
 so it knows at once what the helper supports. A helper that sends only `Ready`,
 as helpers released before a feature existed do, has none of them, and the
 window never sends it a request of a feature it did not announce: such a helper
-would ignore the request and leave the window waiting. Today the one feature is
-`sealed-pages` (`SEALED_PAGES` in `wire.rs`, `src/features.js` in the helper),
-for `OpenHtml` and `RenderHtml`. `partitions` (`PARTITIONS`) says the helper
-opens a page in the profile the `partition` of `Open` names (see
-[Private tabs and profiles](#private-tabs-and-profiles)).
+would ignore the request and leave the window waiting. Today the features are
+`partitions` (`PARTITIONS` in `wire.rs`: the helper opens a page in the profile
+the `partition` of `Open` names, see
+[Private tabs and profiles](#private-tabs-and-profiles)), `content-blocking` (see
+[Ads and trackers](#ads-and-trackers)), `sealed-pages` (`SEALED_PAGES`, for
+`OpenHtml` and `RenderHtml`) and `passwords` (see
+[Saved passwords](#saved-passwords)); `serve` in
+`crates/pm-browser-helper/src/main.rs` announces them.
 
 `OpenRequested` reports that a page asked for a new window, so that the window
 opens a tab for it, and `PopupOpened`, `AdoptPopup` and `DropPopup` carry the
@@ -198,34 +120,49 @@ real popups that keep `window.opener` (see [Tabs](#tabs)). `Loading`,
 page is in its life, and `Stop` stops a load (see
 [Loading, failed loads and crashes](#loading-failed-loads-and-crashes)).
 
-The helper runs each page as an offscreen Electron window and replays the
-window's pointer, scroll and key requests as input events. The page counts as active only while its hidden window
-is focused, so `Focus` focuses and blurs that window: without it a field shows no
+The helper runs each page as a windowless browser of the engine
+(`embed::create_browser` in `Dispatcher::launch`,
+`crates/pm-browser-helper/src/dispatch.rs`) and replays the window's pointer,
+scroll and key requests as the engine's input calls (`embed::mouse_move`,
+`mouse_button`, `mouse_wheel` and `key`). The page counts as active only while it
+is focused, so `Focus` calls `embed::set_focus`: without it a field shows no
 caret or focus ring and a selection paints grey. Cut, copy, paste, select all,
 undo (shortcut key with Z) and redo (with Shift+Z, or Y outside macOS), pressed
 with the platform's shortcut key (Command on macOS, Control elsewhere), run as
 the page's own edit commands, since Chromium binds those keys in a browser shell
-that an offscreen page lacks (`shortcutEdit` in
-`helpers/electron-browser/src/input.js`). The hidden window never reaches the
-system clipboard, so the window owns it: on copy or cut, from a key or the menu,
-the helper reads what is marked in the frame that holds the keyboard (a text
-field's selection, otherwise the document's selection as text and HTML; never a
-password field), reports it as `Copied`, and for a cut then deletes it; the
-window puts the text on its clipboard. On paste, from the shortcut or the menu,
-the window reads its clipboard and sends it as `PasteText`, which replaces
-the selection: the text, with the rich text as HTML (`Clipboard::html` in
-rustle) and the files the clipboard holds, or a picture on it saved as a PNG in
-the `pasted` folder of the data directory. Plain text is typed as before. A
-paste with HTML or files is first offered to the frame that holds the keyboard
-as a paste event of its own (`src/paste.js`), its `clipboardData` holding the
-text, the HTML and the files (at most 25 MB of them), so rich editors keep the
-formatting and pages that take pasted pictures, such as issue trackers, get
-them. When the page does not cancel that event, an editable region gets the
-HTML with `document.execCommand('insertHTML')` and a plain field gets the text.
-With nothing on the clipboard the window falls back to the engine's own paste.
-The picker and the
-agent tools use the page's DevTools protocol through Electron's debugger. The
-developer tools are Electron's own, painted into a second page.
+that a windowless page lacks (`shortcut_edit` in `src/keys.rs`, carried out by
+`clipboard::edit`). The hidden browser never reaches the system clipboard, so the
+window owns it: on copy or cut, from a key or the menu, the helper runs a script
+in the frame that holds the keyboard (`clipboard::copy_out`) that reads what is
+marked there (a text field's selection, otherwise the document's selection as
+text and HTML; never a password field), reports it as `Copied`, and for a cut
+then deletes it; the window puts the text on its clipboard. On paste, from the
+shortcut or the menu, the window reads its clipboard and sends it as `PasteText`,
+which replaces the selection: the text, with the rich text as HTML
+(`Clipboard::html` in rustle) and the files the clipboard holds, or a picture on
+it saved as a PNG in the `pasted` folder of the data directory. Plain text is
+typed with `embed::commit_text`. A paste with HTML or files is first offered to
+the frame that holds the keyboard as a paste event of its own
+(`clipboard::paste_expression`), its `clipboardData` holding the text, the HTML
+and the files (at most 25 MB of them, and only absolute paths of files that can
+be read), so rich editors keep the formatting and pages that take pasted
+pictures, such as issue trackers, get them. When the page does not cancel that
+event, an editable region gets the HTML with
+`document.execCommand('insertHTML')` and a plain field gets the text. With
+nothing on the clipboard the window falls back to the engine's own paste.
+
+A script the helper runs in a page hands its value back as one console message
+that starts with a prefix only the helper knows; the page listener takes such a
+message out of the console, so a page cannot forge an answer (`scripts.rs`). The
+picker and the agent tools use the page's DevTools protocol through the engine
+(`cdp.rs`, `embed::send_devtools_message`). The developer tools are the engine's
+own frontend, served on a loopback port the helper chooses at random when it
+starts (`free_port` in `main.rs`, `inspector::serve_on`) and opened as a second
+page; the engine accepts script connections to it only from that frontend's
+origin (`remote-allow-origins`), and no other page may navigate to the port
+(`inspector::reaches`). Any program of the machine can still reach that port,
+since the engine offers no way to open it later or to keep it from programs that
+send no origin.
 
 ### Keyboard, pointer and input methods
 
@@ -236,70 +173,30 @@ reach the page with their key; a character of another layout, a dead key and
 the media, volume and browser keys take the code of where they sit on the
 keyboard; the number pad, Insert, the context menu key, the locks, the function
 keys up to F24 and the modifier keys have their own codes. A key types text
-only while Control, Alt and Command are up, Enter included. The helper names
-each code as Electron does, punctuation by its unshifted character (`keyName`
-in `src/input.js`); a key Electron has no name for, such as the context menu
-key, goes through the page's DevTools protocol (`Input.dispatchKeyEvent`). On
-macOS, Command and Option with the arrows, Backspace and Delete, Shift marking
-what a movement passes over, are sent with the editing command macOS binds to
-them (`macEditing`), since an offscreen page gets no bindings from the system.
-The engine's own key events reach only the top frame, so on a page with
-cross-origin frames every key goes through the protocol as well, with its DOM
-key and code (`protocolKey`), which hands it to the frame that holds the
-keyboard; it waits behind the pointer events sent before it
-(`Router#key`), so a key pressed right after a click reaches the field the
-click focused.
+only while Control, Alt and Command are up, Enter included. The helper sends a
+press as a raw key-down with that code and, when the key carries text and
+Control and Command are up, a character event for it, or the whole text with
+`embed::commit_text` when it is more than one UTF-16 unit; a release is a key-up
+(`actions` in `crates/pm-browser-helper/src/keys.rs`). On Linux it also gives
+the engine the X11 keycode of the key (`native_code`), from which the engine
+derives the key's DOM `code`. Beyond the editing shortcuts above, the helper
+binds no keys of its own, so a windowless page gets no editing movements from
+the system, such as those of Command and Option with the arrows on macOS.
 
-Pointer moves, presses and releases go through the page's DevTools protocol
-(`Input.dispatchMouseEvent`), routed by `src/routing.js`: in an offscreen
-window the engine sends every pointer event to the top frame, so a cross-origin
-frame, which runs in a process of its own, would never see the pointer move,
-show a hover state or a tooltip. The router follows each cross-origin frame as a
-target of its own (`Target.setAutoAttach`), finds the innermost one under the
-pointer and sends the event to that frame's target at the point inside it, in
-its CSS pixels; the top frame takes points in the window's pixels without the
-zoom. Finding the frame takes no round trip to the page in the common case: the
-router keeps the box of each cross-origin frame's element in the viewport of
-the target that holds it (`DOM.getFrameOwner` once, then `DOM.getBoxModel`),
-and every target that holds such a frame runs a small script in an isolated
-world (`Page.addScriptToEvaluateOnNewDocument` with a `Runtime.addBinding`
-binding) that reports when its layout may have moved: a scroll, a resize, a
-change to the document, an animation, a load or the pointer entering or
-leaving an element. It reports the first change at once, before the change is
-painted, then at most once an animation frame while changes go on, so an event
-the reader sends after seeing a change finds the boxes stale. A report that
-moves a frame, or `Page.frameResized`, marks that target's boxes stale and has
-them measured again; an event that arrives meanwhile waits for one fresh
-measure, and a box that cannot be measured, or is turned or skewed, is found
-the slow way, with `DOM.getNodeForLocation`. A point outside every
-cross-origin frame's box goes to the target that holds the frames with no
-round trip. A point inside one is decided exactly: the router asks that
-target's script, in its isolated world (`Runtime.evaluate`), what
-`document.elementFromPoint` finds there, one round trip, and only a frame's
-own element sends the event into the frame; anything laid over it, such as a
-menu or a dialog, takes the event, however small. When the pointer comes into
-the frames' boxes from elsewhere, the move also goes to the target that holds
-them, sent beside the question, and the script answers once that move is
-handled, so an element a `:hover` rule shows over the frame takes the pointer
-too. Moves that arrive while one is being decided are coalesced to the newest,
-so a burst costs at most one round trip at a time. A pressed button
-keeps the pointer in the frame it went down in, and moving off a cross-origin
-frame sends it a move just outside it, so it hears the pointer leave. The
-agents' click, hover and drag tools use the same router.
+Pointer moves, presses, releases and the wheel go to the engine's input calls
+with the position in the page's logical pixels, the modifiers held and, for a
+press, the click count. The helper does no hit-testing of frames of its own:
+what a pointer event reaches is up to the engine. The agents' click, hover and
+drag tools send their own events through the page's DevTools protocol
+(`Input.dispatchMouseEvent`).
 
 What an input method composes in a page goes to it as `Compose`, which the
-helper shows with `Input.imeSetComposition`; finished text comes as
-`CommitText`, and empty `Compose` text ends a composition without typing.
-`CommitText` and `PasteText` are typed with the protocol's `Input.insertText`,
-which goes to the frame that holds the keyboard; Electron's own `insertText`
-crashes the page when that frame is a cross-origin frame, so it serves only a
-page without the protocol.
-After each update the helper reports `Caret`, where the caret or the end of the
-selection is in the frame that holds the keyboard (or that frame's focused
-element), moved by the offset of that frame in the top frame (see
-[Frames inside a page](#frames-inside-a-page)), and the window puts the
-candidate window there. Composing needs the
-page's protocol, so sealed pages take only finished text.
+helper hands to the engine with `embed::compose`; finished text comes as
+`CommitText` and is typed with `embed::commit_text`, and empty `Compose` text
+ends a composition without typing. When the engine reports the boxes of the
+characters under composition (`PageView::on_composition_bounds`) the helper
+reports `Caret`, the right edge of the last box and its height, and the window
+puts the candidate window there.
 
 The primary, secondary and middle buttons go to the page with their presses,
 drags and releases, and the page follows the pointer while any of them is held,
@@ -307,15 +204,16 @@ wherever it goes in the window. Releasing a secondary or middle button outside
 the window is not seen. The wheel and trackpads send their exact distance
 (`exact_dx`, `exact_dy` on `Scrolled`, with the whole pixels in `dx`, `dy` for
 older helpers), with `precise` set for a turn that is not a whole number of
-wheel notches, which the window counts as 48 logical pixels; the helper passes
-wheel ticks and `hasPreciseScrollingDeltas` on so pages scroll smoothly.
+wheel notches, which the window counts as 48 logical pixels; the helper rounds
+the exact distance to whole pixels for `embed::mouse_wheel` and ignores
+`precise`.
 
-The page's cursor maps to the closest one the window can draw: the arrow, the
-hand, the text caret, the crosshair (also for `cell`), busy (also for
-`progress`), the four resize handles, grab and grabbing, move (also for
-`all-scroll` and panning), and not-allowed (also for `no-drop`). Cursors the
-window has no shape for, such as `zoom-in`, `copy`, `alias` and `none`, show
-the arrow.
+The page's cursor maps to the closest one the window can draw (`cursor_of` in
+`page.rs`): the arrow, the hand (also for `alias`, `copy`, `context-menu`,
+`zoom-in` and `zoom-out`), the text caret, the crosshair (also for `cell`), busy
+(also for `progress`), help, the four resize handles, grab and grabbing, move
+(also for `all-scroll`), and not-allowed (also for `no-drop`). Cursors the window
+has no shape for, such as `none`, show the arrow.
 
 When the app's main window loses the keyboard to another application, every
 page is blurred as if it lost the keyboard, and the page that held it is
@@ -365,46 +263,32 @@ resized; the others keep their last picture.
 
 A page that asks for a new window (`window.open`, a link with `target=_blank`)
 no longer loads in place: the helper opens nothing and reports `OpenRequested`
-(page, address, and whether a tool of an agent was running on the page), and the
-window opens the address in a new tab on the same machine as the page that
-asked. The reader's own request is shown at once; one made while a tool of an
-agent ran is the agent's and opens behind the tab shown. The agent restriction on
-origins still applies in the helper before the request is sent.
+(page, address, whether the request is an agent's, and the `partition` of a
+script's context) for an `http` or `https` address, and the window opens the
+address in a new tab on the same machine as the page that asked
+(`popups::requested` in `crates/pm-browser-helper/src/popups.rs`). The reader's
+own request is shown at once; an agent's, which only a shown context of
+`browser_run` makes (see [Scripts, contexts and recipes](#scripts-contexts-and-recipes)),
+opens behind the tab shown.
 
-A real popup, `window.open` with a features string (Chromium's `new-window`
-disposition), is different: sign-in and payment flows need the new window to
-keep `window.opener` and to close itself when it is done. The helper lets
-Electron make that window, as a hidden offscreen window confined like every
-other page (`popupOptions` in `helpers/electron-browser/src/lifecycle.js`),
-holds it and reports `PopupOpened` (opener, the helper's number for the window,
-address, and the agent flag as for `OpenRequested`). The window opens a tab for
-it whose first command is `AdoptPopup` instead of a load, and the helper makes
-the held window that tab's page (`adoptPopup` in `main.js`), sending its address,
-title and history as it stands, since it may have loaded already.
-Electron gives such a window no offscreen view of its own: it lays out at 0 by
-0 and never paints, however it is sized or shown. The adopted page is therefore
-sized through the DevTools protocol, with a fixed device-metrics override of the
-pane's size in device pixels, and painted from the protocol's screencast, whose
-frames go into the tab's surface like any other paint (`Screencast` in
-`helpers/electron-browser/src/screencast.js`). The screencast's frames come at
-the override's size whatever pixel ratio it emulates, and with a fixed size the
-engine lays out at that size over the zoom and leaves `scale` aside. So the
-override's size is the device size over the layout's share of the scale, with
-the same split of zoom and pixel ratio as any page (`frameMetrics`). When that
-leaves a pixel ratio of 1 and the device size, as for a popup that follows its
-pane, the frames are painted as they come. Otherwise, for a mobile viewport,
-one with a pixel ratio of its own or a reader's zoom past the engine's, a frame
-that differs from the last only says the page changed: the helper takes a
-picture at the emulated ratio (`Page.captureScreenshot`), brings it to the
-device size and paints that, so the popup is as sharp as a tab of its own.
-Points reach such a popup's target in plain CSS pixels, the window's pixels
-over the pane's scale times the reader's zoom (`Page#topUnits`). When the strip
-is full the window answers `DropPopup` and the helper closes the window; one the
-window never answers is closed after 30 seconds. A blank popup that a script
-fills in afterwards is allowed only for the reader's own clicks, never while a
-tool of an agent runs. When the popup calls `window.close()` the helper reports
-`PageClosed` and the window closes its tab. Links with `target=_blank` and
-`window.open` without features still become plain tabs through `OpenRequested`.
+A real popup, `window.open` with a features string (the engine's
+`NewWindowKind::Popup`) to a web address or to a blank page a script fills in
+afterwards, is different: sign-in and payment flows need the new window to keep
+`window.opener` and to close itself when it is done. The helper lets the engine
+make that window at once, holds it and reports `PopupOpened` (opener, the
+helper's number for the window, address, and the agent flag as for
+`OpenRequested`, always false for a popup). The window opens a tab for it whose
+first command is `AdoptPopup` instead of a load, and `popups::adopt` makes the
+held window that tab's page: the page's number is bound to the window's
+(`engine::bind`), its view paints into the tab's surface, it is sized to the
+pane at the pane's scale and gets the console recorder, the tools and the login
+script as any page does, and its address and title are sent as they stand, since
+it may have loaded already. A popup lives in its opener's profile, in memory
+when the opener's is. When the strip is full the window answers `DropPopup` and
+the helper closes the window; one the window never answers is closed after 30
+seconds. When the popup calls `window.close()` the helper reports `PageClosed`
+and the window closes its tab. Links with `target=_blank` and `window.open`
+without features still become plain tabs through `OpenRequested`.
 
 For a remote project a tab keeps the machine its page is on, so its address is
 resolved over the same SSH forward as before, and a window that restores a
@@ -443,8 +327,8 @@ opens (`WorkspaceState::browser_partition` in
   a closed private tab is not offered to open again, and it is not kept across a
   restart. A link or a window a private page opens is a private tab too
   (`browser_tab_inherit`). When the last page in a profile kept in memory
-  closes, the helper empties it: cookies, storage, cache and HTTP authentication
-  (`release` in `src/partitions.js`).
+closes, the engine drops the profile's context, which empties it: cookies,
+storage, cache and HTTP authentication (`partitions::profile_of`).
 - With "A browser profile for each project" on under Browser in Settings
   (`project_browser_profiles` in `GeneralSettings`), the tabs of a session live
   in `persist:project-<hash>`, kept on disk, the hash the FNV-1a of the project's
@@ -454,9 +338,12 @@ opens (`WorkspaceState::browser_partition` in
   opened after it changes.
 - Otherwise a page lives in the profile every page shares, as before.
 
-The helper makes each profile the first time a page asks for it and gives it the
-guards of permissions and downloads (`onSession` in `src/partitions.js`). A popup
-lives in its opener's profile. A helper announces the feature `partitions`
+The helper names the profile in `BrowserOptions::profile`
+(`partitions::profile_of`): a name that starts with `persist:` is kept on disk
+under `partitions/` in the helper's profile folder, in a folder made of the name
+and a digest of it, and any other name is kept in memory only; the engine makes
+each profile's context the first time a page asks for it. A popup lives in its
+opener's profile. A helper announces the feature `partitions`
 (`PARTITIONS` in `wire.rs`); the window opens a page in a profile other than the
 shared one only on a helper that announced it, and otherwise shows the tab a
 notice to update the browser, so a private page never lands in the shared
@@ -519,60 +406,57 @@ behind the one shown, on `url` or blank, which then is the tools' tab), `select`
 tab an agent last opened, selected or named, and when there is none on the tab
 shown, so an agent that never uses tabs works as before, in the tab the reader
 looks at. `browser_navigate` with no tab open opens one marked as an agent's.
-The helper ignores `tab` (`agent.js` deletes it from the arguments).
+The helper pins every call to the page the window named (`pinned` in
+`crates/pm-browser-helper/src/browser_agent.rs`), replacing any `tab` in the
+arguments.
 
 ## WebGL
 
-Pages get WebGL and WebGL2. The helper leaves hardware acceleration on, so a
-machine with a GPU runs WebGL on it, and it passes `enable-unsafe-swiftshader`
-so that a machine with no GPU, such as a headless or remote Linux box, falls
-back to Chromium's software renderer. Recent Chromium no longer offers that
-fallback to WebGL unless the switch is given. The helper used to call
-`app.disableHardwareAcceleration()`, which left WebGL only the software path
-and, without the switch, no context at all (`getContext('webgl')` returned
-`null`). The page still paints through the offscreen window into the surface
-files; the window never reads GPU textures.
+Pages get WebGL and WebGL2. The engine's windowless configuration
+(`Config::windowless`) does not turn hardware acceleration off while the machine
+has a display, so a machine with a GPU runs WebGL on it. With no `DISPLAY`, such
+as a headless or remote Linux box, it chooses Chromium's headless platform with
+ANGLE's SwiftShader and passes `enable-unsafe-swiftshader`, so WebGL falls back
+to the software renderer, which recent Chromium offers only with that switch.
+The page still paints through the windowless browser into the surface files; the
+window never reads GPU textures.
 
 ## When a page counts as loaded
 
-`browser_navigate`, `browser_back`, `browser_forward` and `browser_reload` end
-when the page has loaded and then settled: no request of the page is on its way
-and the network has been still for half a second, or five seconds have passed.
-A move inside one document, which single-page apps make, counts as arriving
-without a load. A page that fails to load ends the call with the engine's
-reason. The answer says the address, the title and the HTTP status of the
-document. `browser_screenshot` also waits, for up to two and a half seconds,
-for requests under way to finish. Sockets and event streams stay open for as
-long as the page does, so they are not waited for.
+`browser_navigate` ends when the page's load event has fired, or after 15
+seconds, and the page has then settled: its document has not changed for 100
+ms, or 1.5 seconds have passed (`Page::navigate` and `settle.rs` in
+`hermit-agent`). Tools that act on a page, such as a click, settle the same way
+with a limit of 0.6 seconds. `browser_back`, `browser_forward` and
+`browser_reload` wait for the load to end for up to 20 seconds. A move inside one
+document, which single-page apps make, counts as arriving without a load. A page
+that fails to load ends the call with the engine's reason. The answer says the
+address, the title and the HTTP status of the document. `browser_wait` waits for
+text, a selector or an element, or its absence, for `timeout_ms` (5 seconds by
+default, at most 60).
 
 ## What agents can do with a page
 
 Besides navigating, reading and clicking, the tools can hover (`browser_hover`),
-drag (`browser_drag`, by element or point, through the same router as clicks
-and hovers, so a drag inside a cross-origin frame reaches it; HTML drag and drop
-through `Input.setInterceptDrags` on the page and every frame target, dropped on
-the frame under the end point, other drags as plain mouse events), fill several
-fields at once (`browser_fill_form`, which runs the same code as `browser_type`,
-`browser_select_option` and a click on a box, with the same refusal messages and
-a stop at the first failure), outline an element for the person watching
-(`browser_highlight`, a fixed overlay that removes itself), measure one
-(`browser_get_bounding_box`), take a picture of the whole page or one element
-(`browser_screenshot` with `full_page`, `ref` or `selector`; it uses
-`captureBeyondViewport`, and a full-page picture is cut at 16000 pixels) and set
-the viewport size (`browser_resize`).
+drag (`browser_drag`, by element or point, with real mouse events; HTML drag and
+drop is completed through `Input.setInterceptDrags`), fill several fields at
+once (`browser_fill_form`), outline an element for the person watching
+(`browser_highlight`), measure one (`browser_get_bounding_box`), take a picture
+of the whole page or one element (`browser_screenshot` with `full_page`, `ref`
+or `selector`; it uses `captureBeyondViewport`, and a full-page picture is cut at
+16000 pixels) and set the viewport size (`browser_resize`).
 
-`browser_resize` sizes the window to the viewport and emulates its screen with
+`browser_resize` sizes the page's viewport with
 `Emulation.setDeviceMetricsOverride` (see Display scale), so the size stays
-through navigation. It does not fight the pane: a `Resize` request of the pane
-keeps the window at the viewport's size, so the page is shown at the emulated
-size at the top left of the pane and the rest of the pane is empty. `reset`
-gives the size back to the pane.
+through navigation. It does not fight the pane: after a `Resize` request of the
+pane the helper sends the override again, so the page keeps the emulated size.
+`reset` gives the size back to the pane.
 
 ### The console and the network
 
-The helper's recorder (`helpers/electron-browser/src/recorder.js`) keeps the
-latest 200 console entries and requests of each page; `netview.js` filters
-them and writes them for agents.
+The tools' console and network views (`console.rs` and `network.rs` of
+`hermit-agent`) keep the latest 200 console entries and requests of each page;
+`netview.rs` filters them and writes them for agents.
 
 Each console entry has a number that counts up for the page, the time it was
 written, its level, its source (`address:line:column`, from the protocol's call
@@ -582,7 +466,7 @@ stack or location) and, for uncaught exceptions, `console.error`,
 TypeError: … (http://…/app.js:10:5)` with the stack indented below it, and ends
 every answer with `[cursor: N]`: given back as `since`, it returns only the
 entries written after that answer, so an agent can poll without reading old
-entries again. Pictures of the console added to the prompt use the same
+entries again. The console lines added to the prompt come from the helper's own recorder of the page's console (`console.rs`): it keeps the last 500 lines of a page and hands on the last 200 of the same
 entries.
 
 `browser_network` lists requests as `#number METHOD url -> status (type)`.
@@ -607,7 +491,7 @@ response that came back during the click. `type` narrows it and `timeout_ms`
 ### Recording what agents do
 
 `browser_record` with `action` `start` begins a recording
-(`helpers/electron-browser/src/recording.js`); `stop` ends it and answers with
+(`recording.rs` of `hermit-agent`); `stop` ends it and answers with
 its summary, and `status` says whether one is under way. Recordings are kept
 per agent session: the window names the session that made each call in the
 `session` and `session_name` fields of `Tool` (`session-<scope>` and the
@@ -623,22 +507,21 @@ what it answered and the page the session's tools now work on to picture; with
 no such page the step is kept without a picture. `browser_record` itself is not
 a step. The steps go in the folder the agent named, which must be absolute and
 not one another session records into, or else in a folder named by the time,
-the session's title and its key under `recordings` in the helper's data folder:
+the session's title and its key under `recordings` in the helper's profile folder (`recordings_dir` in `browser_agent::install`):
 `NNN-tool.png` for each step, `steps.json`, and `summary.md`, a numbered list
 that links the pictures, rewritten after every step. A recording stops itself
 after 500 steps.
 
-Secrets are never kept (`src/secrets.js`). Before a recorded `browser_type` or
-`browser_fill_form` runs, the helper asks the page whether each field it types
-into is a password field or has `autocomplete` `current-password`,
-`new-password` or `one-time-code`; the text typed into such a field is kept as
-`[redacted]`, and the field stays marked as secret in the tools' scripting
-world, even if the page later turns it into a plain field. A field that cannot
-be checked counts as secret. Any argument whose name looks like a password,
-token, secret, API key, credential or cookie is redacted whatever the tool.
-Before each step's screenshot every secret field is blurred and given
-`-webkit-text-security: disc`, and put back as it was after; a screenshot taken
-when the fields could not be blurred is not kept.
+Secrets are never kept (`secrets.rs` of `hermit-agent`). Before a recorded
+`browser_type` or `browser_fill_form` runs, the tools ask the page whether each
+field they type into is a password field, has `autocomplete` `current-password`,
+`new-password` or `one-time-code`, or is named like a password, secret, token or
+one-time code; the text typed into such a field is kept as `[redacted]`, and the
+field stays marked as secret, even if the page later turns it into a plain
+field. Any argument whose name looks like a password, token, secret, API key,
+credential or cookie is redacted whatever the tool. Before each step's
+screenshot every secret field is blurred and given `-webkit-text-security:
+disc`, and put back as it was after.
 
 Each step also travels to the window in the `step` field of the tool's
 `ToolDone` result (`RecordedStep` in `pm-browser/src/wire.rs`), with the
@@ -659,16 +542,17 @@ it arrives. The `browser-steps` snapshot shows the panel.
 ### Scripts, contexts and recipes
 
 `browser_run` runs a whole flow in one call and answers only with what the
-script returns (`src/runner.js`). `script` is the body of an async function
-run in a Node `vm` context of the helper, which holds nothing but the API: the
-tab of the call as `page`, `browser.newContext`, `check`, `log`, `sleep` and
-`parallel`. Each page method, such as `goto`, `click`, `fill`, `type`,
-`select`, `waitFor` or `screenshot`, runs the browser tool of the same name on
-that page, through the same origin restriction, and throws the tool's text when
-it fails. The answer is JSON: `ok`, `value` (what the script returned),
-`error`, `checks` with `passed` and `failed`, `logs`, `steps`, `ms`, `recipe`
-and `recording`. `ok` is false when the script threw, ran past `timeout_ms`
-(60 seconds by default, at most 600), or a check failed. `base_url` makes
+script returns (the `sandbox` module of `hermit-agent`). `script` is the body of
+an async function run in a QuickJS context that holds nothing but the API, with
+a heap of at most 64 MiB: the tab of the call as `page`, `browser.newContext`,
+`check`, `log`, `sleep` and `parallel`. Each page method, such as `goto`,
+`click`, `fill`, `type`, `select`, `waitFor` or `screenshot`, runs the browser
+tool of the same name on that page, through the same origin restriction, and
+throws the tool's text when it fails. The answer is JSON: `ok`, `value` (what
+the script returned), `error`, `checks` with `passed` and `failed`, `logs`,
+`steps`, `ms`, `recipe` and `recording`. `ok` is false when the script threw,
+went `timeout_ms` (30 seconds by default) without starting or finishing a browser
+call, ran past ten minutes in all, or a check failed. `base_url` makes
 relative `goto` addresses whole; the window resolves it as it resolves
 `browser_navigate`'s `url`, so it is how a script reaches a remote project's
 server.
@@ -683,12 +567,12 @@ status as text to how many had it.
 `browser.newContext({ device, viewport, locale, timezone, userAgent,
 headless })` makes a context: a profile kept in memory named `context-<pid>-<n>`
 that no tab and no other context shares, so its cookies and storage start
-empty, emptied when the context closes or the run ends (`partitions.release`).
+empty, emptied when the context closes or the run ends (the engine drops a profile kept in memory with its last page).
 `device` takes the presets of `browser_emulate`; `locale` sets
-`Emulation.setLocaleOverride` and the `Accept-Language` header, `timezone`
+`Emulation.setLocaleOverride`, `timezone`
 `Emulation.setTimezoneOverride`. A context is headless unless `headless` is
-false: its pages are pages of the helper that no tab shows, numbered below
-zero, which report nothing to the window. A context shown in the pane asks the
+false: its pages are pages of the helper that no tab shows, numbered from
+`HEADLESS_FIRST` (2^29), which report nothing to the window. A context shown in the pane asks the
 window for each page as a page asks for a new window, `OpenRequested` with the
 context's `partition`; the window opens an agent's tab behind the one shown in
 that profile (`BrowserTab::context`), leaves the tools' tab as it was and never
@@ -703,9 +587,9 @@ Clicks and typing can look like a person's: `browser_click` with `human`, and
 `click` in scripts with `{ human: true }` or the run's `human`, scrolls the
 element into view smoothly, waits for the scroll to stop, glides the pointer
 there along an eased path from where it last was, and lingers before pressing
-and letting go. `browser_type` with `delay_ms`, and `type` in scripts (80 ms by
-default), sends a key press and release for each character with about that
-delay between them, varied by a third.
+and letting go. `browser_type` with `delay_ms` (at most 1000), and `type` in
+scripts, sends a key press and release for each character with that delay
+between them.
 
 `save` keeps the script, with `base_url`, `human`, `limit` and `timeout_ms`, as
 a recipe in `recipes/<name>.json` of the helper's profile folder; `recipe` runs
@@ -720,24 +604,18 @@ each check with its mark and detail, and the folder of its recording. The
 
 ## File pickers
 
-A click on `<input type=file>` makes Electron open a native dialog parented to
-the page's window, which here is hidden and offscreen, so the dialog never
-shows and the input stays empty. `helpers/electron-browser/src/filechooser.js`
-turns on `Page.setInterceptFileChooserDialog`, opens `dialog.showOpenDialog`
-itself with no parent when `Page.fileChooserOpened` arrives, and hands the
-chosen files to the input with `DOM.setFileInputFiles`. On macOS the helper has
-no Dock icon and so counts as a background app, whose dialog opens behind other
-windows or not at all, so it calls `app.focus({ steal: true })` first. The files are the
-reader's own, on the machine the window runs on. Agents still cannot use either
-command (see `cdp-policy.js`).
+A click on `<input type=file>` makes the engine ask for a file chooser. The
+helper has no window to put a dialog in, so `chooser::asked`
+(`crates/pm-browser-helper/src/chooser.rs`) runs the `zenity` program for it, on
+a thread of its own so the engine's loop keeps running while the reader chooses,
+and hands the page the paths chosen; with no `zenity`, or nothing chosen, the
+chooser is cancelled. The files are the reader's own, on the machine the window
+runs on. Sealed pages cancel every chooser.
 
-Before the dialog opens the helper reads the input's `accept` and
-`webkitdirectory` through `DOM.resolveNode`. An input with `webkitdirectory`
-gets a folder dialog. `accept` becomes one filter of the extensions it names
-(`.pdf`, or common types such as `image/*` and `application/json`, `filtersOf`)
-followed by "All files", since `accept` is only a hint. A picker a page opens
-while a dialog is already open waits its turn in a queue instead of being
-dropped; the same input asking twice is asked once.
+An input with `webkitdirectory` gets a folder dialog, and a save request a save
+dialog. The input's `accept` becomes one filter of the extensions it names
+(`.pdf`, or common types such as `image/*` and `application/json`,
+`extensions_of`) followed by "All files", since `accept` is only a hint.
 
 ## Dropping files on a page
 
@@ -746,8 +624,9 @@ upload drop zones work. The pane's window of the page is a rustle drag and drop
 target for `DragData::FilesList` (`page_file_drop` in
 `crates/pm-components/src/browser_pointing.rs`); on the drop the window sends
 `DropFiles` with the paths and the point of the page as a `Chrome` action, and
-`src/drop.js` in the helper dispatches `dragEnter`, `dragOver` and `drop` with
-the files through the protocol's `Input.dispatchDragEvent`. The desktop hands
+`menu::drop_files` in the helper hands the files that exist to the engine, which
+enters, moves over and drops them at that point as a drag from a file manager
+does (`embed::drop_files`). The desktop hands
 the paths over only on the drop, so the page sees no drag while the files are
 held over it. A page that does not take the files would open the first one,
 which the guard that keeps the page on web addresses stops. Sealed pages, reader
@@ -756,67 +635,34 @@ view and the developer tools take no files.
 ## Drop-downs and date pickers
 
 Chromium draws the popup of a `<select>` and of a date, time, date-and-time or
-month input as a separate widget, and an offscreen Electron page never paints
-it (checked on Electron 45: no frame arrives after the click). So
-`helpers/electron-browser/src/popups-preload.js`, a preload of every page that
-runs in its isolated world, catches the press and draws a popup of its own in a
-closed shadow root, which is painted with the page. Choosing sets the value and
-fires `input` and `change`. A press on the picker button at the right end of a
-date input opens the picker; the rest of the input still edits by typing. Lists
-with `multiple` or a `size`, and `week` and `color` inputs, are not covered.
-The preload runs in every frame of the page (`nodeIntegrationInSubFrames`,
-which with `sandbox: true` gives the frames the preload and no node), so a
-list or picker inside a frame opens too; its popup is drawn in that frame and
-is cut off at the frame's edges.
-
-### Frames inside a page
-
-A frame reports a point, such as the pointer under a tooltip or the caret, in
-its own viewport. `helpers/electron-browser/src/frames.js` (`offsetOf`) finds
-where that viewport sits in the top frame, one parent at a time: the child
-finds its place among its parent's frames (`window.parent[i] === window`), and
-the parent finds the `<iframe>` or `<frame>` whose `contentWindow` is that
-child and gives where its content box starts. Both checks are allowed across
-origins, so the same steps serve same-origin and cross-origin frames.
+month input as a separate widget. The engine reports the paints of the page's
+own view only and the helper draws no widget of its own, so those popups do not
+show in the pane yet; an agent chooses an option with `browser_select_option`.
 
 ## Dialogs
 
 `alert`, `confirm`, `prompt` and `beforeunload` are handled in
-`helpers/electron-browser/src/dialogs.js`. What Electron does with them in our
-offscreen pages, read from its source (`electron_api_web_contents.cc` and
-`lib/browser/api/web-contents.ts`):
+`crates/pm-browser-helper/src/dialogs.rs`, called from `PageView::on_dialog`. The
+engine stops the page until a dialog is answered, and while it is stopped
+DevTools commands such as `Runtime.evaluate` do not answer, so an agent's call
+would hang with it. The helper therefore takes charge of every dialog
+(`dialogs::opened`) and answers it later through the engine's reply: from the
+reader, from an agent or by itself.
 
-- `alert` and `confirm` stop the page's renderer and ask `dialog.showMessageBox`
-  for a native box. With an offscreen page there is no parent window, so the box
-  would be free-standing and nothing in the pane could answer it. While the
-  renderer is stopped, DevTools commands such as `Runtime.evaluate` never answer,
-  so an agent's call would hang with it.
-- `prompt` is cancelled at once, without a box: the page gets `null`. The
-  preload (`popups-preload.js`) therefore puts its own `window.prompt` in the
-  page's world (`contextBridge.executeInMainWorld`), which asks the helper with
-  a synchronous IPC message (`pandemonium:prompt`). The page waits on it as on a
-  real prompt; `Dialogs.askPrompt` keeps it open like the other dialogs and
-  answers it with the text, or `null` when cancelled. A frame inside the page
-  gets the same prompt; the reply goes to the frame that asked, and the sheet
-  shows that frame's address. In a frame Electron puts its own `prompt` back
-  after the preload ran, so the preload puts the helper's in again on the
-  first change to the document, before the page's scripts run.
-- `beforeunload` emits `will-prevent-unload`; if nobody calls `preventDefault`,
-  the navigation is cancelled silently (`did-fail-load` with `ERR_ABORTED`).
-- The DevTools protocol reports `alert` and `confirm` with
-  `Page.javascriptDialogOpening` and answers them with
-  `Page.handleJavaScriptDialog`.
-
-So the helper replaces `dialog.showMessageBox` for page dialogs with a promise
-that the helper settles itself (nothing native opens), records an open dialog
-from the protocol, and has `browser_handle_dialog` answer it. While a dialog is
-open every tool that talks to the page (everything but `browser_console`,
-`browser_network` and `browser_record`) returns at once with the dialog described instead of
-hanging; a tool that makes the page open one returns as soon as it does. Every
-answer ends with a "Dialogs" list of what is open and what closed since the agent
-was last told. A dialog nobody answers is dismissed after 60 seconds. While a
-tool is running, a `beforeunload` prompt is overridden so the tool can leave the
-page; at other times Electron's cancel stands, and the agent is told.
+- `alert`, `confirm` and `prompt` are kept as the open dialog of the page, with
+  its kind, message, the starting text of a prompt and the page's address.
+  `browser_handle_dialog` answers it (`dialogs::answer_for_agent`). While a
+  dialog is open every tool that talks to the page (everything but
+  `browser_console`, `browser_network` and `browser_record`) returns at once with
+  the dialog described instead of hanging; a tool that makes the page open one
+  returns as soon as it does (`PageHost::dialog_pending` in `agent_pages.rs`).
+  Every answer ends with a "Dialogs" list of what is open and what closed since
+  the agent was last told (`dialogs::report`).
+- A dialog nobody answers is dismissed after 60 seconds, and a second dialog
+  while one is open is dismissed at once.
+- `beforeunload`: `PageView::on_leave_prompt` answers that the page stays, so a
+  page that asks to be asked before it is left is not left, and the reader is
+  not asked.
 
 When no tool of an agent runs on the page, the reader's own click made the
 dialog open, so the helper reports it as `Chrome { report: Dialog }` with a
@@ -830,15 +676,12 @@ closes another way, such as an agent answering it or the timer, the helper
 reports `DialogClosed` and the sheet goes away. A page that opens more than
 three dialogs in 30 seconds has the rest dismissed unseen.
 
-Known limits: the patch of `dialog.showMessageBox` relies on Electron calling
-it through the module object, as it does at the time of writing; if it did not
-take, the native box would open and the protocol could still answer it. A page
-that keeps a reference to `window.prompt` taken before the preload ran keeps
-Electron's, which returns `null`.
+Known limit: a page that asks to stay at a `beforeunload` prompt is always kept,
+also while a tool of an agent runs on it.
 
 ## Keeping the reader safe
 
-Pages are not trusted. The helper (`src/safety.js`, `src/origins.js`) refuses by
+Pages are not trusted. The helper (`safety.rs`, `permissions.rs`, `certificates.rs`) refuses by
 default and tells the window when it needs the reader's say; the window shows
 it in the pane (`crates/pm-components/src/browser_safety.rs`) and sends the
 answer back. What the reader answers is remembered by the helper only until it
@@ -847,19 +690,15 @@ ends, and never written to disk.
 - **Permissions.** Camera, microphone, location, notifications, clipboard
   reads, MIDI, pointer lock, idle detection and window management are asked
   for, per origin and permission, in a bar above the page with Allow and Block
-  (`PermissionAsked`, answered with `PermissionAnswer`). Everything else, such
-  as opening other programs, USB, serial, the screen and requests from frames
-  other than the top one, is refused without asking. A question nobody answers
-  within two minutes, or whose page moved on, ends as a no and is not
-  remembered. A remembered Block always holds; a remembered Allow is not used
-  while a tool of an agent runs on the page, so a script an agent sets off asks
-  again. Answers are remembered per profile and origin: what the reader allowed
-  in one profile, such as the shared one, a project's or the private one, is
-  asked again in another, and the answers given in a profile kept in memory
-  only, such as the private one, are forgotten when its last page closes.
-  Putting text on the clipboard in answer to a click is still allowed.
+  (`PermissionAsked`, answered with `PermissionAnswer`; `permissions.rs`).
+  Everything the engine does not name, such as opening other programs, USB and
+  serial, and sharing the screen, is refused without asking. A question nobody
+  answers within two minutes, or whose page moved on or closed, ends as a no and
+  is not remembered (`PermissionCancelled`). A remembered Block always holds, and
+  a remembered Allow is applied without asking again. Answers are remembered per
+  origin and permission, for every profile, until the helper ends.
 - **Certificates.** A site whose certificate is not trusted does not load. The
-  helper keeps the engine's refusal (`certificate-error` is answered no) and
+  helper keeps the engine's refusal (`certificates::problem` refuses the site) and
   reports `CertificateError` with the address, the engine's error name, who the
   certificate is for, who issued it, its SHA-256 fingerprint and when it
   expires. The pane shows "Not secure: certificate not trusted" in place of the
@@ -882,13 +721,10 @@ ends, and never written to disk.
   (`CancelDownload`; the partial file is removed), and for a finished one buttons
   to show it in its folder (`ShowDownload`) or open it (`OpenDownload`). Nothing
   is opened unless the reader asks. A new download opens the list.
-- **Sharing the screen.** `getDisplayMedia` from a page's top frame, while no
-  tool of an agent runs on it, lists the screens and windows
-  (`desktopCapturer`) and reports `Chrome { report: ScreenShare }`. A bar over
-  the top of the page offers a button for each and "Don't share"; the answer is
-  `ChooseScreen` with the source or none. A question not answered within two
-  minutes, or whose page closed, is refused and reported as
-  `ScreenShareCancelled`.
+- **Sharing the screen.** `getDisplayMedia` is refused without a question
+  (`permissions::words_of` never asks about it). `ScreenShare` and
+  `ChooseScreen` are in the wire for a chooser of screens and windows, which the
+  helper does not send or read yet.
 - **Origins for agents.** Settings, under Browser, has "Restrict agent browsing"
   (off by default) and a list of origins. While on, the tools of agents may take
   the page only to `localhost`, `127.0.0.1`, `[::1]` (any port) and the listed
@@ -896,15 +732,13 @@ ends, and never written to disk.
   without, such as `staging.example.com:8443`, is that host and port over
   `http` and `https`, and without a port the usual one. The window sends the
   setting with `AgentOrigins` when the helper starts, before any page, and
-  whenever it changes. The helper checks it in `mayOpen` (`agent.js`) for
-  `browser_navigate`, `browser_back`, `browser_forward` and `browser_reload`, and
-  `Page.guard` checks it on `will-navigate`, `will-redirect` and new windows
-  while a tool of an agent runs on the page, so a redirect or a link a click
-  follows cannot leave the list either. The reader's own moves are not limited.
+whenever it changes. `hermit-agent` checks it for the navigation tools and, with
+the engine's `Fetch` domain, for what a page requests while a tool of an agent
+runs on it and for five seconds after the last one ends, and
+`browser_agent::guard` checks it in `PageView::on_navigation` for the main frame
+and frames, so a redirect or a link a click follows cannot leave the list
+either. The reader's own moves are not limited.
   A refusal says which origin was refused and where to change it.
-
-The messages for all of this were added to `wire.rs` and `types.js` after the
-existing ones; nothing before them changed.
 
 ## Ads and trackers
 
@@ -914,26 +748,23 @@ for passwords, as `Privacy { block_trackers, save_passwords }` when the helper
 starts and whenever either changes; a helper that announces
 `content-blocking` in `Features` carries it out.
 
-The helper (`src/blocker.js`, with the decisions that need no engine in
-`src/blocker-policy.js`) builds its engine with `@ghostery/adblocker-electron`
-from EasyList and EasyPrivacy, fetched from `easylist.to` with the engine's own
-network stack. It keeps the built engine in `content-blocking/engine.bin` under
-its profile, with when the lists were fetched in `lists.json`, so a start reads
-the file instead of fetching. Once an hour it looks whether the lists are a day
-old and fetches them again; a failed fetch keeps the engine it had and is tried
-again ten minutes later at the earliest. Until the first engine is built,
-nothing is blocked.
+The helper (`crates/pm-browser-helper/src/blocking.rs`) drives the engine's
+blocker (`hermit_engine::adblock`), built from EasyList, EasyPrivacy and the
+uBlock Origin filters and unbreak lists, which the helper fetches with the
+engine's own network stack (`embed::fetch`) into `lists/` under
+`content-blocking` in its profile folder. The filter engine is compiled from
+them on a thread of its own and kept in that folder too, so a start loads the
+compiled file instead of fetching. Lists older than four days are fetched again;
+the helper looks every six hours, and a failed fetch is tried again an hour
+later at the earliest. Until the first engine is built, nothing is blocked.
 
-In every profile pages of the web live in, `webRequest` hands each request to
-the engine: a request the lists name is cancelled, or answered with the
-harmless stand-in the lists give for it, and a document gets the content
-security policy the lists ask for. The engine's preload asks for the rules that
-hide elements of each frame, which the helper inserts as user styles. A page's
-own document is never blocked. Nothing is blocked on a page whose top frame is
-on this machine (`localhost`, names under `.localhost`, `127.0.0.0/8`, `[::1]`
-and `0.0.0.0`), so a dev server is never changed, nor on a site the reader let
-through. Sealed pages live in a session of their own that never sees the
-blocker.
+In every profile pages of the web live in, the engine hands each request to the
+blocker: a request the lists name is cancelled, and the rules that hide elements
+are run in each frame as it starts loading. A page's own document is never
+blocked. Nothing is blocked on a page whose top frame is on this machine
+(`localhost`, names under `.localhost`, `127.0.0.0/8`, `[::1]` and `0.0.0.0`),
+so a dev server is never changed, nor on a site the reader let through. Sealed
+pages never see the blocker.
 
 The helper counts the requests it stopped on each page since its document
 loaded and reports them, at most four times a second, as
@@ -945,11 +776,9 @@ says what pressing it does. Pressing it sends
 or blocks on it again, keeps the choice in `content-blocking/allowed-sites.json`
 and loads the page again.
 
-A stopped request fails in the page as `net::ERR_BLOCKED_BY_CLIENT`. It never
-reaches the network, so the developer tools show it as blocked and the network
-tool of agents (`browser_network`) does not list it; every request that does go
-out is recorded and inspected as before. Agents see the same page as the
-reader: the blocker works while their tools run too.
+A stopped request is cancelled before it goes out, so it never reaches the
+network. Agents see the same page as the reader: the blocker works while their
+tools run too.
 
 ## Saved passwords
 
@@ -957,12 +786,14 @@ Settings, under Browser, has "Offer to save passwords", on by default
 (`save_passwords` in `GeneralSettings`), carried out by a helper that announces
 `passwords`.
 
-A preload of its own, `src/login-preload.js`, runs in the isolated world of the
-top frame of every page of the web; sealed pages never run it. It finds the
+A script of its own, `assets/login.js` in `crates/pm-browser-helper`, runs in the
+scripting world `pm-login` of the top frame of every page of the web that lives
+in a profile kept on disk; sealed pages, developer tools and private tabs never
+run it (`passwords::enable`). It finds the
 login form around a field: the first password field of its form, or of the
 page when it is in none, and the field with `autocomplete` `username` or
 `email`, else the last text, email or telephone field before the password. It
-tells the helper (`src/passwords.js`) when the reader sends one: by submitting
+tells the helper (`passwords/mod.rs`, through a binding only that world can call) when the reader sends one: by submitting
 the form, pressing Enter in a field of it, or pressing a button while its
 password holds something. The page's next navigation within a minute, a new
 document or a change of its address in place, then offers to save the login as
@@ -975,20 +806,20 @@ never } }`. An offer nobody answers closes after two minutes
 (`PasswordOfferClosed`).
 
 Logins are kept by origin in `passwords.json` under the helper's profile,
-readable by its owner alone, by `src/vault.js`. Each login, user name and
-password together, is sealed with Electron's `safeStorage`, whose key the
-system's keychain holds: the Keychain on macOS, DPAPI on Windows, and on Linux
-the Secret Service or KWallet. Only the origin is written in the clear.
+readable by its owner alone, by `passwords/vault.rs`. Each login, user name and
+password together, is sealed with AES-256-GCM under a fresh nonce and a random
+key that the system's keychain holds: the Keychain on macOS, the Credential
+Manager on Windows, and on Linux the Secret Service. Only the origin is written
+in the clear.
 
-Where the keychain protects nothing, when `safeStorage` is unavailable or, on
-Linux, its backend is `basic_text` (a desktop without a keyring, where it would
-fall back to a key every install shares), the logins are kept instead in
-`passwords-primary.json`, sealed by a primary password the reader chooses
-(`src/primary.js`). Its key is derived with scrypt (N 2^15, r 8, p 1, a random
-16-byte salt) and seals each login with AES-256-GCM under a fresh nonce.
-`passwords-primary.key.json` holds the salt, the cost and a verifier, a known
-text sealed with the key, never the password or the key. The helper logs which
-of the two it uses when it starts.
+Where there is no keychain, such as a desktop without a keyring, the logins are
+kept instead in `passwords-primary.json`, sealed by a primary password the
+reader chooses (`passwords/primary.rs`). Its key is derived with scrypt (N
+2^15, r 8, p 1, a random 16-byte salt) and seals each login with AES-256-GCM
+under a fresh nonce. `passwords-primary.key.json` holds the salt, the cost and a
+verifier, a known text sealed with the key, never the password or the key. The
+helper logs which of the two it uses when it starts. `PANDEMONIUM_BROWSER_KEYCHAIN=off`
+makes it behave as if there were no keychain.
 
 The key lives in the helper's memory only, so the vault is locked whenever the
 helper starts. When a login is to be saved, or a login field takes the keyboard
@@ -1005,12 +836,12 @@ logins. A page whose reader turned the question down is not asked again on a
 login field before it navigates. Turning the setting off closes the question.
 
 When a field of a login form takes the keyboard on an origin with saved logins,
-the preload sends where the field is, and the helper reports
+the script sends where the field is, and the helper reports
 `Chrome { report: LoginField { x, y, width, height, usernames } }`, the box in
 logical pixels of the page. The pane lists the user names just under the field,
 with the passwords hidden; pressing one sends
 `Chrome { action: FillLogin { username } }`, and the helper sends that login to
-the preload, which fills the form when the page is still on that origin and
+the script, which fills the form when the page is still on that origin and
 fires `input` and `change` as typing would. The field losing the keyboard to
 another part of the page, the page scrolling or navigating, or the fill takes
 the list away (`LoginFieldLeft`); the pane taking the keyboard does not.
@@ -1018,7 +849,7 @@ the list away (`LoginFieldLeft`); the pane taking the keyboard does not.
 Passwords never reach the window, which sees origins and user names only, and
 none of this is open to agents: no tool reads the vault, a login sent or a
 field focused while a tool of an agent runs on the page is ignored, a fill is
-refused then, and sealed pages have no preload. A password the reader filled in
+refused then, and sealed pages run no script. A password the reader filled in
 is part of the page like anything typed, which the tools that read a page can
 see, as they can a password the reader types.
 
@@ -1029,8 +860,8 @@ conversation (the `Show` event with kind `Prototype`) and the mockup of an
 answer to a question (`mockup` of an alternative of `Inquire`; see
 [protocol.md](protocol.md#event-types)). That HTML is content an agent wrote,
 possibly from what it read on the web, so it is never trusted. The helper shows
-it in a *sealed page* (`helpers/electron-browser/src/sealed.js`, with the
-decisions that need no engine in `src/sealed-policy.js`), in two ways:
+it in a *sealed page* (`crates/pm-browser-helper/src/sealed.rs` and `render.rs`,
+with the engine's sealed context and request filter in `hermit_engine::embed`), in two ways:
 
 - **`RenderHtml { ticket, html, width, height, path, scale }`** renders the
   document offscreen at a viewport and display `scale` (1 when missing; the
@@ -1046,43 +877,37 @@ decisions that need no engine in `src/sealed-policy.js`), in two ways:
 
 What a sealed page is held to:
 
-- **A session of its own, in memory.** Every sealed page lives in
-  `session.fromPartition('sealed-documents')`, with no `persist:` and the HTTP
-  cache off: it shares no cookies, storage, cache or logins with the pages the
-  reader browses, and nothing of it is written to disk. The document is loaded
-  from a `data:` address, whose origin is opaque, so it has no cookies and no
-  storage of its own either.
-- **No network.** `webRequest.onBeforeRequest` of that session cancels every
-  request whose address is not `data:`, `blob:` or `about:` (`allowed` in
-  `sealed-policy.js`): fetches, images, scripts, styles, fonts, frames, web
-  sockets and beacons. The session is also given a proxy that does not exist,
-  for loopback addresses too, WebRTC is held to proxied connections, and the
-  document gets a content security policy as its first element
-  (`default-src 'none'`, inline scripts and styles only, `form-action 'none'`,
-  `base-uri 'none'`, `webrtc 'block'`), put after the doctype so the page keeps
-  its rendering mode. Each of these alone would stop a request; they are
-  layered.
-- **Scripts run, and reach nothing.** The window is `sandbox: true`,
-  `contextIsolation: true`, without node integration in the page, its frames or
-  its workers, and without the webview tag. An interactive document's preload
-  also runs in its frames (`nodeIntegrationInSubFrames`), sandboxed like the
-  page. A rendered document has no preload.
-  An interactive one has only the preload that draws drop-downs and date
-  pickers (see [Drop-downs and date pickers](#drop-downs-and-date-pickers)),
-  which runs in the isolated world and exposes nothing to the page.
-- **It stays on its document.** New windows are denied and not reported to the
-  window, the top frame's navigations and redirects are cancelled, a frame
-  inside it may go only to `data:`, `blob:` and `about:` addresses, a `Load`
-  request is ignored, and `ClearData` does nothing.
-- **Nothing is asked or saved.** Permission requests and checks are refused
-  without a question, device permissions are refused, and downloads are
-  cancelled.
-- **Agents cannot drive or read it.** A sealed page has no DevTools protocol
-  attached, so the helper refuses every tool on it, as it does for the
-  developer tools. The window leaves a sealed tab out of what `browser_tabs`
-  lists and resolves, so to an agent its number is a tab that does not exist,
-  and the tab is locked. An agent therefore cannot use a prototype to carry
-  data to a page it can read, or the other way.
+- **A session of its own, in memory.** Every sealed page lives in one request
+  context of the engine that no profile can name and that is kept in memory: it
+  shares no cookies, storage, cache or logins with the pages the reader browses,
+  and nothing of it is written to disk. The document is loaded from a `data:`
+  address (`sealed::address`), whose origin is opaque, so it has no cookies and
+  no storage of its own either.
+- **No network.** The engine cancels every request of a sealed browser whose
+  address is not `data:`, `blob:` or `about:` (`sealed_allows` in
+  `hermit_engine::embed`): fetches, images, scripts, styles, fonts, frames, web
+  sockets and beacons. The context is also given a proxy that accepts no
+  connection, for loopback addresses too, and a WebRTC policy that opens no
+  direct route, and the document gets a content security policy as its first
+  element (`CONTENT_POLICY` in `sealed.rs`: `default-src 'none'`, inline scripts
+  and styles only, `form-action 'none'`, `base-uri 'none'`, `webrtc 'block'`),
+  put after the doctype so the page keeps its rendering mode. Each of these alone
+  would stop a request; they are layered.
+- **Scripts run, and reach nothing.** The document's scripts run in the page's
+  own world, and the helper installs none of its own in it: no console recorder,
+  no login script, no tools' client, and a sealed page takes no pick or capture.
+- **It stays on its document.** New windows are blocked, the top frame may go
+  only to its own document's address and a frame only to what is inside the
+  document (`sealed::allows`), a `Load` request is ignored, and `ClearData`
+  does nothing.
+- **Nothing is asked or saved.** Permission requests are refused without a
+  question, file choosers are cancelled, and downloads are cancelled.
+- **Agents cannot drive or read it.** A sealed page has no tools' client
+  attached, so the helper refuses every tool on it (`tools::start`), as it does
+  for the developer tools. The window leaves a sealed tab out of what
+  `browser_tabs` lists and resolves, so to an agent its number is a tab that does
+  not exist, and the tab is locked. An agent therefore cannot use a prototype to
+  carry data to a page it can read, or the other way.
 - **Renders are bounded.** A document over 256 KiB (the most the harness lets
   an agent write) is refused, by the window before it asks and by the helper
   again. A render ends after ten seconds, two run at once and at most 64 wait.
@@ -1135,13 +960,12 @@ page and opens an ordinary one in its place, so a page of the web never runs in
 the sealed session. Sealed tabs are not kept across a restart, since their
 documents are not.
 
-Known limits: `alert` and `confirm` in a sealed page open as native boxes, as
-for a click of the reader's in any page; the tools that add a screenshot or the
-console to the prompt, and picking an element, do nothing on a sealed page,
-since they use the DevTools protocol.
+Known limits: the tools that add a screenshot or the console to the prompt, and
+picking an element, do nothing on a sealed page (`capture::refusal`,
+`pick::start`).
 
-The helper's policy has tests that need no engine: `npm test` in
-`helpers/electron-browser` runs `node --test test/`.
+The decisions of `sealed.rs` have unit tests that need no engine; `make
+test-browser` runs the helper's smoke tests.
 
 ## Back and forward buttons
 
@@ -1149,37 +973,38 @@ The mouse's back and forward buttons go through the history of the page while
 the pointer is over it, or it holds the keyboard and is on screen. Anywhere else
 they move through the pages of the window, as before.
 
-After each navigation, in-page navigation and stop of a load the helper reports
-`History` with `navigationHistory.canGoBack()` and `canGoForward()`, and the
+Whenever the engine reports its loading state (`PageView::on_loading_state`) the
+helper reports `History` with whether the page can go back and forward, and the
 toolbar greys out the back and forward buttons that have nowhere to go. A helper
 older than this report never sends it, and then both stay pressable
 (`PageLife::can_go_back` in `crates/pm-components/src/browser_life.rs`).
 
 ## Loading, failed loads and crashes
 
-`helpers/electron-browser/src/lifecycle.js` watches each page that is not sealed
-and reports:
+`crates/pm-browser-helper/src/page.rs` reports, from what the engine tells
+`PageView`:
 
-- `Loading { loading, progress }` on `did-start-loading`, the main frame's
-  `did-start-navigation`, `did-navigate`, `dom-ready` and `did-stop-loading`.
-  Electron gives no measure of how far a load got, so `progress` is a guess from
-  these steps (0.1, 0.25, 0.5, 0.8, then done). While a page loads the toolbar's
-  reload button becomes a stop button, which sends `Stop` (`webContents.stop()`),
-  and a thin line over the top of the page grows with the progress.
-- `LoadFailed { url, code, name }` from `did-fail-load` for the main frame only,
-  leaving out `-3` (`ERR_ABORTED`, a load stopped or replaced) and certificate
-  errors, which have their own page (see [Keeping the reader safe](#keeping-the-reader-safe)).
-  The pane then shows its own error view in place of the page: what went wrong in
-  words for names that do not resolve, refused connections, timeouts and being
-  offline (`failure_words`), the engine's name and number, and a Try again button
-  that loads the failed address again. The address bar shows the failed address.
-  The view is drawn by the pane, not loaded into the page, so the page's history
-  and what agents read of it are the engine's own.
-- `Crashed { reason }` from `render-process-gone`, except a clean exit. The pane
-  shows a view that says the page stopped, with a Reload button; loading again
-  starts a new content process.
-- `Responsive { responsive }` from `unresponsive` and `responsive`. A bar over the
-  page says it is not responding and offers Reload.
+- `Loading { loading, progress }` when a navigation of the main frame starts
+  (progress 0.25), while the page loads (0.5) and when it stops (1). The engine
+  gives no measure of how far a load got, so `progress` is a guess from these
+  steps. While a page loads the toolbar's reload button becomes a stop button,
+  which sends `Stop` (`embed::stop_loading`), and a thin line over the top of the
+  page grows with the progress.
+- `LoadFailed { url, code, name }` for the main frame only, leaving out `-3`
+  (`ERR_ABORTED`, a load stopped or replaced) and certificate errors (`-200` to
+  `-299`), which have their own page (see
+  [Keeping the reader safe](#keeping-the-reader-safe)). The pane then shows its
+  own error view in place of the page: what went wrong in words for names that do
+  not resolve, refused connections, timeouts and being offline
+  (`failure_words`), the engine's name and number, and a Try again button that
+  loads the failed address again. The address bar shows the failed address. The
+  view is drawn by the pane, not loaded into the page, so the page's history and
+  what agents read of it are the engine's own.
+- `Crashed { reason }` when the process of the page ends, with the engine's name
+  for how. The pane shows a view that says the page stopped, with a Reload
+  button; loading again starts a new content process.
+- `Responsive { responsive }` when the page stops answering or answers again. A
+  bar over the page says it is not responding and offers Reload.
 
 The next load to start clears a failure, a crash and the bar. `pm_browser::Lifecycle`
 holds what was reported for each page; the window hands it to the tab as
@@ -1268,39 +1093,42 @@ sent to the page (`browser_keys.rs`).
 The find bar has a line for the text, the count (`2 of 7`, or `No results`) and
 previous, next and close buttons. In the line, Enter goes to the next match,
 Shift+Enter to the previous and Escape closes the bar and gives the page the
-keyboard back. It searches as the text is typed through Electron's
-`webContents.findInPage`; the helper reports each count as `Found`. The bar
+keyboard back. It searches as the text is typed through the engine's find
+(`embed::find`, in `Dispatcher::find`); the helper reports each count and the
+current match as `Found` (`PageView::on_find_result`). The bar
 keeps what was last typed, selected, when it is shown again. The pane does not
 send pointer input to the page under the bar.
 
-Zoom steps through Chromium's own stops (25% to 500%, `ZOOM_STEPS` in
-`page.js`). The helper reports the zoom as `Zoomed` after each change and after
-each navigation, since Chromium remembers zoom for each site. The toolbar shows
+Zoom steps through Chromium's own stops (25% to 500%, `STEPS` in `zoom.rs`). The
+helper reports the zoom as `Zoomed` after each change and after each change of
+address, since the engine remembers zoom for each site and the window puts back
+the reader's own. The toolbar shows
 the zoom while it is not 100%, and pressing it puts the zoom back.
 
 The menu over the page also opens the page in the system's browser, with the
 address the page really has, which is the local end of the SSH forward for a
 remote project, and asks before it clears cookies and site data. Clearing
-(`ClearData`) removes cookies, local storage, IndexedDB, service workers, cached
-files and HTTP authentication of the profile the page lives in, which every page
-of that profile shares (see [Private tabs and profiles](#private-tabs-and-profiles)),
-and then loads the page again.
+(`ClearData`) removes cookies and cached files and all storage of the page's
+origin (`Network.clearBrowserCookies`, `Network.clearBrowserCache` and
+`Storage.clearDataForOrigin`, in `tools::clear_data`), which pages of the same
+profile share (see [Private tabs and profiles](#private-tabs-and-profiles)), and
+then loads the page again.
 
 The wire carries them as `Find`, `StopFind`, `Zoom`, `HardReload` and
-`ClearData` requests and `Found` and `Zoomed` reports, all added to the end of
-`wire.rs` and mirrored in `types.js`.
+`ClearData` requests and `Found` and `Zoomed` reports, defined in
+`crates/pm-browser/src/wire.rs`.
 
 ## Around the page
 
 What a page reports beyond painting goes as `Chrome` events holding a
 `PageReport` (`crates/pm-browser/src/chrome.rs`), and what the reader does
-about it as `Chrome` requests holding a `PageAction`. Both were added at the end
-of `wire.rs` and are mirrored in `types.js`; the helper side is
-`helpers/electron-browser/src/chrome.js`, and the pane draws it in
+about it as `Chrome` requests holding a `PageAction`. The helper side is
+`PageView` in `crates/pm-browser-helper/src/page.rs` and the modules it calls
+(`dispatch.rs` carries out the actions), and the pane draws it in
 `crates/pm-components/src/browser_chrome.rs`.
 
-- **The menu of a right click.** The helper sends Electron's `context-menu`
-  parameters: the link and source addresses, whether it is a picture, the
+- **The menu of a right click.** The helper sends what the engine reports under
+  the pointer (`menu::shown`): the link and source addresses, whether it is a picture, the
   marked text, whether it is editable and what can be cut, copied and pasted,
   a misspelt word with its suggestions, and whether the page can go back and
   forward. The window opens the menu where the reader pressed: the
@@ -1309,37 +1137,37 @@ of `wire.rs` and are mirrored in `types.js`; the helper side is
   copy, paste and select all, back, forward and reload, find, print and open in
   the system's browser, Inspect (opens the developer tools at that element,
   `InspectAt`) and the rows that add the page to the prompt. Copying an address
-  puts it on the window's clipboard directly. A page that handles the right
+  puts it on the window's clipboard directly; Copy Image hands the picture to `wl-copy` or `xclip` when the machine has one (`menu::copy_image_at`). A page that handles the right
   click itself gets no menu. A tab with no page opens the usual menu at once.
-- **Full screen.** `enter-html-full-screen` hides the strip, the bar and the
+- **Full screen.** The engine's full-screen report (`on_fullscreen`) hides the strip, the bar and the
   developer tools so the page fills the pane, and makes the window fill the
   screen; Escape (`LeaveFullscreen`) or the page leaving it puts both back.
-- **Sound.** `audio-state-changed` puts a speaker on the tab's chip; pressing it
+- **Sound.** The engine's audio report (`on_audio`) puts a speaker on the tab's chip; pressing it
   mutes or unmutes the page (`Mute`).
-- **The link under the pointer.** `update-target-url` shows the address in a
+- **The link under the pointer.** `on_hovered_link` shows the address in a
   small box at the bottom left of the page.
-- **Tooltips.** The offscreen page draws no tooltips, so the preload watches
-  `mouseover` for an element with a `title` and, after 600 ms, tells the
-  helper (`pandemonium:tooltip`); a frame's point is moved by the frame's
-  offset in the top frame first. The pane draws the title in a box below the
-  pointer until the pointer leaves, a button or key is pressed or the page
-  scrolls.
-- **Printing.** `Print` makes a PDF with `printToPDF`, saves it in Downloads
+- **Tooltips.** A windowless page draws no tooltips, so the engine reports the
+  text of the one the page asks for (`on_tooltip`, empty text to hide it) with
+  the pointer's position. The pane draws the title in a box below the pointer
+  until the pointer leaves, a button or key is pressed or the page scrolls.
+- **Printing.** `Print` makes a PDF with `Page.printToPDF` (`printing.rs`), saves it in Downloads
   under a fresh name and opens it with the system's viewer; `Printed` says
   where, and the note above the page shows it.
 - **Saving the page.** Save Page As in the menu, or the shortcut key with S,
-  sends `SavePage`: the helper saves the page with `savePage` as a complete web
-  page, its document named from its title under a fresh name in Downloads and
-  the pictures, styles and scripts it uses in a folder beside it
-  (`savePage` in `src/safety.js`). It is reported as `Download` reports are, so
+  sends `SavePage`: the helper writes the page's current document as one HTML
+  file, named from its title under a fresh name in Downloads, with a `<base>` of
+  the page's address so that the pictures, styles and scripts it uses are still
+  found when the file is opened; they are not copied (`save_page` in
+  `downloads.rs`). It is reported as `Download` reports are, so
   it shows in the list of downloads, where it can be shown in its folder or
   opened. Sealed pages are not saved.
 - **Reader view.** When a page stops loading, and again 1.5 s later for pages
-  that build their article late, the helper runs the quick check of
-  `@mozilla/readability` (`isProbablyReaderable`) in a world of its own that
-  the page's scripts cannot reach, and reports `Readable` when the answer
-  changes; it reports it no longer once the page starts loading another
-  document (`src/reader.js`). While it is, the bar shows a book button. Pressing
+  that build their article late, the helper runs the quick check of the
+  readability algorithm (`isProbablyReaderable`) in a scripting world of its own,
+  `pm-reader`, that the page's scripts cannot reach, and reports `Readable` when
+  the answer changes; it reports it no longer once the page starts loading
+  another document (`crates/pm-browser-helper/src/reader.rs`). While it is, the
+  bar shows a book button. Pressing
   it sends `ReadArticle`; the helper runs the readability algorithm on a copy of
   the document and answers with `Article`: the title, byline, site, language,
   direction and the cleaned content as HTML, at most 240 KiB, or why there is
@@ -1350,13 +1178,14 @@ of `wire.rs` and are mirrored in `types.js`; the helper side is
   button, now pressed, goes back to the page, as do back, forward, reload, stop
   and the page going to another address. Keys, the pointer, copying and finding
   work in the article; actions about the page, such as saving it, go to the
-  page. The bundle carries the algorithm's files in the helper's
-  `node_modules/@mozilla/readability`.
+  page. The algorithm's files are embedded in the helper from
+  `assets/Readability.js` and `assets/Readability-readerable.js`, with their
+  licence beside them.
 
 ## Picking an element
 
 The Pick button of the pane turns on a mode in which a click on the page picks
-the element under the pointer instead of pressing it. The helper reads the
+the element under the pointer instead of pressing it. The helper (`pick.rs`, with the scripts `assets/pick.js` and `assets/component.js`) reads the
 element: its tag, attributes, text, path, box and a few computed styles, and,
 when the page is built with React, the component that rendered it with its
 properties. The window holds each pick as a chip above the prompt box
@@ -1382,7 +1211,7 @@ over the page (right click) lists them after Inspect:
   pixels, with a note when it was cut.
 - **Add Area Screenshot to Chat:** turns on a mode in which the reader drags a
   rectangle over the page; Escape ends it. The helper draws the rectangle in a
-  scripting world the page cannot see, takes the picture once it is gone, and
+  scripting world the page cannot see (`assets/area.js`), takes the picture once it is gone, and
   reports it. When the area is larger than 16 million CSS pixels, or its picture
   is over 3.5 MB even as JPEG, the area is skipped: the visible part and the
   whole page are attached instead, and the chip and the message say so.
@@ -1399,9 +1228,9 @@ The window asks the helper with `Capture { page, kind }` (`Screenshot`,
 `Captured { page, capture }`. A capture holds `kind`, `pictures` (`label` and the
 `path` of a file the helper saved), `lines`, `url`, `title`, `note` and `error`;
 an area mode that ended without a rectangle answers with no pictures and no
-error. The messages are in `crates/pm-browser/src/wire.rs` and
-`helpers/electron-browser/src/types.js`, appended to what was there, and
-`src/capture.js` of the helper takes the pictures with `Page.captureScreenshot`.
+error. The messages are in `crates/pm-browser/src/wire.rs`, and `capture.rs` of
+the helper takes the pictures with `Page.captureScreenshot`, as PNG or, when
+that is over 3.5 MB, as JPEG.
 The helper runs on the machine of the window, so the window moves each picture
 into the `pasted` folder of its data directory, which outlives the helper's
 folder, and attaches it as it attaches a pasted picture: the file is read when
@@ -1418,62 +1247,41 @@ and each line is cut to one line. The bubble of the sent message shows the
 captures as chips, finding the section by its first line as it does for
 elements and ignoring headings inside a fence.
 
-The helper is plain JavaScript typed with JSDoc. `tsconfig.json` in the helper's
-folder checks it in strict mode (`npx tsc -p tsconfig.json`), and CI runs the
-same check. The message shapes are defined once in `src/types.js`, mirroring
-`crates/pm-browser/src/wire.rs`.
+The helper is a Rust program, `crates/pm-browser-helper`, built on the
+`hermit-engine` crate of the hermit repository, a git dependency on its `main`
+branch that the workspace patches locally. `hermit-engine` embeds Chromium
+through the Chromium Embedded Framework (CEF). The message shapes are defined
+once in `crates/pm-browser/src/wire.rs` and `chrome.rs`, which the helper
+reads and writes.
+
+The first build downloads the CEF runtime, about 325 MB, into
+`~/.cache/hermit/cef` and needs CMake, Ninja
+and a C++ compiler.
 
 ## Running it from a checkout
 
-`make run` installs Electron into `helpers/electron-browser/node_modules` with
-`npm`, then starts the window on its own data folder with
-`PANDEMONIUM_BROWSER_HELPER` pointing at the helper. Turn the browser on in
-Settings and open it with the Open Browser command.
+`make run` builds the helper into `build/debug/pandemonium-browser`, then
+starts the window on its own data folder with `PANDEMONIUM_BROWSER_HELPER`
+pointing at it. Turn the browser on in Settings and open it with the Open
+Browser command.
 
-`make install` bundles the helper the way a release does and installs it beside
-the window in `~/.local/bin`.
+`make install` builds the window and the release helper, bundles the helper the
+way a release does (`scripts/bundle-browser.sh`), unpacks it into
+`~/.local/lib/pandemonium-browser` (`PANDEMONIUM_LIB_DIR` names another parent)
+and links it as `pandemonium-browser` beside the window in `~/.local/bin`, where
+the window looks first. Nothing is downloaded.
 
-## Testing the helper end to end
+Both targets build against the local hermit checkout through the git-ignored
+`.cargo/config.toml` patch described in `AGENTS.md`, so a pushed hermit is not
+needed.
 
-`make browser-e2e` runs the tests in `helpers/electron-browser/e2e` (`npm run
-e2e` there) against the real helper. `e2e/harness.js` starts it as
-`Engine::start` does: a loopback listener, a token in
-`PANDEMONIUM_BROWSER_TOKEN`, `--control`, `--surfaces` and `--profile` in a
-scratch folder under `~/.cache/scratch/pandemonium`, the token as the first
-line, then `Features` and `Ready`. The tests speak the line protocol to it and
-read the surface files as the window does. `e2e/fixtures.js` serves the pages
-from two local servers, one on `127.0.0.1` and one on `localhost`, so a frame of
-the second is cross-site and runs in a process of its own. The helper sees a
-home folder of its own, so downloads land in the scratch folder on Linux.
+## Testing the helper
 
-They cover painting at scales 1 and 2, resizing and rescaling, a page larger
-than the screen, clicks and typing in the top frame and in same-origin and
-cross-origin frames, a box laid over part of a cross-origin frame, before
-and after it moves, the delay of the last of a burst of 300 pointer moves,
-copy, cut, paste and undo, Control+/ and keys of other layouts, loading,
-`LoadFailed`, `History`, `Stop`, a killed renderer and its reload, popups,
-dialogs, the menu of a right click, downloads, find, zoom and an agent's
-screenshot. `e2e/scale.test.js` checks, at scale 2, the pixel ratio and layout
-width of the top frame and of a cross-origin frame, where presses land and the
-size of what is painted: at a reader's zoom of 500%, with an agent's viewport of
-its own pixel ratio, with a mobile one, which also has its cross-origin frame
-report its ratio, through a change of device and a reset, and in an adopted
-popup with each of them. With `PANDEMONIUM_E2E_SHOTS` set to a folder it also writes each picture
-it checks there as raw BGRA, named with its size, to look at. An agent's tool makes what the page does for the next five seconds
-count as the agent's (`GRACE` in `src/restriction.js`), so tests of the
-reader's own popups and dialogs wait that out (`Helper#readerTurn`).
-
-Without a display on Linux the target runs them under `xvfb-run` with a
-1024 by 768 screen and `XDG_SESSION_TYPE=x11`, so the launcher's
-`--ozone-platform-hint=auto` picks X11; Chromium's headless platform paints
-nothing useful. `PANDEMONIUM_E2E_ARGS` adds engine switches and
-`PANDEMONIUM_BROWSER_HELPER` names another helper to test. CI runs them on
-Linux and macOS.
-
-Known limit: a window that a page opens with `window.open` never paints. Electron
-45 gives it no offscreen view of its own size, so it lays out at 0 by 0; its
-address, title, `window.opener` and closing work. The test of its painting is
-marked to do.
+The helper's smoke tests live in `crates/pm-browser-helper/tests`. They start
+the real helper through `pm_browser::Engine` and need a display, so run them
+with `make test-browser`, which is `xvfb-run -a cargo test -p
+pm-browser-helper -p pm-browser`. Set `PANDEMONIUM_BROWSER_HELPER` to run them
+against a packed helper instead of the one the build made.
 
 ## Where the window finds the helper
 
@@ -1486,21 +1294,24 @@ same version number may be an older release.
 
 ## Releases
 
-`scripts/bundle-browser.sh <archive>` packs Electron and the helper's files for
+`scripts/bundle-browser.sh <archive>` packs the release build of the helper
+(from `build/release`, or `PANDEMONIUM_BROWSER_BUILD`) with the CEF runtime for
 the system it runs on and writes the archive's `.sha256`. Linux and Windows keep
-English as the only locale; macOS keeps Electron's app whole, since changing it
-would break its signature. The release workflow builds
+English as the only locale. The release workflow builds
 `pandemonium-browser-<os>-<arch>.tar.gz` for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
 `macos-aarch64` and `windows-x86_64` and attaches them with their checksums; the
 window downloads the one for its system from the release of its own version and
 checks the checksum. `PANDEMONIUM_BROWSER_URL` names a folder or address to use
-instead.
+instead. The Linux archive is about 370 MB, 1.5 GB unpacked, almost all of it
+`libcef.so`.
 
-The helper's packages other than Electron, such as the blocker of ads and
-trackers, go in `node_modules` beside its files.
+On Linux and Windows the archive holds the helper itself, named
+`pandemonium-browser`, with `libcef`, its resources and `locales/en-US.pak`
+beside it. On macOS it holds a `pandemonium-browser` launcher script beside
+`pandemonium-browser.app`, which carries the framework and the four subprocess
+bundles CEF starts, signed ad hoc.
 
-Linux and macOS start the helper through a `pandemonium-browser` launcher script
-beside an `electron` folder. On Windows the archive is Electron itself, with
-`electron.exe` renamed `pandemonium-browser.exe` and the helper in
-`resources/app`, which Electron runs without a launcher. The helper hides its
-Dock icon on macOS.
+What the helper does not do yet: it answers no `ScreenShare` question (a page
+that asks to share the screen is refused by the engine) and ignores
+`ChooseScreen`; a download is reported through the `Chrome` report `Download`
+and the `Download` event is never sent.

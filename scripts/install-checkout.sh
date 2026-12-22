@@ -6,6 +6,12 @@
 # so nothing else is installed.
 #
 #   scripts/install-checkout.sh [local|preview|server]
+#
+# The window and the browser helper are built from this checkout, with the CEF
+# runtime the helper's build provides. Where files go: `PANDEMONIUM_BIN_DIR`
+# (default `~/.local/bin`) for the programs, `PANDEMONIUM_LIB_DIR` (default
+# `~/.local/lib`) for the helper and its runtime, `XDG_DATA_HOME` for the
+# launcher and icons. Build output goes to `CARGO_TARGET_DIR`, default `build`.
 
 set -eu
 
@@ -13,6 +19,8 @@ BIN_DIR="${PANDEMONIUM_BIN_DIR:-$HOME/.local/bin}"
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 MAC_APPS_DIR="${PANDEMONIUM_APP_DIR:-$HOME/Applications}"
+TARGET_DIR="${CARGO_TARGET_DIR:-build}"
+export CARGO_TARGET_DIR="$TARGET_DIR"
 CHANNEL="local"
 NAME="pandemonium-local"
 TITLE="Pandemonium Local"
@@ -72,18 +80,20 @@ install_desktop_entry() {
 # Adds the app bundle.
 install_app_bundle() {
     mkdir -p "$MAC_APPS_DIR"
-    scripts/bundle-macos.sh target/release/pandemonium "$MAC_APPS_DIR/$TITLE.app" \
+    scripts/bundle-macos.sh "$TARGET_DIR/release/pandemonium" "$MAC_APPS_DIR/$TITLE.app" \
         "$TITLE" "io.github.joakimcarlsson.pandemonium.$CHANNEL"
     echo "installed $MAC_APPS_DIR/$TITLE.app"
 }
 
-# Installs the browser helper on Linux: the bundle the window would download goes to the lib folder, and a link named pandemonium-browser to its launcher goes beside the window, where the window looks for it.
+# Installs the browser helper on Linux, built from this checkout with its CEF runtime: the bundle the window would download goes to the lib folder, and a link named pandemonium-browser to its launcher goes beside the window, where the window looks for it. Exits with an error when it cannot be built or bundled.
 install_browser() {
     [ "$(uname -s)" = Linux ] || return 0
-    command -v npm >/dev/null 2>&1 || { echo "note: npm was not found, so the embedded browser was not installed"; return 0; }
+    lock_flag >/dev/null
+    cargo build --release -j 8 -p pm-browser-helper || fail "the embedded browser could not be built"
+    export PANDEMONIUM_BROWSER_BUILD="$PWD/$TARGET_DIR/release"
     lib="${PANDEMONIUM_LIB_DIR:-$HOME/.local/lib}/pandemonium-browser"
     archive="build/dist/pandemonium-browser-linux-x86_64.tar.gz"
-    scripts/bundle-browser.sh "$archive" || { echo "note: the embedded browser could not be bundled, so it was not installed"; return 0; }
+    scripts/bundle-browser.sh "$archive" || fail "the embedded browser could not be bundled"
     rm -rf "$lib"
     mkdir -p "$lib"
     tar -xzf "$archive" -C "$lib"
@@ -95,9 +105,10 @@ install_browser() {
 install_editor() {
     revision="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "building pandemonium $CHANNEL at $revision"
-    PANDEMONIUM_CHANNEL="$CHANNEL" cargo build --release $(lock_flag) -p pandemonium
+    lock_flag >/dev/null
+    PANDEMONIUM_CHANNEL="$CHANNEL" cargo build --release -j 8 -p pandemonium
     mkdir -p "$BIN_DIR"
-    install -m 0755 target/release/pandemonium "$BIN_DIR/$NAME"
+    install -m 0755 "$TARGET_DIR/release/pandemonium" "$BIN_DIR/$NAME"
     install_browser
     case "$(uname -s)" in
         Linux)
@@ -112,9 +123,9 @@ install_editor() {
 # Builds and installs the headless server alone.
 install_server() {
     echo "building pandemonium-server"
-    cargo build --release $(lock_flag) -p pm-server
+    cargo build --release -j 8 $(lock_flag) -p pm-server
     mkdir -p "$BIN_DIR"
-    install -m 0755 target/release/pandemonium-server "$BIN_DIR/pandemonium-server"
+    install -m 0755 "$TARGET_DIR/release/pandemonium-server" "$BIN_DIR/pandemonium-server"
     echo "installed $("$BIN_DIR/pandemonium-server" --version) to $BIN_DIR/pandemonium-server"
 }
 

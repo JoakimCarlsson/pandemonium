@@ -154,7 +154,7 @@ impl Offer {
         match self {
             Self::Nothing => PREVIEW_NEEDS_BROWSER.to_owned(),
             Self::Install => {
-                format!("{INSTALL_LABEL} · downloads the embedded browser, about 120 MB")
+                format!("{INSTALL_LABEL} · downloads the embedded browser, about 400 MB")
             }
             Self::TurnOn => {
                 format!("{TURN_ON_LABEL} · the same as the switch in Settings under Browser")
@@ -162,7 +162,7 @@ impl Offer {
             Self::Downloading(note) => note.clone(),
             Self::Failed(reason) => format!("{reason} · press to download again"),
             Self::Update(None) => format!(
-                "{UPDATE_LABEL} · the installed browser cannot render pages sealed from the network; downloads it again, about 120 MB"
+                "{UPDATE_LABEL} · the installed browser cannot render pages sealed from the network; downloads it again, about 400 MB"
             ),
             Self::Update(Some(reason)) => format!("{reason} · press to download again"),
         }

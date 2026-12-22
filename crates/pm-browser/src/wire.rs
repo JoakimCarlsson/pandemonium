@@ -17,6 +17,9 @@ pub const PASSWORDS: &str = "passwords";
 /// The feature a helper announces in [`Event::Features`] when it opens a page in the profile `partition` of [`Request::Open`] names; a helper that does not announce it opens every page in its one shared profile.
 pub const PARTITIONS: &str = "partitions";
 
+/// The session the window itself calls tools as, to list and run recipes for the reader; the helper answers it with the bare result, without the markers that fence page content for agents.
+pub const WINDOW_SESSION: &str = "recipes";
+
 /// What running a tool came to.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]

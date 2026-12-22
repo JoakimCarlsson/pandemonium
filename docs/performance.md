@@ -461,8 +461,7 @@ A page's paint used to be turned from BGRA to RGBA by a JavaScript loop over
 every pixel, written whole into its shared file, copied out by the window into
 a new buffer and copied again for the renderer. The helper now writes the
 engine's bytes as they are and only the rows that changed (see
-[browser.md](browser.md)). On one 1080p paint, measured by the last test of
-`helpers/electron-browser/test/surface.test.js` with `npm test`, the helper's
+[browser.md](browser.md)). On one 1080p paint, measured by a surface test of the old helper, the helper's
 side went from about 4.2 ms (swizzle and whole write) to about 0.7 ms for a
 whole repaint and under 0.05 ms for a blinking caret.
 
@@ -498,17 +497,16 @@ picture; with only the changed rectangle copied it costs little.
 
 ### Shared GPU textures
 
-Electron 45 can paint offscreen into a GPU texture instead of a bitmap
-(`webPreferences.offscreen.useSharedTexture`, the `paint` event's
-`texture.textureInfo.handle`). It is not used, for these reasons:
+The engine can paint offscreen into a GPU texture instead of a bitmap (CEF's
+accelerated paint, which hands over a native texture handle). It is not used,
+for these reasons:
 
 - The handle is local to the helper. On Linux it is a set of dmabuf file
   descriptors (`nativePixmap.planes[].fd`), which reach another process only
   over a Unix socket with `SCM_RIGHTS` or with `pidfd_getfd`; the window talks
   to the helper over loopback TCP, on every system alike. On macOS it is an
-  `IOSurfaceRef` that Electron documents as not global, which reaches another
-  process only through a Mach port, which Node cannot send without a native
-  module of our own. On Windows it is an NT handle to be duplicated into the
+  `IOSurfaceRef` that is not global, which reaches another
+  process only through a Mach port, which the helper does not send. On Windows it is an NT handle to be duplicated into the
   window's process.
 - wgpu has no portable way to import such memory. It needs unsafe backend code
   per platform: Vulkan with `VK_EXT_external_memory_dma_buf` and DRM format

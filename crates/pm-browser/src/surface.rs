@@ -79,6 +79,26 @@ impl SurfaceWriter {
         self.map[HEADER..HEADER + self.pixels].copy_from_slice(&bgra[..self.pixels]);
         sequence.store(before + 2, Ordering::Release);
     }
+
+    /// Writes only the rows `top..bottom` of `bgra`, a picture of rows `row_bytes` bytes long and as long as the
+    /// surface, as one fill that counts like [`SurfaceWriter::write`]; the other rows of the file stay as they were.
+    /// Nothing is written when `bgra` is shorter than the surface, and rows past the picture are left out.
+    pub fn write_rows(&mut self, bgra: &[u8], row_bytes: usize, top: usize, bottom: usize) {
+        if bgra.len() < self.pixels {
+            return;
+        }
+        let start = top.saturating_mul(row_bytes).min(self.pixels);
+        let end = bottom.saturating_mul(row_bytes).min(self.pixels);
+        let base = self.map.as_mut_ptr();
+        let sequence = counter(base);
+        let before = sequence.load(Ordering::Relaxed);
+        sequence.store(before + 1, Ordering::Relaxed);
+        fence(Ordering::Release);
+        if start < end {
+            self.map[HEADER + start..HEADER + end].copy_from_slice(&bgra[start..end]);
+        }
+        sequence.store(before + 2, Ordering::Release);
+    }
 }
 
 /// A file the window reads the pictures of a page from.
@@ -243,6 +263,23 @@ mod tests {
         let expected: Vec<u8> = (1..=24)
             .map(|byte| if byte > 16 { byte } else { 0 })
             .collect();
+        assert_eq!(out, expected);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Writing rows leaves the rest of the file as it was and counts one fill.
+    #[test]
+    fn rows_written_leave_the_others() {
+        let folder = scratch("rows");
+        let path = folder.join("page.rgba");
+        let mut writer = SurfaceWriter::create(&path, 2, 3).expect("create");
+        let reader = SurfaceReader::open(&path, 2, 3).expect("open");
+        writer.write(&[1; 24]);
+        writer.write_rows(&[9; 24], 8, 1, 2);
+        let mut out = vec![0; reader.len()];
+        assert!(reader.read_into(&mut out));
+        let mut expected = vec![1; 24];
+        expected[8..16].fill(9);
         assert_eq!(out, expected);
         let _ = std::fs::remove_dir_all(folder);
     }

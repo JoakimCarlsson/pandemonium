@@ -496,7 +496,7 @@ impl Setting {
             ),
             Self::EmbeddedBrowser => (
                 "Embedded browser",
-                "Show web pages, such as a dev server, in a pane beside the work. Turning it on downloads the browser once, about 120 MB.",
+                "Show web pages, such as a dev server, in a pane beside the work. Turning it on downloads the browser once, about 400 MB.",
             ),
             Self::OpenDevServers => (
                 "Open dev servers in the browser",
