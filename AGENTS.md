@@ -88,7 +88,8 @@ checkout. To release pandemonium with unreleased oh-my-crab work:
 `scripts/release.sh` stops when the crates name different tags, when the tag
 is not published on GitHub, or when any `omc-*` entry in `Cargo.lock` does not
 come from that tag, which catches a local override and a stale lock. It checks
-rustle's tag and its `rustle*` entries the same way.
+rustle's tag and its `rustle*` entries the same way, and hermit's tag and its
+`hermit-*` entries.
 
 ## Building against a local rustle
 
@@ -131,9 +132,9 @@ rasterised here.
 
 ## Building against a local hermit
 
-`pm-browser-helper` depends on `hermit-engine` and `hermit-agent` by git
-branch. To build against the hermit checkout instead, the same git-ignored
-`.cargo/config.toml` points both crates at it:
+`pm-browser-helper` depends on `hermit-engine` and `hermit-agent` by git tag,
+as the crates above depend on oh-my-crab. To build against the hermit checkout
+instead, the same git-ignored `.cargo/config.toml` points both crates at it:
 
 ```toml
 [patch."https://github.com/JoakimCarlsson/hermit"]
@@ -142,7 +143,10 @@ hermit-engine = { path = "../../assisant/hermit/crates/hermit-engine" }
 ```
 
 The rules for `Cargo.lock` and for releasing are the ones above: never commit
-its local-path lines, and turn the override off before a release.
+its local-path lines, and to release pandemonium with unreleased hermit work,
+release hermit with a new tag first, turn the override off, change `tag` in
+`crates/pm-browser-helper/Cargo.toml`, and build once so `Cargo.lock` follows
+the new tag.
 
 ## Verification
 

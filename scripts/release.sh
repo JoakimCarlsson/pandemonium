@@ -53,6 +53,7 @@ bump_version() {
 
 CRAB_REPO="https://github.com/JoakimCarlsson/oh-my-crab"
 RUSTLE_REPO="https://github.com/JoakimCarlsson/rustle"
+HERMIT_REPO="https://github.com/JoakimCarlsson/hermit"
 
 # Prints the tag of a repository the crates depend on, and exits unless every
 # crate names the same one.
@@ -110,6 +111,13 @@ check_rustle() {
     check_dependency_lock "$RUSTLE_REPO" rustle '^rustle(-|$)' "$rustle_version" "$rustle_revision"
 }
 
+# Exits unless the release builds against a published hermit tag.
+check_hermit() {
+    hermit_version="$(dependency_tag "$HERMIT_REPO" hermit)"
+    hermit_revision="$(dependency_commit "$HERMIT_REPO" hermit "$hermit_version")"
+    check_dependency_lock "$HERMIT_REPO" hermit '^hermit(-|$)' "$hermit_version" "$hermit_revision"
+}
+
 # Bumps, verifies, commits, tags and pushes the release.
 main() {
     [ $# -eq 1 ] || fail "usage: $0 <version>"
@@ -125,10 +133,12 @@ main() {
 
     check_crab
     check_rustle
+    check_hermit
     bump_version "$version"
     check_crab
     check_rustle
-    echo "building against oh-my-crab $crab_version and rustle $rustle_version"
+    check_hermit
+    echo "building against oh-my-crab $crab_version, rustle $rustle_version and hermit $hermit_version"
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
     git commit --quiet -am "Release $tag"

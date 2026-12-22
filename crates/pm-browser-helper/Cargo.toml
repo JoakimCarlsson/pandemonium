@@ -13,8 +13,8 @@ path = "src/main.rs"
 aes-gcm = "0.11.1"
 base64 = "0.23.1"
 getrandom = "0.4.4"
-hermit-agent = { git = "https://github.com/JoakimCarlsson/hermit", branch = "main", version = "0.1.0" }
-hermit-engine = { git = "https://github.com/JoakimCarlsson/hermit", branch = "main", version = "0.1.0" }
+hermit-agent = { git = "https://github.com/JoakimCarlsson/hermit", tag = "0.1.0", version = "0.1.0" }
+hermit-engine = { git = "https://github.com/JoakimCarlsson/hermit", tag = "0.1.0", version = "0.1.0" }
 keyring = "4.2.0"
 pm-browser = { version = "0.15.0-rc.10", path = "../pm-browser" }
 png = "0.18.1"
