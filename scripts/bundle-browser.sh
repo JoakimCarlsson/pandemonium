@@ -109,7 +109,9 @@ root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 built="${PANDEMONIUM_BROWSER_BUILD:-$root/build/release}"
 runtime="${PANDEMONIUM_BROWSER_RUNTIME:-$built}"
 
-out="$(mktemp -d "${TMPDIR:-$HOME/.cache}/pandemonium-bundle.XXXXXX")"
+scratch="${TMPDIR:-$HOME/.cache}"
+mkdir -p "$scratch"
+out="$(mktemp -d "$scratch/pandemonium-bundle.XXXXXX")"
 trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/stage"
 
