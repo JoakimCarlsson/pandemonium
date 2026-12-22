@@ -4438,7 +4438,7 @@ dependencies = [
 
 [[package]]
 name = "pandemonium"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "image",
  "latex-rust",
@@ -4658,7 +4658,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "pm-agent-library"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "omc-context",
  "serde",
@@ -4666,7 +4666,7 @@ dependencies = [
 
 [[package]]
 name = "pm-browser"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "flate2",
  "getrandom 0.4.4",
@@ -4682,7 +4682,7 @@ dependencies = [
 
 [[package]]
 name = "pm-browser-helper"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -4703,14 +4703,14 @@ dependencies = [
 
 [[package]]
 name = "pm-buffer"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "pm-client"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "mio",
  "pm-harness",
@@ -4723,7 +4723,7 @@ dependencies = [
 
 [[package]]
 name = "pm-components"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "chrono",
  "pm-buffer",
@@ -4745,7 +4745,7 @@ dependencies = [
 
 [[package]]
 name = "pm-config"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-protocol",
  "pm-store",
@@ -4755,7 +4755,7 @@ dependencies = [
 
 [[package]]
 name = "pm-dap"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-tools",
  "serde",
@@ -4764,7 +4764,7 @@ dependencies = [
 
 [[package]]
 name = "pm-editor"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-buffer",
  "pm-lsp",
@@ -4780,7 +4780,7 @@ dependencies = [
 
 [[package]]
 name = "pm-git"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-tools",
  "reflink-copy",
@@ -4791,7 +4791,7 @@ dependencies = [
 
 [[package]]
 name = "pm-harness"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "omc-session",
  "omc-wire",
@@ -4808,7 +4808,7 @@ dependencies = [
 
 [[package]]
 name = "pm-lsp"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "flate2",
  "pm-buffer",
@@ -4827,14 +4827,14 @@ dependencies = [
 
 [[package]]
 name = "pm-markdown"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pulldown-cmark",
 ]
 
 [[package]]
 name = "pm-mcp"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-tools",
  "serde_json",
@@ -4843,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "pm-pages"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-components",
  "pm-config",
@@ -4859,7 +4859,7 @@ dependencies = [
 
 [[package]]
 name = "pm-plugin"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-lsp",
  "pm-plugin-api",
@@ -4876,7 +4876,7 @@ dependencies = [
 
 [[package]]
 name = "pm-plugin-api"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "serde",
  "serde_json",
@@ -4884,14 +4884,14 @@ dependencies = [
 
 [[package]]
 name = "pm-policy"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "pm-protocol"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "base64 0.23.1",
  "pm-agent-library",
@@ -4908,11 +4908,11 @@ dependencies = [
 
 [[package]]
 name = "pm-review"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 
 [[package]]
 name = "pm-server"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
@@ -4948,11 +4948,11 @@ dependencies = [
 
 [[package]]
 name = "pm-session"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 
 [[package]]
 name = "pm-ssh"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-protocol",
  "pm-store",
@@ -4962,14 +4962,14 @@ dependencies = [
 
 [[package]]
 name = "pm-store"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "pm-task"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "serde",
  "serde_json",
@@ -4978,7 +4978,7 @@ dependencies = [
 
 [[package]]
 name = "pm-terminal"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-buffer",
  "vte",
@@ -4986,11 +4986,11 @@ dependencies = [
 
 [[package]]
 name = "pm-tools"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 
 [[package]]
 name = "pm-transport"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-protocol",
  "pm-store",
@@ -5000,7 +5000,7 @@ dependencies = [
 
 [[package]]
 name = "pm-treesitter"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-buffer",
  "regex",
@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "pm-update"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "flate2",
  "pm-store",
@@ -5021,7 +5021,7 @@ dependencies = [
 
 [[package]]
 name = "pm-vim"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "regex",
  "ropey",
@@ -5029,7 +5029,7 @@ dependencies = [
 
 [[package]]
 name = "pm-wasm"
-version = "0.15.0-rc.10"
+version = "0.15.0-rc.11"
 dependencies = [
  "pm-plugin-api",
  "serde_json",
