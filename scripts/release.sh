@@ -115,7 +115,7 @@ check_rustle() {
 check_hermit() {
     hermit_version="$(dependency_tag "$HERMIT_REPO" hermit)"
     hermit_revision="$(dependency_commit "$HERMIT_REPO" hermit "$hermit_version")"
-    check_dependency_lock "$HERMIT_REPO" hermit '^hermit(-|$)' "$hermit_version" "$hermit_revision"
+    check_dependency_lock "$HERMIT_REPO" hermit '^hermit-(agent|engine)$' "$hermit_version" "$hermit_revision"
 }
 
 # Bumps, verifies, commits, tags and pushes the release.
