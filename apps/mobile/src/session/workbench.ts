@@ -13,7 +13,7 @@ export interface Snapshot {
 }
 
 /** How long events are gathered before the screens are told, in milliseconds. */
-const GATHER = 32;
+const GATHER = 50;
 
 /** What the app holds of one server: its sessions, and the conversations that were opened. */
 export class Workbench {
