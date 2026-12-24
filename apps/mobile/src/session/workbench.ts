@@ -1,19 +1,40 @@
 import type { Server } from '../wire/address.ts';
 import { Client, type Connection } from '../wire/client.ts';
-import type { AgentEvent, ServerMessage, SessionInfo } from '../wire/types.ts';
+import type { AgentEvent, Choice, ServerMessage, SessionInfo } from '../wire/types.ts';
 import { Hearing, type Conversation } from './conversation.ts';
+import { titleOf } from './listing.ts';
 
 /** What the screens draw. Values are replaced, never changed in place. */
 export interface Snapshot {
   connection: Connection;
   /** The sessions that are not closed, or `null` until the server listed them. */
   sessions: SessionInfo[] | null;
+  /** The folders of the projects on the computer. */
+  projects: string[];
+  /** The agents sessions were started with, closed ones included, the one used last first. */
+  agents: string[];
+  /** What the reader chose for each agent's settings on the computer. */
+  choices: Choice[];
   /** The conversations of the sessions that were opened, by number. */
   conversations: Record<number, Conversation>;
 }
 
 /** How long events are gathered before the screens are told, in milliseconds. */
 const GATHER = 50;
+
+/** How long a session may take to start, in milliseconds: its worktree is made first, with the ignored files copied into it. */
+const START = 600_000;
+
+/** What a session is started with. */
+export interface Start {
+  /** The folder of its project, or `null` for a chat. */
+  project: string | null;
+  agent: string;
+  /** The branch its own worktree is made from, or `null` to work in the project's folder. */
+  base: string | null;
+  /** The first prompt. */
+  text: string;
+}
 
 /** What the app holds of one server: its sessions, and the conversations that were opened. */
 export class Workbench {
@@ -22,6 +43,9 @@ export class Workbench {
   private snapshot: Snapshot = {
     connection: { state: 'connecting' },
     sessions: null,
+    projects: [],
+    agents: [],
+    choices: [],
     conversations: {},
   };
   private readonly listeners = new Set<() => void>();
@@ -76,13 +100,67 @@ export class Workbench {
   }
 
   /**
-   * Asks the server for its sessions again.
+   * Asks the server for its sessions and projects again.
    *
    * @throws When the server cannot be asked.
    */
   async refresh(): Promise<void> {
-    const { sessions } = await this.client.request({ request: 'sessions' });
-    this.change({ sessions: sessions.filter((info) => !info.closed) });
+    const [{ sessions }, { paths }, { choices }] = await Promise.all([
+      this.client.request({ request: 'sessions' }),
+      this.client.request({ request: 'projects' }),
+      this.client.request({ request: 'choices' }),
+    ]);
+    const latest = [...sessions].sort((one, other) => other.updated - one.updated);
+    this.change({
+      sessions: sessions.filter((info) => !info.closed),
+      projects: paths,
+      agents: [...new Set([...latest.map(({ agent }) => agent), ...choices.map(([id]) => id)])],
+      choices,
+    });
+  }
+
+  /**
+   * Starts a session with the settings the reader last chose for its agent.
+   *
+   * @param start - What to start it with.
+   * @returns The session's number.
+   * @throws When the server cannot be asked or could not start it.
+   */
+  async start({ project, agent, base, text }: Start): Promise<number> {
+    const { session } = await this.client.request(
+      {
+        request: 'start_session',
+        agent,
+        repository: project ?? '',
+        directory: project ?? '',
+        title: titleOf(text),
+        base,
+        settings: this.snapshot.choices
+          .filter(([id]) => id === agent)
+          .map(([, setting, value]) => [setting, value]),
+        text,
+        attachments: [],
+        scratch: project === null,
+      },
+      START,
+    );
+    await this.refresh().catch(() => undefined);
+    return session;
+  }
+
+  /**
+   * Adds a project on the computer, unless it is there already.
+   *
+   * @param path - Its folder.
+   * @throws When the server cannot be asked or could not keep it.
+   */
+  async addProject(path: string): Promise<void> {
+    const { paths } = await this.client.request({ request: 'projects' });
+    const projects = paths.includes(path) ? paths : [...paths, path];
+    if (projects !== paths) {
+      await this.client.request({ request: 'save_projects', paths: projects });
+    }
+    this.change({ projects });
   }
 
   /**
@@ -138,6 +216,9 @@ export class Workbench {
       case 'session_deleted':
         this.change({ sessions: sessions.filter((info) => info.session !== message.session) });
         break;
+      case 'projects_changed':
+        this.change({ projects: message.paths });
+        break;
       case 'session_stands':
         this.stands(message);
         break;
@@ -177,13 +258,15 @@ export class Workbench {
     }
   }
 
-  /** Takes the gathered events into their conversations. */
+  /** Takes the gathered events into their conversations. A session started here is heard from its first event without being opened. */
   private flush(): void {
     clearTimeout(this.gathering);
     this.gathering = undefined;
     const heard = [...this.gathered.keys()];
     for (const [session, events] of this.gathered) {
-      this.hearings.get(session)?.hear(events);
+      const hearing = this.hearings.get(session) ?? new Hearing();
+      this.hearings.set(session, hearing);
+      hearing.hear(events);
     }
     this.gathered.clear();
     if (heard.length > 0) {

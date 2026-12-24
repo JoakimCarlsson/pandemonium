@@ -1,4 +1,4 @@
-import { router, Stack, usePathname } from 'expo-router';
+import { router, Stack, usePathname, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,16 +8,12 @@ import { PANE, useWide } from '../layout.ts';
 import { ServerProvider, useServer } from '../session/ServerProvider.tsx';
 import { useTheme } from '../theme.ts';
 
-/** Shows `session` in place of what is shown beside the list at `path`, so that going back always leads to the list. */
-function show(session: number, path: string) {
-  if (path.startsWith('/session/')) {
-    router.replace(`/session/${session}`);
-    return;
-  }
+/** Shows `href` in place of what is shown beside the list, so that going back always leads to the list. */
+function show(href: Href) {
   if (router.canDismiss()) {
     router.dismissAll();
   }
-  router.push(`/session/${session}`);
+  router.push(href);
 }
 
 /** The screens, with the sessions beside them where there is room. */
@@ -28,7 +24,7 @@ function Panes() {
   const path = usePathname();
   const { server } = useServer();
   const open = /^\/(?:session|changes)\/(\d+)/.exec(path);
-  const beside = wide && !!server && (open !== null || path === '/');
+  const beside = wide && !!server && (open !== null || ['/', '/new', '/add'].includes(path));
   return (
     <View
       style={{
@@ -48,10 +44,7 @@ function Panes() {
             borderRightColor: theme.border,
           }}
         >
-          <SessionList
-            selected={open ? Number(open[1]) : null}
-            onOpen={(session) => show(session, path)}
-          />
+          <SessionList selected={open ? Number(open[1]) : null} go={show} />
         </View>
       ) : null}
       <View style={{ flex: 1 }}>
@@ -70,6 +63,8 @@ function Panes() {
           <Stack.Screen name="connect" options={{ title: '' }} />
           <Stack.Screen name="scan" options={{ title: 'Scan code' }} />
           <Stack.Screen name="pair" options={{ title: '' }} />
+          <Stack.Screen name="new" options={{ title: 'New session' }} />
+          <Stack.Screen name="add" options={{ title: 'Add a project' }} />
           <Stack.Screen
             name="session/[session]"
             options={{ title: '', headerBackVisible: !beside }}

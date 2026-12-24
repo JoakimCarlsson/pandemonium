@@ -105,6 +105,9 @@ export function useServer(): Chosen {
 const NOTHING: Snapshot = {
   connection: { state: 'connecting' },
   sessions: null,
+  projects: [],
+  agents: [],
+  choices: [],
   conversations: {},
 };
 

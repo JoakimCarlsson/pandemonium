@@ -151,6 +151,9 @@ export interface Change {
   lazy?: boolean;
 }
 
+/** What the reader chose for a setting of an agent on the computer. */
+export type Choice = [agent: string, setting: string, value: string];
+
 /** What the app asks of the server. */
 export type Request =
   | { request: 'sessions' }
@@ -162,7 +165,26 @@ export type Request =
   | { request: 'answer'; session: number; ticket: number; replies: Reply[] | null }
   | { request: 'trust'; session: number; ticket: number; verdict: Verdict }
   | { request: 'inspect'; directory: string; base: string | null }
-  | { request: 'diffs'; directory: string; paths: string[] };
+  | { request: 'diffs'; directory: string; paths: string[] }
+  | { request: 'projects' }
+  | { request: 'save_projects'; paths: string[] }
+  | { request: 'choices' }
+  | { request: 'folders'; path: string }
+  | { request: 'branches'; directory: string }
+  | {
+      request: 'start_session';
+      agent: string;
+      repository: string;
+      directory: string;
+      title: string;
+      /** The branch a worktree of its own is made from, or `null` to work in `directory`. */
+      base: string | null;
+      settings: [setting: string, value: string][];
+      text: string;
+      attachments: [];
+      /** Whether it is a chat, which belongs to no project. */
+      scratch: boolean;
+    };
 
 /** What the server answers, by the name of the answer. */
 export interface Responses {
@@ -176,6 +198,11 @@ export interface Responses {
     head?: string | null;
   };
   diffs: { files: { path: string; diff: string }[] };
+  projects: { paths: string[] };
+  choices: { choices: Choice[] };
+  folders: { path: string; names: string[] };
+  branches: { names: string[] };
+  started: { session: number };
 }
 
 /** An answer of the server, tagged with its name. */
@@ -195,6 +222,12 @@ export interface Answers {
   trust: 'done';
   inspect: 'inspected';
   diffs: 'diffs';
+  projects: 'projects';
+  save_projects: 'done';
+  choices: 'choices';
+  folders: 'folders';
+  branches: 'branches';
+  start_session: 'started';
 }
 
 /** A message from the server; one of another type is ignored. */
@@ -207,6 +240,7 @@ export type ServerMessage =
   | { type: 'session_added'; info: SessionInfo }
   | { type: 'session_closed'; session: number }
   | { type: 'session_deleted'; session: number }
+  | { type: 'projects_changed'; paths: string[] }
   | {
       type: 'session_stands';
       session: number;

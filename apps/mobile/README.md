@@ -22,6 +22,9 @@ port through. The connection is not encrypted by itself, so pair only on a
 network you trust. A paired phone can run commands on the computer through its
 agents.
 
+The app shows the projects and sessions of the Pandemonium whose code was
+scanned. Installs beside each other, such as a preview, keep their own.
+
 **Type an address instead** connects to a server started by hand with
 `pandemonium-server --listen ADDRESS --token TOKEN`, or to one behind an
 `https://` address.
@@ -62,4 +65,5 @@ it with `pm-protocol`.
 ## Not built yet
 
 Notifications while the app is closed, an encrypted relay for when the phone
-cannot reach the computer, starting sessions, and merging.
+cannot reach the computer, picking a model or another branch for a new session,
+and merging.

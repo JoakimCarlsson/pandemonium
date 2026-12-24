@@ -112,6 +112,56 @@ export function RoundButton({
 }
 
 /**
+ * One choice out of a few, each a pill of its own.
+ *
+ * @param props - What is chosen between, the choices with their labels, the one
+ * chosen and what choosing another does.
+ * @returns The choices, on as many lines as they need.
+ */
+export function Choices<Value extends string>({
+  label,
+  options,
+  chosen,
+  onChoose,
+}: {
+  label: string;
+  options: readonly { value: Value; label: string }[];
+  chosen: Value | null;
+  onChoose: (value: Value) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ gap: 8 }}>
+      <Text style={{ color: theme.muted, fontSize: 14, fontWeight: '600' }}>{label}</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {options.map((option) => {
+          const checked = option.value === chosen;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked }}
+              onPress={() => onChoose(option.value)}
+              style={{
+                minHeight: 44,
+                justifyContent: 'center',
+                paddingHorizontal: 16,
+                borderRadius: 22,
+                backgroundColor: checked ? theme.accent : theme.raised,
+              }}
+            >
+              <Text style={{ color: checked ? theme.onAccent : theme.text, fontSize: 15 }}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/**
  * A field to type in, in the app's colours.
  *
  * @param props - The properties of the field.

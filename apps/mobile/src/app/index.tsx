@@ -23,6 +23,6 @@ export default function Sessions() {
   return wide ? (
     <Empty text="Pick a session to read it here." />
   ) : (
-    <SessionList onOpen={(session) => router.push(`/session/${session}`)} />
+    <SessionList go={(href) => router.push(href)} />
   );
 }
