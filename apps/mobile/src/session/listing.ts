@@ -1,51 +1,48 @@
-import type { SessionInfo } from '../wire/types.ts';
-
-/** What the list calls the sessions that belong to no project. */
-export const CHATS = 'Chats';
+import type { SessionInfo, Standing } from '../wire/types.ts';
 
 /** Sessions listed together. */
 export interface Group {
   key: string;
   title: string;
-  /** Where a session started from the group works: a project's folder, `null` for a chat, or `undefined` when none is started from it. */
-  start: string | null | undefined;
+  /** The folder of the workspace, or `null` for the chats. */
+  project: string | null;
   data: SessionInfo[];
 }
 
 /** The most characters a title made from a prompt has. */
 const TITLE = 40;
 
+/** How soon a standing needs the reader, the soonest first. */
+const URGENCY: Record<Standing, number> = { waiting: 0, working: 1, idle: 2 };
+
+/** The place of `info` among sessions by how it stands. */
+function urgency(info: SessionInfo): number {
+  return URGENCY[info.standing ?? 'idle'];
+}
+
 /**
- * Groups sessions by their project, after those of any project that wait for
- * the reader. In each group the ones at work come first, then the latest changed.
+ * Groups sessions by their workspace. In each group those that wait for the
+ * reader come first, then the ones at work, then the latest changed.
  *
  * @param sessions - The sessions to list.
- * @param projects - The folders of the projects, which are listed with or without sessions.
- * @returns The groups: the waiting ones when there are any, every project, then the chats.
+ * @param projects - The folders of the workspaces, which are listed with or without sessions.
+ * @returns The groups: the chats when there are any, then every workspace.
  */
 export function grouped(sessions: readonly SessionInfo[], projects: readonly string[]): Group[] {
-  const latest = [...sessions].sort(
-    (one, other) =>
-      Number(other.standing === 'working') - Number(one.standing === 'working') ||
-      other.updated - one.updated,
+  const sorted = [...sessions].sort(
+    (one, other) => urgency(one) - urgency(other) || other.updated - one.updated,
   );
-  const waiting = latest.filter(({ standing }) => standing === 'waiting');
-  const others = latest.filter(({ standing }) => standing !== 'waiting');
-  const worked = others.filter(({ chat }) => !chat).map(({ repository }) => repository);
-  const groups: Group[] = [...new Set([...projects, ...worked])].map((project) => ({
+  const chats = sorted.filter(({ chat }) => chat);
+  const others = sorted.filter(({ chat }) => !chat);
+  const folders = new Set([...projects, ...others.map(({ repository }) => repository)]);
+  const groups: Group[] = [...folders].map((project) => ({
     key: `project:${project}`,
     title: nameOf(project),
-    start: project,
-    data: others.filter((info) => !info.chat && info.repository === project),
+    project,
+    data: others.filter(({ repository }) => repository === project),
   }));
-  groups.push({
-    key: 'chats',
-    title: CHATS,
-    start: null,
-    data: others.filter(({ chat }) => chat),
-  });
-  return waiting.length > 0
-    ? [{ key: 'waiting', title: 'Waiting for you', start: undefined, data: waiting }, ...groups]
+  return chats.length > 0
+    ? [{ key: 'chats', title: 'Chats', project: null, data: chats }, ...groups]
     : groups;
 }
 
@@ -67,19 +64,6 @@ export function nameOf(path: string): string {
  */
 export function projectOf(info: SessionInfo): string {
   return info.chat ? 'Chat' : nameOf(info.repository);
-}
-
-/**
- * What an agent is called.
- *
- * @param id - What the server keeps it under, such as `claude-code`.
- * @returns Its name, such as `Claude Code`.
- */
-export function agentName(id: string): string {
-  return id
-    .split('-')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
 }
 
 /**
@@ -124,20 +108,20 @@ export function inside(path: string, name: string): string {
 }
 
 /**
- * How long ago something was, in few characters.
+ * How long ago something was, in a few words.
  *
  * @param then - When it was, in milliseconds since the epoch.
  * @param now - The time now, in the same terms.
- * @returns Such as `now`, `5m`, `3h` or `2d`.
+ * @returns Such as `just now`, `5m ago`, `3h ago` or `2d ago`.
  */
 export function ago(then: number, now: number): string {
   const minutes = Math.floor((now - then) / 60_000);
   if (minutes < 1) {
-    return 'now';
+    return 'just now';
   }
   if (minutes < 60) {
-    return `${minutes}m`;
+    return `${minutes}m ago`;
   }
   const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 }

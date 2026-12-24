@@ -64,7 +64,7 @@ function Panes() {
           <Stack.Screen name="scan" options={{ title: 'Scan code' }} />
           <Stack.Screen name="pair" options={{ title: '' }} />
           <Stack.Screen name="new" options={{ title: 'New session' }} />
-          <Stack.Screen name="add" options={{ title: 'Add a project' }} />
+          <Stack.Screen name="add" options={{ title: 'New workspace' }} />
           <Stack.Screen
             name="session/[session]"
             options={{ title: '', headerBackVisible: !beside }}

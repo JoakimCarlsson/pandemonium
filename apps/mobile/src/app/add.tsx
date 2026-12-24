@@ -36,7 +36,7 @@ function Row({ name, up = false, onOpen }: { name: string; up?: boolean; onOpen:
 }
 
 /**
- * The screen that adds a project: the folders of the computer, from the home
+ * The screen that adds a workspace: the folders of the computer, from the home
  * folder on, to pick one from.
  *
  * @returns The screen.
@@ -82,7 +82,7 @@ export default function Add() {
       await workbench?.addProject(project);
       router.replace({ pathname: '/new', params: { project } });
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'The project could not be added');
+      setProblem(error instanceof Error ? error.message : 'The workspace could not be added');
       setAdding(false);
     }
   };

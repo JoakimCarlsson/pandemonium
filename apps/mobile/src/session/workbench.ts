@@ -1,6 +1,14 @@
 import type { Server } from '../wire/address.ts';
 import { Client, type Connection } from '../wire/client.ts';
-import type { AgentEvent, Choice, ServerMessage, SessionInfo } from '../wire/types.ts';
+import type {
+  Accounts,
+  AgentEvent,
+  Choice,
+  ServerMessage,
+  SessionInfo,
+  Setting,
+} from '../wire/types.ts';
+import { accountsOf, chosenSettings, FUSION, usedWords, withChoice } from './agents.ts';
 import { Hearing, type Conversation } from './conversation.ts';
 import { titleOf } from './listing.ts';
 
@@ -11,10 +19,20 @@ export interface Snapshot {
   sessions: SessionInfo[] | null;
   /** The folders of the projects on the computer. */
   projects: string[];
-  /** The agents sessions were started with, closed ones included, the one used last first. */
+  /** The agents a session can be started with, the one used last first. */
   agents: string[];
   /** What the reader chose for each agent's settings on the computer. */
   choices: Choice[];
+  /** The accounts added on the computer. */
+  accounts: Accounts;
+  /** Who each agent is signed in as by itself, as far as it is known. */
+  own: Record<string, string | null>;
+  /** What each agent lets the reader change, for those that were asked. */
+  offers: Record<string, Setting[]>;
+  /** How much of its allowance each account has used, in words, by {@link allowanceKey}. */
+  allowances: Record<string, string>;
+  /** The mode agents start in when none was chosen for them. */
+  mode: string | null;
   /** The conversations of the sessions that were opened, by number. */
   conversations: Record<number, Conversation>;
 }
@@ -25,6 +43,23 @@ const GATHER = 50;
 /** How long a session may take to start, in milliseconds: its worktree is made first, with the ignored files copied into it. */
 const START = 600_000;
 
+/** The agents looked for besides those the reader has used. */
+const USUAL = ['claude-code', 'codex', 'openrouter'];
+
+/**
+ * What an account's allowance is held under.
+ *
+ * @param agent - The agent.
+ * @param login - The login, or `null` for the agent's own.
+ * @returns The key.
+ */
+export function allowanceKey(agent: string, login: string | null): string {
+  return `${agent}/${login ?? ''}`;
+}
+
+/** How long an agent has to say what can be changed about it, in milliseconds: it is started for it. */
+const DISCOVER = 90_000;
+
 /** What a session is started with. */
 export interface Start {
   /** The folder of its project, or `null` for a chat. */
@@ -32,6 +67,8 @@ export interface Start {
   agent: string;
   /** The branch its own worktree is made from, or `null` to work in the project's folder. */
   base: string | null;
+  /** Whether its agent runs in the project's dev container. */
+  container: boolean;
   /** The first prompt. */
   text: string;
 }
@@ -46,12 +83,19 @@ export class Workbench {
     projects: [],
     agents: [],
     choices: [],
+    accounts: { logins: [], in_use: [], removed_defaults: [] },
+    own: {},
+    offers: {},
+    allowances: {},
+    mode: null,
     conversations: {},
   };
   private readonly listeners = new Set<() => void>();
   private readonly hearings = new Map<number, Hearing>();
   private readonly gathered = new Map<number, { seq: number; event: AgentEvent }[]>();
   private gathering: ReturnType<typeof setTimeout> | undefined;
+  /** The last change to what the computer keeps, which the next one waits for so that neither undoes the other. */
+  private keeping: Promise<unknown> = Promise.resolve();
 
   /** @param server - The server to connect to. */
   constructor(server: Server) {
@@ -100,23 +144,166 @@ export class Workbench {
   }
 
   /**
-   * Asks the server for its sessions and projects again.
+   * Asks the server for its sessions, projects and agents again.
    *
    * @throws When the server cannot be asked.
    */
   async refresh(): Promise<void> {
-    const [{ sessions }, { paths }, { choices }] = await Promise.all([
+    const [
+      { sessions },
+      { paths },
+      { choices },
+      { settings },
+      { logins, in_use, removed_defaults },
+    ] = await Promise.all([
       this.client.request({ request: 'sessions' }),
       this.client.request({ request: 'projects' }),
       this.client.request({ request: 'choices' }),
+      this.client.request({ request: 'machine_settings' }),
+      this.client.request({ request: 'accounts' }),
     ]);
-    const latest = [...sessions].sort((one, other) => other.updated - one.updated);
     this.change({
       sessions: sessions.filter((info) => !info.closed),
       projects: paths,
-      agents: [...new Set([...latest.map(({ agent }) => agent), ...choices.map(([id]) => id)])],
       choices,
+      accounts: { logins, in_use, removed_defaults },
+      mode: settings.agents?.permission_mode ?? null,
     });
+    const latest = [...sessions].sort((one, other) => other.updated - one.updated);
+    const known = new Set([
+      ...latest.map(({ agent }) => agent),
+      ...choices.map(([agent]) => agent),
+      ...logins.map(({ agent }) => agent),
+      ...USUAL,
+    ]);
+    const hidden = settings.agents?.hidden ?? [];
+    await this.findAgents([...known].filter((agent) => !hidden.includes(agent)));
+  }
+
+  /** Finds out which of `agents` are signed in, which are the ones offered; all that were used are while none is. */
+  private async findAgents(agents: string[]): Promise<void> {
+    const found = await Promise.all(
+      agents.map((agent) =>
+        this.client.request({ request: 'identity', agent }).then(
+          (identity) => [[agent, identity.default] as const],
+          () => [],
+        ),
+      ),
+    );
+    const own = Object.fromEntries(found.flat());
+    const ready = agents.filter(
+      (agent) =>
+        agent in own && accountsOf(agent, this.snapshot.accounts, own[agent] ?? null).length > 0,
+    );
+    this.change({ own, agents: ready.length > 0 ? ready : agents.filter((agent) => agent in own) });
+  }
+
+  /**
+   * Asks an agent what it lets the reader change, unless it was asked before.
+   *
+   * @param agent - The agent.
+   * @throws When the server cannot be asked or the agent does not answer.
+   */
+  async discover(agent: string): Promise<void> {
+    if (!this.snapshot.offers[agent]) {
+      const { settings } = await this.client.request({ request: 'discover', agent }, DISCOVER);
+      this.change({ offers: { ...this.snapshot.offers, [agent]: settings } });
+    }
+  }
+
+  /**
+   * Asks how much of its allowance each account of an agent has used.
+   *
+   * @param agent - The agent.
+   */
+  async askAllowances(agent: string): Promise<void> {
+    const { accounts, own } = this.snapshot;
+    await Promise.all(
+      accountsOf(agent, accounts, own[agent] ?? null).map(async ({ login }) => {
+        const { limits } = await this.client
+          .request({ request: 'allowance', agent, login })
+          .catch(() => ({ limits: null }));
+        const words = usedWords(limits?.limits ?? []);
+        this.change({
+          allowances: { ...this.snapshot.allowances, [allowanceKey(agent, login)]: words },
+        });
+      }),
+    );
+  }
+
+  /**
+   * Chooses a setting for the next sessions of an agent, and for one at work
+   * when it is given. Choosing a model turns fusion off.
+   *
+   * @param agent - The agent.
+   * @param setting - The setting's id.
+   * @param value - Its new value.
+   * @param session - The session to change it in at once, or `null` for none.
+   * @throws When the server cannot be asked.
+   */
+  async choose(
+    agent: string,
+    setting: string,
+    value: string,
+    session: number | null,
+  ): Promise<void> {
+    const changes: Choice[] = [[agent, setting, value]];
+    if (setting === 'model') {
+      changes.unshift([agent, FUSION, 'off']);
+    }
+    const chosen = (choices: Choice[]) => changes.reduce(withChoice, choices);
+    this.change({ choices: chosen(this.snapshot.choices) });
+    if (session !== null) {
+      for (const [, id, wanted] of changes) {
+        await this.client.request({ request: 'set', session, setting: id, value: wanted });
+      }
+    }
+    await this.keep(async () => {
+      const { choices } = await this.client.request({ request: 'choices' });
+      await this.client.request({ request: 'save_choices', choices: chosen(choices) });
+    });
+  }
+
+  /**
+   * Chooses the account one session runs as, or the one new sessions of an agent start with.
+   * What the agent offers new ones is then forgotten, since it can differ by account.
+   *
+   * @param agent - The agent.
+   * @param login - The login, or `null` for the agent's own.
+   * @param session - The session, or `null` for new ones.
+   * @throws When the server cannot be asked.
+   */
+  async chooseAccount(agent: string, login: string | null, session: number | null): Promise<void> {
+    if (session !== null) {
+      await this.client.request({ request: 'set_session_account', session, login });
+      this.change({
+        sessions: (this.snapshot.sessions ?? []).map((info) =>
+          info.session === session ? { ...info, login } : info,
+        ),
+      });
+      return;
+    }
+    await this.keep(async () => {
+      const { logins, in_use, removed_defaults } = await this.client.request({
+        request: 'accounts',
+      });
+      const others = in_use.filter(([owner]) => owner !== agent);
+      const accounts: Accounts = {
+        logins,
+        in_use: login === null ? others : [...others, [agent, login]],
+        removed_defaults,
+      };
+      await this.client.request({ request: 'set_accounts', ...accounts });
+      const offers = Object.entries(this.snapshot.offers).filter(([owner]) => owner !== agent);
+      this.change({ accounts, offers: Object.fromEntries(offers) });
+    });
+  }
+
+  /** Runs `work`, which reads and replaces a list the computer keeps, once the work before it is done. */
+  private keep(work: () => Promise<void>): Promise<void> {
+    const next = this.keeping.then(work);
+    this.keeping = next.catch(() => undefined);
+    return next;
   }
 
   /**
@@ -126,7 +313,13 @@ export class Workbench {
    * @returns The session's number.
    * @throws When the server cannot be asked or could not start it.
    */
-  async start({ project, agent, base, text }: Start): Promise<number> {
+  async start({ project, agent, base, container, text }: Start): Promise<number> {
+    await this.keeping;
+    const { offers, choices, mode } = this.snapshot;
+    const chosen = choices.filter(([owner]) => owner === agent).map(([, setting]) => setting);
+    const settings = chosenSettings(offers[agent] ?? [], agent, choices, mode)
+      .filter(({ id }) => id === 'mode' || chosen.includes(id))
+      .map(({ id, current }): [string, string] => [id, current]);
     const { session } = await this.client.request(
       {
         request: 'start_session',
@@ -135,16 +328,15 @@ export class Workbench {
         directory: project ?? '',
         title: titleOf(text),
         base,
-        settings: this.snapshot.choices
-          .filter(([id]) => id === agent)
-          .map(([, setting, value]) => [setting, value]),
+        settings,
         text,
         attachments: [],
+        container,
         scratch: project === null,
       },
       START,
     );
-    await this.refresh().catch(() => undefined);
+    this.refresh().catch(() => undefined);
     return session;
   }
 

@@ -108,6 +108,11 @@ const NOTHING: Snapshot = {
   projects: [],
   agents: [],
   choices: [],
+  accounts: { logins: [], in_use: [], removed_defaults: [] },
+  own: {},
+  offers: {},
+  allowances: {},
+  mode: null,
   conversations: {},
 };
 

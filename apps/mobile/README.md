@@ -22,7 +22,7 @@ port through. The connection is not encrypted by itself, so pair only on a
 network you trust. A paired phone can run commands on the computer through its
 agents.
 
-The app shows the projects and sessions of the Pandemonium whose code was
+The app shows the workspaces, chats and sessions of the Pandemonium whose code was
 scanned. Installs beside each other, such as a preview, keep their own.
 
 **Type an address instead** connects to a server started by hand with
@@ -54,7 +54,8 @@ An Android emulator reaches a server on the machine it runs on at
   which is dialled again when it drops. Nothing here knows of React.
 - `src/session`: the sessions and conversations made from the server's events.
   `conversation.ts` takes in events, `workbench.ts` holds a server's sessions
-  and asks for missed events after a reconnect.
+  and asks for missed events after a reconnect, and `agents.ts` reads what an
+  agent can be set to and the accounts it runs as.
 - `src/components` and `src/app`: what is drawn, and the screens by their route.
   From 680 points across, as on an unfolded phone, the sessions stand beside the
   conversation (`src/layout.ts`).
@@ -65,5 +66,5 @@ it with `pm-protocol`.
 ## Not built yet
 
 Notifications while the app is closed, an encrypted relay for when the phone
-cannot reach the computer, picking a model or another branch for a new session,
-and merging.
+cannot reach the computer, adding an account, the history of closed sessions,
+attaching files, and merging.

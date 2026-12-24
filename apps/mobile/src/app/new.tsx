@@ -1,53 +1,77 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Choices, ConnectionBar, Field } from '../components/controls.tsx';
+import { Chip, Composer, SendButton } from '../components/Composer.tsx';
+import { Choices, ConnectionBar } from '../components/controls.tsx';
+import { Sheet, type Row } from '../components/Sheet.tsx';
 import { COLUMN } from '../layout.ts';
-import { agentName, nameOf } from '../session/listing.ts';
+import { agentName, chosenSettings, loginOf } from '../session/agents.ts';
+import { nameOf } from '../session/listing.ts';
 import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
 import { useTheme } from '../theme.ts';
 
-/** The agents offered while no session tells which ones the reader uses. */
-const USUAL = ['claude-code', 'codex'];
+/** The icons of the agents that have one of their own. */
+const ICONS: Record<string, NonNullable<ComponentProps<typeof Chip>['icon']>> = {
+  'claude-code': 'sparkles-outline',
+  openrouter: 'globe-outline',
+};
 
-/** The settings of an agent worth knowing before it is started. */
-const TOLD = ['model', 'mode'];
+/** Where a session's agent works. */
+interface Place {
+  /** The branch its own worktree is made from, or `null` to work in the workspace's folder. */
+  base: string | null;
+  /** Whether it runs in the dev container. */
+  container: boolean;
+}
 
-/** Where a session's agent works: in the project's folder, or in a worktree of its own. */
-type Place = 'folder' | 'worktree';
-
-/** The form that starts a session in `project`, or a chat when there is none. */
+/** The form that starts a session in the workspace `project`, or a chat when there is none. */
 function Form({ project }: { project: string | null }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const { workbench } = useServer();
   const connected = useSnapshot(({ connection }) => connection.state === 'ready');
-  const used = useSnapshot(({ agents }) => agents);
+  const agents = useSnapshot((snapshot) => snapshot.agents);
   const choices = useSnapshot((snapshot) => snapshot.choices);
-  const agents = used.length > 0 ? used : USUAL;
+  const accounts = useSnapshot((snapshot) => snapshot.accounts);
+  const offers = useSnapshot((snapshot) => snapshot.offers);
+  const usual = useSnapshot((snapshot) => snapshot.mode);
   const [picked, setPicked] = useState<string | null>(null);
-  const [place, setPlace] = useState<Place>('folder');
-  const [branch, setBranch] = useState<string | null>(null);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [containable, setContainable] = useState(false);
+  const [place, setPlace] = useState<Place>({ base: null, container: false });
+  const [placing, setPlacing] = useState(false);
   const [text, setText] = useState('');
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const agent = picked ?? agents[0] ?? '';
-  const told = choices
-    .filter(([id, setting]) => id === agent && TOLD.includes(setting))
-    .map(([, setting, value]) => `${setting} ${value}`)
-    .join(', ');
+  const offered = offers[agent];
+  const login = loginOf(agent, accounts);
+  const settings = useMemo(
+    () => chosenSettings(offered ?? [], agent, choices, usual),
+    [offered, agent, choices, usual],
+  );
+
+  useEffect(() => {
+    if (workbench && connected && agent && !offered) {
+      workbench.discover(agent).catch((error: Error) => setProblem(error.message));
+    }
+  }, [workbench, connected, agent, login, offered]);
 
   useEffect(() => {
     if (!workbench || !connected || project === null) {
       return;
     }
     workbench.client.request({ request: 'branches', directory: project }).then(
-      ({ names }) => setBranch(names[0] ?? null),
-      () => setBranch(null),
+      ({ names }) => setBranches(names),
+      () => setBranches([]),
+    );
+    workbench.client.request({ request: 'dev_container', directory: project }).then(
+      ({ configured }) => setContainable(configured),
+      () => setContainable(false),
     );
   }, [workbench, connected, project]);
 
@@ -59,8 +83,7 @@ function Form({ project }: { project: string | null }) {
     setStarting(true);
     setProblem(null);
     try {
-      const base = place === 'worktree' ? branch : null;
-      const session = await workbench.start({ project, agent, base, text: text.trim() });
+      const session = await workbench.start({ project, agent, ...place, text: text.trim() });
       router.replace(`/session/${session}`);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The session could not be started');
@@ -68,84 +91,148 @@ function Form({ project }: { project: string | null }) {
     }
   };
 
+  const [current] = branches;
+  const where =
+    place.base === null
+      ? 'Local'
+      : place.base === current
+        ? 'Worktree'
+        : `Worktree from ${place.base}`;
+  const places: Row[] = [];
+  if (current !== undefined) {
+    places.push(
+      {
+        key: 'worktree',
+        name: 'Worktree',
+        description: 'A worktree of its own on a detached head',
+        checked: place.base !== null,
+        onPick: () => setPlace({ ...place, base: place.base ?? current }),
+      },
+      {
+        key: 'local',
+        name: 'Local',
+        description: 'Work directly in the main checkout',
+        checked: place.base === null,
+        onPick: () => setPlace({ ...place, base: null }),
+      },
+    );
+  }
+  if (containable) {
+    places.push({
+      key: 'container',
+      name: 'Dev container',
+      description: 'Not a security boundary',
+      checked: place.container,
+      onPick: () => setPlace({ ...place, container: !place.container }),
+    });
+  }
+  if (place.base !== null) {
+    places.push(
+      ...branches.map((branch) => ({
+        key: `branch:${branch}`,
+        name: branch,
+        description: 'Branch from',
+        checked: branch === place.base,
+        onPick: () => {
+          setPlace({ ...place, base: branch });
+          setPlacing(false);
+        },
+      })),
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       behavior="padding"
       keyboardVerticalOffset={headerHeight}
       style={{ flex: 1 }}
     >
-      <Stack.Screen
-        options={{ title: project === null ? 'New chat' : `New session in ${nameOf(project)}` }}
-      />
+      <Stack.Screen options={{ title: project === null ? 'New chat' : 'New session' }} />
       <ConnectionBar />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: 'center',
           width: '100%',
           maxWidth: COLUMN,
           alignSelf: 'center',
-          padding: 20,
-          paddingBottom: 20 + insets.bottom,
+          padding: 16,
+          paddingBottom: 16 + insets.bottom,
           gap: 20,
         }}
       >
-        <Field
-          accessibilityLabel="Prompt"
-          placeholder="What should the agent do?"
-          autoFocus
-          multiline
-          value={text}
-          onChangeText={setText}
-          style={{ minHeight: 120, maxHeight: 280, textAlignVertical: 'top' }}
-        />
-        <View style={{ gap: 8 }}>
+        <Text
+          accessibilityRole="header"
+          style={{ color: theme.text, fontSize: 25, fontWeight: '600', textAlign: 'center' }}
+        >
+          {project === null
+            ? 'What would you like to talk about?'
+            : `What should we build in ${nameOf(project)}?`}
+        </Text>
+        <View style={{ alignItems: 'center' }}>
           <Choices
             label="Agent"
-            options={agents.map((id) => ({ value: id, label: agentName(id) }))}
+            options={agents.map((id) => ({
+              value: id,
+              label: agentName(id),
+              icon: ICONS[id] ?? 'terminal-outline',
+            }))}
             chosen={agent}
-            onChoose={setPicked}
+            onChoose={(id) => {
+              setPicked(id);
+              setProblem(null);
+            }}
           />
-          {told ? (
-            <Text style={{ color: theme.muted, fontSize: 14 }}>
-              As chosen on the computer: {told}
-            </Text>
-          ) : null}
         </View>
-        {branch ? (
-          <View style={{ gap: 8 }}>
-            <Choices<Place>
-              label="Works in"
-              options={[
-                { value: 'folder', label: 'Project folder' },
-                { value: 'worktree', label: 'Own worktree' },
-              ]}
-              chosen={place}
-              onChoose={setPlace}
+        <View style={{ gap: 4 }}>
+          {places.length > 0 ? (
+            <View style={{ flexDirection: 'row' }}>
+              <Chip
+                label="Run in"
+                icon="git-branch-outline"
+                words={place.container ? `${where} in a dev container` : where}
+                onPress={() => setPlacing(true)}
+              />
+            </View>
+          ) : null}
+          <Composer
+            value={text}
+            onChange={setText}
+            placeholder="Describe a task, ask a question, or type / for commands"
+            agent={agent}
+            settings={settings}
+            login={login}
+            session={null}
+            onProblem={setProblem}
+            lines={88}
+          >
+            {starting || (connected && agent && !offered && !problem) ? (
+              <ActivityIndicator
+                accessibilityLabel={starting ? 'Starting' : 'Reading what the agent offers'}
+                color={theme.muted}
+              />
+            ) : null}
+            <SendButton
+              disabled={starting || !connected || !agent || !text.trim()}
+              onPress={start}
             />
-            <Text style={{ color: theme.muted, fontSize: 14 }}>
-              {place === 'folder' ? `On ${branch}` : `A separate copy, made from ${branch}`}
-            </Text>
-          </View>
-        ) : null}
+          </Composer>
+        </View>
         {problem ? (
           <Text accessibilityLiveRegion="polite" style={{ color: theme.danger, fontSize: 14 }}>
             {problem}
           </Text>
         ) : null}
-        <Button
-          label={starting ? 'Starting…' : 'Start'}
-          variant="primary"
-          disabled={starting || !connected || !text.trim()}
-          onPress={start}
-        />
       </ScrollView>
+      {placing ? <Sheet title="Run in" rows={places} onClose={() => setPlacing(false)} /> : null}
     </KeyboardAvoidingView>
   );
 }
 
 /**
- * The screen that starts a session in the project its address names, or a chat
- * when it names none.
+ * The screen that starts a session in the workspace its address names, or a
+ * chat when it names none.
  *
  * @returns The screen.
  */

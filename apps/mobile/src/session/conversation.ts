@@ -4,6 +4,7 @@ import type {
   Inquiry,
   Permission,
   PlanStep,
+  Setting,
   Tool,
   ToolKind,
   ToolState,
@@ -43,6 +44,8 @@ export interface QueuedPrompt {
 export interface Conversation {
   /** The number of the last event taken in. */
   seq: number;
+  /** What can be changed about the agent, empty until it says. */
+  settings: Setting[];
   items: Item[];
   /** Whether the agent is on a turn. */
   working: boolean;
@@ -61,6 +64,7 @@ export interface Conversation {
 /** A conversation nothing was heard of yet. */
 export const EMPTY: Conversation = {
   seq: 0,
+  settings: [],
   items: [],
   working: false,
   asks: [],
@@ -132,6 +136,9 @@ export class Hearing {
   private take(seq: number, { name, body }: Named): void {
     const held = this.held;
     switch (name) {
+      case 'Settings':
+        held.settings = body;
+        break;
       case 'Started':
         this.freshThought = true;
         break;

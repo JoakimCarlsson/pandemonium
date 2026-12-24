@@ -1,32 +1,68 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, type Href } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
+import { useMemo, useState, type ComponentProps } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  SectionList,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ago, agentName, grouped, projectOf, type Group } from '../session/listing.ts';
+import { ago, grouped, type Group } from '../session/listing.ts';
 import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
-import { useTheme } from '../theme.ts';
-import type { SessionInfo } from '../wire/types.ts';
-import { Button, ConnectionBar } from './controls.tsx';
+import { squareColour, useTheme } from '../theme.ts';
+import type { SessionInfo, Standing } from '../wire/types.ts';
+import { ConnectionBar } from './controls.tsx';
+
+/** The least height of a row, in points. */
+const ROW = 48;
+
+/** The sign of how a session stands. */
+function StandingSign({ standing }: { standing: Standing }) {
+  const theme = useTheme();
+  return (
+    <View style={{ width: 20, alignItems: 'center' }}>
+      {standing === 'working' ? (
+        <ActivityIndicator accessibilityLabel="Working" size={14} color={theme.muted} />
+      ) : standing === 'waiting' ? (
+        <Ionicons
+          accessibilityLabel="Needs input"
+          name="chatbubble-outline"
+          size={16}
+          color={theme.warning}
+        />
+      ) : (
+        <View
+          accessibilityLabel="Idle"
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: 4,
+            borderWidth: 1,
+            borderColor: theme.subtle,
+          }}
+        />
+      )}
+    </View>
+  );
+}
 
 /** One session of the list. */
 function Row({
   info,
   now,
-  under,
   selected,
   onOpen,
 }: {
   info: SessionInfo;
   now: number;
-  under: string;
   selected: boolean;
   onOpen: () => void;
 }) {
   const theme = useTheme();
-  const standing = info.standing ?? 'idle';
-  const colour = { waiting: theme.warning, working: theme.success, idle: 'transparent' }[standing];
   return (
     <Pressable
       accessibilityRole="button"
@@ -34,84 +70,121 @@ function Row({
       onPress={onOpen}
       style={({ pressed }) => ({
         flexDirection: 'row',
-        gap: 7,
-        marginHorizontal: 6,
-        paddingLeft: 3,
-        paddingRight: 14,
-        paddingVertical: 12,
+        alignItems: 'center',
+        gap: 10,
+        minHeight: ROW,
+        marginHorizontal: 8,
+        paddingHorizontal: 10,
         borderRadius: 10,
         backgroundColor: selected || pressed ? theme.surfaceActive : 'transparent',
       })}
     >
-      <View style={{ width: 4, borderRadius: 2, backgroundColor: colour }} />
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text
-          numberOfLines={2}
-          style={{
-            color: theme.text,
-            fontSize: 16,
-            lineHeight: 21,
-            fontWeight: standing === 'idle' ? '400' : '600',
-          }}
-        >
-          {info.title}
-        </Text>
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <Text numberOfLines={1} style={{ flex: 1, color: theme.muted, fontSize: 13 }}>
-            {under}
-          </Text>
-          <Text style={{ color: theme.muted, fontSize: 13 }}>{ago(info.updated, now)}</Text>
-        </View>
-      </View>
+      <StandingSign standing={info.standing ?? 'idle'} />
+      <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 16 }}>
+        {info.title}
+      </Text>
+      <Text style={{ color: theme.subtle, fontSize: 13 }}>{ago(info.updated, now)}</Text>
     </Pressable>
   );
 }
 
-/** The name of a group, with the button that starts a session in it. */
-function Heading({ group, go }: { group: Group; go: (href: Href) => void }) {
+/** A way to start something: a glyph and a label. */
+function Entry({
+  icon,
+  label,
+  hint = label,
+  onPress,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  hint?: string;
+  onPress: () => void;
+}) {
   const theme = useTheme();
-  const { title, start } = group;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={hint}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minHeight: ROW,
+        marginHorizontal: 8,
+        paddingHorizontal: 10,
+        borderRadius: 10,
+        backgroundColor: pressed ? theme.surfaceActive : 'transparent',
+      })}
+    >
+      <View style={{ width: 20, alignItems: 'center' }}>
+        <Ionicons name={icon} size={19} color={theme.muted} />
+      </View>
+      <Text style={{ color: theme.muted, fontSize: 16 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** The quiet words over a part of the list. */
+function Heading({ words }: { words: string }) {
+  const theme = useTheme();
+  return (
+    <Text
+      accessibilityRole="header"
+      style={{
+        color: theme.subtle,
+        fontSize: 13,
+        paddingHorizontal: 18,
+        paddingTop: 16,
+        paddingBottom: 6,
+      }}
+    >
+      {words}
+    </Text>
+  );
+}
+
+/** The name of a workspace beside its square, which has the colour it has on the desktop. */
+function Workspace({ name, path }: { name: string; path: string }) {
+  const theme = useTheme();
   return (
     <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        minHeight: 48,
-        marginTop: 6,
-        paddingLeft: 20,
-        paddingRight: 8,
+        gap: 10,
+        minHeight: ROW,
+        paddingHorizontal: 18,
       }}
     >
+      <View
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: 6,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: squareColour(path),
+        }}
+      >
+        <Text style={{ color: '#ffffff', fontSize: 13, fontWeight: '600' }}>
+          {name.charAt(0).toUpperCase()}
+        </Text>
+      </View>
       <Text
         accessibilityRole="header"
         numberOfLines={1}
-        style={{ flex: 1, color: theme.text, fontSize: 15, fontWeight: '700' }}
+        style={{ flex: 1, color: theme.text, fontSize: 16, fontWeight: '500' }}
       >
-        {title}
+        {name}
       </Text>
-      {start === undefined ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={start === null ? 'New chat' : `New session in ${title}`}
-          onPress={() => go({ pathname: '/new', params: start === null ? {} : { project: start } })}
-          style={({ pressed }) => ({
-            width: 48,
-            height: 48,
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: pressed ? 0.5 : 1,
-          })}
-        >
-          <Ionicons name="add" size={24} color={theme.text} />
-        </Pressable>
-      )}
     </View>
   );
 }
 
 /**
- * The projects of the server with their sessions, those waiting for the reader
- * first, under the name of its machine.
+ * The ways to start work, the chats and the workspaces with their sessions,
+ * under the name of the server's machine.
  *
  * @param props - The session shown beside the list, when one is, and what
  * leads to another screen.
@@ -132,6 +205,7 @@ export function SessionList({
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const groups = useMemo(() => (sessions ? grouped(sessions, projects) : []), [sessions, projects]);
+  const first = groups.find(({ project }) => project !== null);
 
   /** Asks for the sessions again. */
   const refresh = async () => {
@@ -140,6 +214,30 @@ export function SessionList({
     setNow(Date.now());
     setRefreshing(false);
   };
+
+  /** What stands over the sessions of `group`. */
+  const over = (group: Group) =>
+    group.project === null ? (
+      <Heading words={group.title} />
+    ) : (
+      <View>
+        {group === first ? <Heading words="Workspaces" /> : null}
+        <Workspace name={group.title} path={group.project} />
+      </View>
+    );
+
+  /** What stands under the sessions of `group`. */
+  const under = ({ project, title }: Group) =>
+    project === null ? null : (
+      <View style={{ paddingBottom: 10 }}>
+        <Entry
+          icon="add"
+          label="New session"
+          hint={`New session in ${title}`}
+          onPress={() => go({ pathname: '/new', params: { project } })}
+        />
+      </View>
+    );
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top }}>
@@ -173,16 +271,22 @@ export function SessionList({
         sections={groups}
         extraData={selected}
         keyExtractor={(info) => `${info.session}`}
-        renderItem={({ item, section }) => (
+        renderItem={({ item }) => (
           <Row
             info={item}
-            under={section.start === undefined ? projectOf(item) : agentName(item.agent)}
             now={Math.max(now, item.updated)}
             selected={item.session === selected}
             onOpen={() => go(`/session/${item.session}`)}
           />
         )}
-        renderSectionHeader={({ section }) => <Heading group={section} go={go} />}
+        ListHeaderComponent={
+          <View>
+            <Entry icon="chatbubble-outline" label="New chat" onPress={() => go('/new')} />
+            <Entry icon="add" label="New workspace" onPress={() => go('/add')} />
+          </View>
+        }
+        renderSectionHeader={({ section }) => over(section)}
+        renderSectionFooter={({ section }) => under(section)}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + 8 }}
         refreshControl={
@@ -192,13 +296,6 @@ export function SessionList({
             tintColor={theme.muted}
             colors={[theme.accent]}
           />
-        }
-        ListFooterComponent={
-          sessions ? (
-            <View style={{ alignItems: 'flex-start', paddingHorizontal: 2, paddingTop: 12 }}>
-              <Button label="Add a project" variant="quiet" onPress={() => go('/add')} />
-            </View>
-          ) : undefined
         }
       />
     </View>

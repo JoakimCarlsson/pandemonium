@@ -21,12 +21,13 @@ function info(session: number, said: Partial<SessionInfo>): SessionInfo {
   };
 }
 
-test('every project is listed, with the sessions that wait before them', () => {
+test('every workspace is listed, with what waits for the reader first', () => {
   const sessions = [
     info(1, { standing: 'working' }),
     info(2, {}),
     info(3, { standing: 'waiting' }),
     info(4, { repository: '', chat: true }),
+    info(6, {}),
     info(5, { repository: '/code/gone' }),
   ];
   assert.deepEqual(
@@ -35,11 +36,10 @@ test('every project is listed, with the sessions that wait before them', () => {
       data.map(({ session }) => session),
     ]),
     [
-      ['Waiting for you', [3]],
-      ['lib', []],
-      ['app', [1, 2]],
-      ['gone', [5]],
       ['Chats', [4]],
+      ['lib', []],
+      ['app', [3, 1, 6, 2]],
+      ['gone', [5]],
     ],
   );
 });

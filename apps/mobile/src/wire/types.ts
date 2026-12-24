@@ -29,6 +29,8 @@ export interface SessionInfo {
   closed?: boolean;
   running: boolean;
   chat?: boolean;
+  /** The login it runs as, or `null` for the agent's own. */
+  login?: string | null;
   /** Missing from a server that predates it. */
   standing?: Standing | null;
 }
@@ -100,6 +102,7 @@ export interface TrustRequest {
 
 /** The events the app acts on, each an object with one key naming it. */
 export interface EventBodies {
+  Settings: Setting[];
   Started: 'Thinking' | 'Text';
   Said: string;
   Thought: string;
@@ -151,6 +154,48 @@ export interface Change {
   lazy?: boolean;
 }
 
+/** One value a setting can have. */
+export interface Pick {
+  value: string;
+  name: string;
+  description: string;
+}
+
+/** What the reader can change about an agent, such as its model. */
+export interface Setting {
+  id: string;
+  /** What it is, such as `model`, `mode` or `thought_level`. */
+  category: string;
+  name: string;
+  /** The value it has. */
+  current: string;
+  picks: Pick[];
+}
+
+/** An account the reader added for an agent. */
+export interface Login {
+  agent: string;
+  id: string;
+  name: string;
+}
+
+/** The accounts the reader added, and which one new sessions of each agent run as. */
+export interface Accounts {
+  logins: Login[];
+  in_use: [agent: string, login: string][];
+  /** The agents whose own account the reader took off the list. */
+  removed_defaults: string[];
+}
+
+/** How much of one of an account's allowances is used. */
+export interface Limit {
+  label: string;
+  window?: string | null;
+  /** From 0 to 1. */
+  used_fraction?: number | null;
+  unlimited?: boolean;
+}
+
 /** What the reader chose for a setting of an agent on the computer. */
 export type Choice = [agent: string, setting: string, value: string];
 
@@ -169,6 +214,16 @@ export type Request =
   | { request: 'projects' }
   | { request: 'save_projects'; paths: string[] }
   | { request: 'choices' }
+  | { request: 'save_choices'; choices: Choice[] }
+  | { request: 'discover'; agent: string }
+  | { request: 'identity'; agent: string }
+  | { request: 'accounts' }
+  | ({ request: 'set_accounts' } & Accounts)
+  | { request: 'allowance'; agent: string; login: string | null }
+  | { request: 'machine_settings' }
+  | { request: 'dev_container'; directory: string }
+  | { request: 'set'; session: number; setting: string; value: string }
+  | { request: 'set_session_account'; session: number; login: string | null }
   | { request: 'folders'; path: string }
   | { request: 'branches'; directory: string }
   | {
@@ -182,6 +237,8 @@ export type Request =
       settings: [setting: string, value: string][];
       text: string;
       attachments: [];
+      /** Whether its agent runs in the dev container of its folder. */
+      container: boolean;
       /** Whether it is a chat, which belongs to no project. */
       scratch: boolean;
     };
@@ -200,6 +257,14 @@ export interface Responses {
   diffs: { files: { path: string; diff: string }[] };
   projects: { paths: string[] };
   choices: { choices: Choice[] };
+  discovery: { settings: Setting[] };
+  identity: { default: string | null };
+  accounts: Accounts;
+  allowance: { limits: { limits: Limit[] } | null };
+  machine_settings: {
+    settings: { agents?: { permission_mode?: string | null; hidden?: string[] } };
+  };
+  dev_container: { configured: boolean };
   folders: { path: string; names: string[] };
   branches: { names: string[] };
   started: { session: number };
@@ -225,6 +290,16 @@ export interface Answers {
   projects: 'projects';
   save_projects: 'done';
   choices: 'choices';
+  save_choices: 'done';
+  discover: 'discovery';
+  identity: 'identity';
+  accounts: 'accounts';
+  set_accounts: 'done';
+  allowance: 'allowance';
+  machine_settings: 'machine_settings';
+  dev_container: 'dev_container';
+  set: 'done';
+  set_session_account: 'done';
   folders: 'folders';
   branches: 'branches';
   start_session: 'started';

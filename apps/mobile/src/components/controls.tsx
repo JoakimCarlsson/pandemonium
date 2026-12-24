@@ -114,8 +114,8 @@ export function RoundButton({
 /**
  * One choice out of a few, each a pill of its own.
  *
- * @param props - What is chosen between, the choices with their labels, the one
- * chosen and what choosing another does.
+ * @param props - What is chosen between, the choices with their labels and
+ * icons, the one chosen and what choosing another does.
  * @returns The choices, on as many lines as they need.
  */
 export function Choices<Value extends string>({
@@ -125,38 +125,48 @@ export function Choices<Value extends string>({
   onChoose,
 }: {
   label: string;
-  options: readonly { value: Value; label: string }[];
+  options: readonly {
+    value: Value;
+    label: string;
+    icon?: ComponentProps<typeof Ionicons>['name'];
+  }[];
   chosen: Value | null;
   onChoose: (value: Value) => void;
 }) {
   const theme = useTheme();
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ gap: 8 }}>
-      <Text style={{ color: theme.muted, fontSize: 14, fontWeight: '600' }}>{label}</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {options.map((option) => {
-          const checked = option.value === chosen;
-          return (
-            <Pressable
-              key={option.value}
-              accessibilityRole="radio"
-              accessibilityState={{ checked }}
-              onPress={() => onChoose(option.value)}
-              style={{
-                minHeight: 44,
-                justifyContent: 'center',
-                paddingHorizontal: 16,
-                borderRadius: 22,
-                backgroundColor: checked ? theme.accent : theme.raised,
-              }}
-            >
-              <Text style={{ color: checked ? theme.onAccent : theme.text, fontSize: 15 }}>
-                {option.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={label}
+      style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}
+    >
+      {options.map((option) => {
+        const checked = option.value === chosen;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="radio"
+            accessibilityState={{ checked }}
+            onPress={() => onChoose(option.value)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              minHeight: 44,
+              paddingHorizontal: 16,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: checked ? theme.accent : theme.surfaceActive,
+              backgroundColor: checked ? theme.raised : 'transparent',
+            }}
+          >
+            {option.icon ? <Ionicons name={option.icon} size={17} color={theme.text} /> : null}
+            <Text style={{ color: theme.text, fontSize: 15, fontWeight: '500' }}>
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }

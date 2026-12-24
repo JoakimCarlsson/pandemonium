@@ -11,10 +11,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ConnectionBar, Field, RoundButton } from '../../components/controls.tsx';
+import { Composer, SendButton } from '../../components/Composer.tsx';
+import { ConnectionBar, RoundButton } from '../../components/controls.tsx';
 import { ConversationRow, rowsOf } from '../../components/ConversationItem.tsx';
 import { AskCard, InquiryCard, TrustCard } from '../../components/Questions.tsx';
 import { COLUMN, useWide } from '../../layout.ts';
+import { agentName } from '../../session/agents.ts';
 import { EMPTY } from '../../session/conversation.ts';
 import { projectOf } from '../../session/listing.ts';
 import { useServer, useSnapshot } from '../../session/ServerProvider.tsx';
@@ -39,7 +41,8 @@ export default function SessionScreen() {
   const wide = useWide();
   const info = useSnapshot(({ sessions }) => sessions?.find((held) => held.session === session));
   const conversation = useSnapshot(({ conversations }) => conversations[session]);
-  const { items, working, asks, inquiries, trust, queued, container } = conversation ?? EMPTY;
+  const { items, settings, working, asks, inquiries, trust, queued, container } =
+    conversation ?? EMPTY;
   const rows = useMemo(() => rowsOf(items), [items]);
   const [away, setAway] = useState(false);
   const [draft, setDraft] = useState('');
@@ -102,7 +105,9 @@ export default function SessionScreen() {
               </Text>
               {info ? (
                 <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
-                  {projectOf(info)}
+                  {[projectOf(info), info.branch, agentName(info.agent)]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Text>
               ) : null}
             </View>
@@ -211,29 +216,18 @@ export default function SessionScreen() {
             </Pressable>
           </View>
         ))}
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'flex-end',
-            backgroundColor: theme.raised,
-            borderRadius: 24,
-            padding: 4,
-          }}
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          placeholder={
+            working ? 'Write what comes next' : 'Reply to the agent, or type / for commands'
+          }
+          agent={info?.agent ?? ''}
+          settings={settings}
+          login={info?.login ?? null}
+          session={session}
+          onProblem={setProblem}
         >
-          <Field
-            accessibilityLabel="Prompt"
-            placeholder={working ? 'Write what comes next' : 'Write to the agent'}
-            multiline
-            value={draft}
-            onChangeText={setDraft}
-            style={{
-              flex: 1,
-              minHeight: 40,
-              maxHeight: 140,
-              paddingVertical: 9,
-              backgroundColor: 'transparent',
-            }}
-          />
           {working && !draft.trim() ? (
             <RoundButton
               icon="stop"
@@ -244,16 +238,9 @@ export default function SessionScreen() {
               onPress={() => send({ request: 'cancel', session })}
             />
           ) : (
-            <RoundButton
-              icon="arrow-up"
-              label="Send"
-              ink={theme.onAccent}
-              fill={theme.accent}
-              disabled={busy || !draft.trim()}
-              onPress={prompt}
-            />
+            <SendButton disabled={busy || !draft.trim()} onPress={prompt} />
           )}
-        </View>
+        </Composer>
       </View>
     </KeyboardAvoidingView>
   );
