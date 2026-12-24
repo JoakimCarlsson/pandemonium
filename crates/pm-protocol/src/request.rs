@@ -1521,6 +1521,20 @@ pub enum Request {
         /// The folder.
         directory: String,
     },
+    /// Whether phones may connect, and the ones paired; answered with `phones`. This and the other requests about phones fail when a phone asks them.
+    Phones,
+    /// Lets phones connect, or stops listening for them and hangs up on those connected; answered with `phones`.
+    AllowPhones {
+        /// Whether they may.
+        allowed: bool,
+    },
+    /// Lets phones connect and makes a code that pairs one phone, in place of the code before; answered with `phone_pairing`.
+    PairPhone,
+    /// Forgets a paired phone, which is hung up on and not let in again; answered with `phones`.
+    ForgetPhone {
+        /// Its number.
+        phone: u64,
+    },
 }
 
 #[cfg(test)]

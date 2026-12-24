@@ -4915,6 +4915,7 @@ name = "pm-server"
 version = "0.15.0-rc.11"
 dependencies = [
  "chrono",
+ "gethostname",
  "getrandom 0.4.4",
  "mio",
  "notify",
@@ -4942,6 +4943,7 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tungstenite",
  "ureq",
 ]

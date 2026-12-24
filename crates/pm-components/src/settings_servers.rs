@@ -563,6 +563,9 @@ fn summary(section: Section) -> &'static str {
         Section::Servers => {
             "The servers the window works with: the one on this machine, and ones reached at their address, over ssh, inside WSL or a dev container, or through a tunnel."
         }
+        Section::Phones => {
+            "Answer your agents and read their work from your phone. A phone is paired by scanning a code, and works while it can reach this machine."
+        }
         _ if section == Section::Editor || crate::settings_editor::PAGES.contains(&section) => {
             crate::settings_editor::summary(section)
         }
@@ -668,6 +671,7 @@ fn section_content(state: &WorkspaceState, section: Section, room: f32) {
                 Section::Languages => crate::settings_languages::body(state, room),
                 Section::Keymap => crate::settings_keymap::rows(state, room),
                 Section::Servers => crate::settings_machines::body(state, room),
+                Section::Phones => crate::settings_phones::body(state, room),
                 _ => page_rows(state, section, room),
             }
             match section {

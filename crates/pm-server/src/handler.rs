@@ -727,6 +727,18 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             }
             None => failed(format!("no agent is called {agent}")),
         },
+        Request::Phones
+        | Request::AllowPhones { .. }
+        | Request::PairPhone
+        | Request::ForgetPhone { .. }
+            if connection.phone.is_some() =>
+        {
+            failed("phones are managed from a window")
+        }
+        Request::Phones => crate::phones::list(core),
+        Request::AllowPhones { allowed } => crate::phones::set_allowed(core, allowed),
+        Request::PairPhone => crate::phones::offer(core),
+        Request::ForgetPhone { phone } => crate::phones::forget(core, phone),
         Request::UsageReport { days } => Response::UsageReport {
             report: crate::ledger::asked(core, days),
         },

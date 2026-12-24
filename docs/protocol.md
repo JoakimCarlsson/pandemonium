@@ -15,7 +15,7 @@ document says what they mean and how a client behaves.
 
 ## Connecting
 
-A client reaches the server one of six ways. The protocol on the connection
+A client reaches the server one of several ways. The protocol on the connection
 is the same in each: only the way to the server's port differs.
 
 | Way    | What the client does                                                                                                                                                                                         |
@@ -26,6 +26,7 @@ is the same in each: only the way to the server's port differs.
 | WSL    | On Windows, runs `wsl.exe -d <distro> --exec sh -c …` to read the distribution's `server.json`. When no server answers there, installs `pandemonium-server` with the installer if it is missing, starts it as a `wsl.exe` process of its own with `--listen 127.0.0.1:0`, so that it and the distribution outlive the client, and connects to `ws://127.0.0.1:<port>/` through WSL's localhost forwarding. |
 | Dev container | Reads the folder's `devcontainer.json` (`image`, `build`, `workspaceFolder`, `containerEnv`, `mounts`, `runArgs`, `postCreateCommand`), builds or pulls the image, and runs one container per folder, found again by its `pandemonium.folder` label, with the folder mounted at the workspace folder and port 6868 published on `127.0.0.1`. Installs and starts the server in it with `docker exec -d … --listen 0.0.0.0:6868`, reads its `server.json` with `docker exec`, and connects to the published port. Progress is reported step by step while this happens. |
 | Session container | A session started with `container` runs its agent and terminals through `docker exec` in the container of its worktree, made as above. The `devcontainer.json` is refused unless `runArgs` holds only `--init`, `--hostname` and `--env`, the workspace folder is an absolute path without `,`, `=`, quotes or control characters, a Dockerfile build reads only paths inside the worktree, and every entry of `mounts` is a volume, a tmpfs or a bind of a path inside the worktree after links are resolved, with no key besides `type`, `source`, `src`, `target`, `dst`, `destination` and `readonly`. The container is not a security boundary. |
+| Phone | Scans a code a window shows, which names the server's addresses on the local network and on Tailscale, and connects to `ws://<address>:<port>/`. The server listens for phones on a port of its own, 6868 or any other when that is taken, on every network, and only while the reader allows phones. Nothing but a pairing code or the token of a paired phone lets a client in there (see [Phones](#phones)). The connection is not encrypted: use a trusted network. |
 | Tunnel | Opens a local port and, for each connection, runs `cloudflared access tcp --hostname <hostname>` and pipes the bytes through it. The server's machine runs a named tunnel that points at the port the server listens on, so it only connects outward and opens no port. The token is the one the server was started with, kept by the client. |
 
 A project on another machine is addressed `ssh://<destination>/<folder>` for
@@ -77,6 +78,33 @@ The server answers with one of:
 { "type": "ready", "version": 1, "server": "0.12.0" }
 { "type": "denied", "reason": "the token is wrong" }
 ```
+
+### Phones
+
+`pair_phone` makes a code, good for one phone and five minutes, and answers with
+the link a window shows as a QR code:
+
+```text
+pandemonium://pair?code=f1a1a9e5…&at=192.168.1.5:6868&at=100.64.0.7:6868&name=desk
+```
+
+Each `at` is an address to try. On the port for phones, a phone that is not
+paired yet says `pair` in place of `hello`:
+
+```json
+{ "type": "pair", "version": 1, "code": "f1a1a9e5…", "name": "Galaxy Z Fold" }
+{ "type": "paired", "token": "5d0c11ab…" }
+{ "type": "ready", "version": 1, "server": "0.12.0" }
+```
+
+The phone keeps the token and says `hello` with it from then on. The server
+keeps only its SHA-256, in `phones.json` in the data folder. `forget_phone`
+closes the phone's connection, and its token is `denied` afterwards.
+`allow_phones` with `allowed: false` closes the port and the connections of
+every phone, which stay paired. A phone can make every request but `phones`,
+`allow_phones`, `pair_phone` and `forget_phone`, which are answered `failed`.
+
+### Being turned away
 
 `denied` is sent for a protocol version that differs and for a wrong or missing
 token, and the server then closes the connection. The server sends nothing
@@ -154,6 +182,10 @@ request with exactly one `response` carrying the same `id`.
 | `remove_model_server` | `id`                                                                                      | `model_servers` |
 | `find_models`  | `server`: as in `save_model_server`                                                              | `found_models`  |
 | `model_slots`  | `session`: number or null, `change`: `SlotChange` or null                                        | `model_slots`   |
+| `phones`       | none                                                                                             | `phones`        |
+| `allow_phones` | `allowed`                                                                                        | `phones`        |
+| `pair_phone`   | none                                                                                             | `phone_pairing` |
+| `forget_phone` | `phone`                                                                                          | `phones`        |
 | `browser_sites` | none                                                                                          | `browser_sites` |
 | `browser_visited` | `url`, `title` (optional, empty keeps the title remembered), `id` (optional)                | `done`          |
 | `browser_titled` | `url`, `title`                                                                                | `done`          |
@@ -1206,6 +1238,8 @@ embedded context, and anything else as a link to the stored file.
 | `mcp_servers` | `servers`: `[{name, target, env, description, website, enabled, extension}]`          |
 | `usage_report` | `report`: `{days: [{day, models}], models: [{model, totals}], sessions: [{session, title, project, updated, totals}], total}`, each `totals` and `total` being `{requests, input, output, cache_read, cache_write, cost, missed}` |
 | `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
+| `phones` | `access`: `{allowed, addresses, phones: [{id, name, paired, seen, connected}], problem}`; `addresses` are where phones reach the server, `paired` and `seen` milliseconds since the Unix epoch, `problem` why the server cannot listen for phones, or null |
+| `phone_pairing` | `link`: what to show as a QR code, `seconds`: how long its code is good for, `access`: as of `phones` |
 | `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
 | `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
 | `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, recommended, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider (for no provider before a conversation is open), and `source` is `Environment`, `Project`, `User`, `Recommended` or `Main`; `recommended` is the model the harness recommends for the slot; `providers`: `[{provider, model, backups, resolved, source, recommended}]`, one per signed-in provider and per provider with an assignment of its own, where `resolved` and `source` say what a conversation of that provider uses and where it comes from (`Main` when it falls to the conversation's model), filled with no conversation open too; a page showing one provider reads its entry; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
@@ -1277,8 +1311,8 @@ embedded context, and anything else as a link to the stored file.
 ## Changes other clients make
 
 These messages tell a client about changes it did not make itself. None is
-sent to the client that made the change, except `session_stands`, which goes to
-every client.
+sent to the client that made the change, except `session_stands` and
+`phones_changed`, which go to every client they concern.
 
 ```json
 { "type": "session_added", "info": { "session": 2, "agent": "codex", … } }
@@ -1287,6 +1321,7 @@ every client.
 { "type": "projects_changed", "paths": ["~/code/app", "~/code/lib"] }
 { "type": "session_stands", "session": 2, "standing": "waiting", "title": "Fix the parser", "updated": 1791968806502 }
 { "type": "browser_sites_changed", "sites": { "zoom": {}, "visits": [] } }
+{ "type": "phones_changed", "access": { "allowed": true, "addresses": ["192.168.1.5:6868"], "phones": [], "problem": null } }
 ```
 
 - `session_added`: another client started or branched a session. `info` is a
@@ -1301,6 +1336,9 @@ every client.
 - `browser_sites_changed`: another client changed what the browser remembers
   of sites. `sites` is everything remembered now, as in the `browser_sites`
   answer, and replaces the client's copy.
+- `phones_changed`: whether phones may connect changed, a phone was paired or
+  forgotten, or one connected or left, whoever caused it. `access` is as in the
+  `phones` answer. It is not sent to phones.
 - `session_stands`: a session stands differently, whoever caused it. `standing`
   is `idle` when its agent is not on a turn, `working` when it is, and
   `waiting` when it is on a turn and waits for the reader to answer an `Ask`,

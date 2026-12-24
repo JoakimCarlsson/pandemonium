@@ -1,8 +1,6 @@
 //! Tests of continuing a chat in a project: what the summary turn comes to, and what the client that asked is told.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -29,10 +27,7 @@ impl Drop for Forget {
 /// A client, and what the server sent it.
 fn client() -> (Arc<Connection>, Receiver<ServerMessage>) {
     let (outbox, inbox) = channel();
-    let connection = Arc::new(Connection {
-        outbox: crate::core::Outbox::new(outbox),
-        attached: Mutex::new(HashSet::new()),
-    });
+    let connection = Arc::new(Connection::new(crate::core::Outbox::new(outbox), None));
     (connection, inbox)
 }
 

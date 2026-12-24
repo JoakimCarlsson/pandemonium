@@ -47,6 +47,8 @@ pub struct SettingsPage {
     pub slots: crate::settings_slots::ModelSlots,
     /// What the usage page shows: the days it covers and what each server reported.
     pub usage: crate::settings_usage::UsagePage,
+    /// What each connected server said of phones, this machine's first.
+    pub phones: Vec<crate::settings_phones::HostPhones>,
 }
 
 /// The settings the window edits, held together so one setting can be copied from one set to another.

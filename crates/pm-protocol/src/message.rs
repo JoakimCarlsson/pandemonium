@@ -17,6 +17,15 @@ pub enum ClientMessage {
         /// The token the server wants, when it wants one.
         token: Option<String>,
     },
+    /// The first message of a phone that is not paired yet: the code shown in a window, which lets it in once. Answered with `paired`, then `ready`.
+    Pair {
+        /// The protocol version.
+        version: u32,
+        /// The code.
+        code: String,
+        /// What the phone calls itself.
+        name: String,
+    },
     /// A request, to be answered by the response carrying the same `id`.
     Request {
         /// What the answer will be matched to.
@@ -41,6 +50,11 @@ pub enum ServerMessage {
     Denied {
         /// Why.
         reason: String,
+    },
+    /// The phone was paired, and is let in with this token from now on.
+    Paired {
+        /// The token to say hello with.
+        token: String,
     },
     /// The answer to the request with this `id`.
     Response {
@@ -84,6 +98,11 @@ pub enum ServerMessage {
     BrowserSitesChanged {
         /// What is remembered now.
         sites: crate::BrowserSites,
+    },
+    /// Whether phones may connect changed, or the phones paired did, or one of them connected or left. Sent to every client that is not a phone.
+    PhonesChanged {
+        /// How things are now.
+        access: crate::PhoneAccess,
     },
     /// Something a session's agent did, numbered so a client can ask for what it missed.
     Event {

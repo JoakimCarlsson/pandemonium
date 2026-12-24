@@ -89,7 +89,7 @@ const MOCKUPS_NARROW_WIDTH: u32 = 760;
 const MOCKUPS_NARROW_HEIGHT: u32 = 1500;
 
 /// The name of the shot of each section of the settings window, after `settings-`.
-pub const SETTINGS_SHOTS: [(&str, Section); 29] = [
+pub const SETTINGS_SHOTS: [(&str, Section); 30] = [
     ("general", Section::General),
     ("appearance", Section::Appearance),
     ("editor", Section::Editor),
@@ -119,6 +119,7 @@ pub const SETTINGS_SHOTS: [(&str, Section); 29] = [
     ("hooks", Section::Hooks),
     ("tools", Section::Tools),
     ("servers", Section::Servers),
+    ("phones", Section::Phones),
 ];
 
 /// The two ends of a selection a snapshot shows, each as words of a text and how many
@@ -4914,6 +4915,7 @@ impl Shot {
                 Screen::Workspace(state.scrolled_settings(if narrow { 900.0 } else { 420.0 }, 2000.0))
             }
             Self::SettingsPage(Section::Usage, _) => Screen::Workspace(usage_sample()),
+            Self::SettingsPage(Section::Phones, _) => Screen::Workspace(phones_sample()),
             Self::SettingsPage(section, _) => Screen::Workspace(browser_settings_sample(section)),
             Self::SettingsSearch(_) => Screen::Workspace(
                 settings_sample().handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::SettingsFind), text: String::from("font") })),
@@ -5599,6 +5601,30 @@ fn usage_sample() -> WorkspaceState {
         days,
         Ok(pm_components::settings_usage::sample_report(days)),
     )
+}
+
+/// The settings window on the phones page, with this machine showing the code that pairs a phone beside one paired already, and another machine that lets no phone connect.
+fn phones_sample() -> WorkspaceState {
+    let access = pm_protocol::PhoneAccess {
+        allowed: true,
+        addresses: vec![
+            "192.168.1.150:6868".to_owned(),
+            "100.64.0.7:6868".to_owned(),
+        ],
+        phones: vec![pm_protocol::Phone {
+            id: 1,
+            name: "Galaxy Z Fold".to_owned(),
+            paired: 0,
+            seen: 0,
+            connected: true,
+        }],
+        problem: None,
+    };
+    let link = "pandemonium://pair?code=94cca7ed94cca7ed94cca7ed94cca7ed94cca7ed94cca7ed&at=192.168.1.150:6868&at=100.64.0.7:6868&name=desk";
+    settings_sample()
+        .handle(Event::pressing(Section::Phones.id()))
+        .with_phone_answer(None, Ok((access, Some(link.to_owned()))))
+        .with_phone_access(Some("lab".to_owned()), pm_protocol::PhoneAccess::default())
 }
 
 /// The model slots and presets a conversation's harness tells: `main` on `claude-opus-5-5` with a backup, `fast` set from the user's file with backups, `review` on the recommended `claude-opus-5-5`, `vision` inheriting, `routine` on `claude-sonnet-5-5` from the user's file, then `docs`, a slot of the reader's own set by the environment with a model and effort of one provider's own; and one preset.

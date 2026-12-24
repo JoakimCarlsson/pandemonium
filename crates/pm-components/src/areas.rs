@@ -882,6 +882,8 @@ pub enum SettingsEvent {
     MachineSave,
     /// The box the form's token is written in.
     MachineToken,
+    /// Puts away the code that pairs a phone.
+    PhoneCodeHide,
     /// Opens the form for declaring a model server.
     ModelAdd,
     /// Puts the form away without keeping it.

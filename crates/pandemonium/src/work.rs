@@ -11,6 +11,7 @@ use pm_client::{Client, Incoming};
 use pm_components::adder::{Found, Kind};
 use pm_components::figures::Drawing;
 use pm_components::git_controls::GRAPH_LIMIT;
+use pm_components::settings_phones::PhoneOrder;
 use pm_components::tree_actions::EntryChange;
 use pm_harness::{Discovery, Event as HarnessEvent};
 use pm_pages::{Outgoing, Screen, WorkspaceState};
@@ -126,6 +127,8 @@ enum Pending {
     McpServers,
     /// What the sessions of the server on this machine used over this many days.
     Usage(Host, u32),
+    /// The phones paired with the server of one machine, or what came of changing them.
+    Phones(Host),
     /// Which sessions keep a trace.
     TraceSessions,
     /// The spans of this session's trace.
@@ -2125,6 +2128,19 @@ impl Work {
                     Request::DeleteTraces { sessions },
                     Pending::DeleteTraces,
                 ),
+                Outgoing::Phones => {
+                    for host in self.usage_hosts() {
+                        self.ask(&host, Request::Phones, Pending::Phones(host.clone()));
+                    }
+                }
+                Outgoing::PhoneOrder { host, order } => {
+                    let request = match order {
+                        PhoneOrder::Allow(allowed) => Request::AllowPhones { allowed },
+                        PhoneOrder::Pair => Request::PairPhone,
+                        PhoneOrder::Forget(phone) => Request::ForgetPhone { phone },
+                    };
+                    self.ask(&host, request, Pending::Phones(host.clone()));
+                }
                 Outgoing::UsageReport { days } => {
                     for host in self.usage_hosts() {
                         self.ask(
@@ -2443,6 +2459,10 @@ impl Work {
                         if host.is_none() {
                             Self::projects_changed(model, &paths);
                         }
+                    }
+                    Incoming::PhonesChanged(access) => {
+                        let on = host.clone();
+                        model.change(|state| state.with_phone_access(on, access));
                     }
                     Incoming::BrowserSitesChanged(sites) => {
                         if host.is_none() {
@@ -2894,6 +2914,14 @@ impl Work {
                     other => Err(Self::trouble_of(other)),
                 };
                 model.change(|state| state.with_traces_deleted(answer));
+            }
+            Pending::Phones(host) => {
+                let answer = match response {
+                    Response::Phones { access } => Ok((access, None)),
+                    Response::PhonePairing { link, access, .. } => Ok((access, Some(link))),
+                    other => Err(Self::trouble_of(other)),
+                };
+                model.change(|state| state.with_phone_answer(host, answer));
             }
             Pending::Usage(host, days) => {
                 let answer = match response {

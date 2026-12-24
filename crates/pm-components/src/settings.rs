@@ -103,6 +103,8 @@ pub enum Section {
     Tools,
     /// The servers the window knows and where new projects go.
     Servers,
+    /// The phones that may connect to the servers.
+    Phones,
     /// What the server checks the projects it works on for.
     Security,
     /// The settings a search found, on whatever page they are.
@@ -111,7 +113,7 @@ pub enum Section {
 
 impl Section {
     /// Every section, in the order the list shows them, each followed by the ones inside it.
-    pub const ALL: [Section; 29] = [
+    pub const ALL: [Section; 30] = [
         Section::General,
         Section::Appearance,
         Section::Editor,
@@ -141,6 +143,7 @@ impl Section {
         Section::Hooks,
         Section::Tools,
         Section::Servers,
+        Section::Phones,
     ];
 
     /// What the list and the heading call it.
@@ -154,6 +157,7 @@ impl Section {
             Self::Git => "Git",
             Self::Worktrees => "Worktrees",
             Self::Servers => "Servers",
+            Self::Phones => "Phones",
             Self::Security => "Security",
             Self::Results => "Search Results",
             Self::Editor => "Editor",
@@ -187,6 +191,7 @@ impl Section {
             Self::Browser => phosphor::GLOBE,
             Self::Git | Self::Worktrees => phosphor::GIT_BRANCH,
             Self::Servers | Self::McpServers => phosphor::PLUG,
+            Self::Phones => phosphor::DEVICE_MOBILE,
             Self::Security => phosphor::SHIELD,
             Self::Keymap => phosphor::COMMAND,
             Self::AgentServers => phosphor::FOLDER,
@@ -284,6 +289,7 @@ impl WorkspaceState {
     pub(crate) fn close_settings(&mut self) {
         self.settings = None;
         while self.put_away_innermost() {}
+        self.hide_phone_codes();
         self.recording = None;
     }
 
@@ -309,6 +315,7 @@ impl WorkspaceState {
             action if self.machines_pressed(action) => {}
             action if self.models_pressed(action) => {}
             action if self.usage_pressed(action) => {}
+            action if self.phones_pressed(action) => {}
             action if self.languages_pressed(action) => {}
             action
                 if self.draft_pressed(
@@ -349,6 +356,10 @@ impl WorkspaceState {
         self.settings_page.find = rustle::TextFieldState::default();
         self.recording = None;
         self.section_changed();
+        self.hide_phone_codes();
+        if section == Section::Phones {
+            self.ask_phones();
+        }
         if section == Section::ModelServers {
             self.outbox.push(crate::state::Outgoing::ModelServers);
         }

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -89,12 +89,17 @@ impl Outbox {
     /// Queues `message` for the client and wakes the thread that sends it, failing when the client is gone.
     pub(crate) fn send(&self, message: ServerMessage) -> Result<(), Gone> {
         self.sender.send(message).map_err(|_| Gone)?;
+        self.wake();
+        Ok(())
+    }
+
+    /// Wakes the thread that sends to the client.
+    fn wake(&self) {
         if let Ok(held) = self.waker.lock()
             && let Some(waker) = held.as_ref()
         {
             let _ = waker.wake();
         }
-        Ok(())
     }
 }
 
@@ -104,6 +109,28 @@ pub(crate) struct Connection {
     pub(crate) outbox: Outbox,
     /// The sessions the client watches.
     pub(crate) attached: Mutex<HashSet<u64>>,
+    /// The number of the paired phone the client is, or nothing for a window.
+    pub(crate) phone: Option<u64>,
+    /// Whether the server is to hang up on the client.
+    pub(crate) closing: AtomicBool,
+}
+
+impl Connection {
+    /// A client reached through `outbox`, watching nothing yet: the paired phone numbered `phone`, or a window.
+    pub(crate) fn new(outbox: Outbox, phone: Option<u64>) -> Self {
+        Self {
+            outbox,
+            attached: Mutex::new(HashSet::new()),
+            phone,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    /// Has the thread of the connection hang up.
+    pub(crate) fn close(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.outbox.wake();
+    }
 }
 
 /// One session: an agent working in a folder, and everything it has done.
@@ -416,6 +443,8 @@ pub(crate) struct Core {
     pub(crate) folders: Folders,
     /// The auditors of the dependencies of the folders clients watch.
     pub(crate) audits: crate::audits::Audits,
+    /// The phones paired with the server.
+    pub(crate) phones: crate::phones::Phones,
 }
 
 impl Core {
@@ -433,6 +462,7 @@ impl Core {
             installs: Installs::default(),
             folders: Folders::new(),
             audits: crate::audits::Audits::default(),
+            phones: crate::phones::Phones::default(),
         })
     }
 

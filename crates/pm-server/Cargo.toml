@@ -41,6 +41,8 @@ chrono = { version = "0.4.45", default-features = false, features = [
   "clock",
   "std",
 ] }
+sha2 = "0.11.1"
+gethostname = "1"
 
 [features]
 otlp = ["omc-diagnostics/otlp"]

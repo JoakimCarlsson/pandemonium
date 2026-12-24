@@ -159,6 +159,7 @@ pub mod settings_library;
 pub mod settings_machines;
 pub mod settings_models;
 pub mod settings_pages;
+pub mod settings_phones;
 pub mod settings_row;
 pub mod settings_rows;
 pub mod settings_servers;

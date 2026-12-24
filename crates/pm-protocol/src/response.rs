@@ -702,6 +702,20 @@ pub enum Response {
         /// The audit; nothing while auditing is off or before the folder's first audit ended.
         audit: Option<crate::DependencyAudit>,
     },
+    /// Whether phones may connect and the ones paired, after a `phones`, `allow_phones` or `forget_phone`.
+    Phones {
+        /// How things are now.
+        access: crate::PhoneAccess,
+    },
+    /// What pairs a phone, after a `pair_phone`.
+    PhonePairing {
+        /// The link to show as a QR code: `pandemonium://pair` with the `code`, each address to try as `at`, and the `name` of the server's machine.
+        link: String,
+        /// How many seconds the code is good for.
+        seconds: u64,
+        /// How things are now.
+        access: crate::PhoneAccess,
+    },
 }
 
 #[cfg(test)]

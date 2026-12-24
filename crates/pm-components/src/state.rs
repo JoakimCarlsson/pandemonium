@@ -580,6 +580,15 @@ pub enum Outgoing {
         /// The sessions' numbers; every session when empty.
         sessions: Vec<u64>,
     },
+    /// Asks every connected server which phones are paired with it.
+    Phones,
+    /// Asks the server on `host` to do something about phones.
+    PhoneOrder {
+        /// The machine the server is on, or nothing for this one.
+        host: Option<String>,
+        /// What to do.
+        order: crate::settings_phones::PhoneOrder,
+    },
     /// Asks every connected server what its sessions used over the last `days` days, today included.
     UsageReport {
         /// How many days the report covers.
