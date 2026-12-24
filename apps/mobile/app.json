@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Pandemonium",
+    "slug": "pandemonium",
+    "scheme": "pandemonium",
+    "version": "0.1.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#1a1b1c",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "io.github.joakimcarlsson.pandemonium.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Pandemonium connects to the server that runs your agents."
+      }
+    },
+    "android": {
+      "package": "io.github.joakimcarlsson.pandemonium.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#1a1b1c",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ]
+  }
+}
