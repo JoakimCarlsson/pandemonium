@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { feelTap } from '../haptics.ts';
 import { useSnapshot } from '../session/ServerProvider.tsx';
 import { useTheme } from '../theme.ts';
 
@@ -47,7 +48,10 @@ export function Button({
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => {
+        feelTap();
+        onPress();
+      }}
       style={({ pressed }) => ({
         minHeight: 48,
         paddingHorizontal: 18,
@@ -95,7 +99,10 @@ export function RoundButton({
       accessibilityState={{ disabled }}
       disabled={disabled}
       hitSlop={6}
-      onPress={onPress}
+      onPress={() => {
+        feelTap();
+        onPress();
+      }}
       style={({ pressed }) => ({
         width: 40,
         height: 40,
@@ -147,7 +154,10 @@ export function Choices<Value extends string>({
             key={option.value}
             accessibilityRole="radio"
             accessibilityState={{ checked }}
-            onPress={() => onChoose(option.value)}
+            onPress={() => {
+              feelTap();
+              onChoose(option.value);
+            }}
             style={{
               flexDirection: 'row',
               alignItems: 'center',

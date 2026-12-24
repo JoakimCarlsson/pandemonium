@@ -4,6 +4,7 @@ import { ActivityIndicator, Linking, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Page } from '../components/controls.tsx';
+import { feelDone } from '../haptics.ts';
 import { usePairing } from '../session/usePairing.ts';
 import { useTheme } from '../theme.ts';
 import { readPairing } from '../wire/address.ts';
@@ -37,6 +38,7 @@ export default function Scan() {
     setStranger(!pairing);
     if (pairing) {
       taken.current = true;
+      feelDone();
       start(pairing);
     }
   };

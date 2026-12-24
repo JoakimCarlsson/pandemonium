@@ -17,6 +17,9 @@ import { Workbench, type Snapshot } from './workbench.ts';
 /** Where the server is kept in the phone's keychain. */
 const KEY = 'server';
 
+/** Where the sessions marked as unread are kept. */
+const UNREAD = 'unread';
+
 /** The server the app is set to, and how to change it. */
 interface Chosen {
   /** The server, `null` when none is set, or `undefined` while the keychain is read. */
@@ -40,6 +43,20 @@ async function kept(): Promise<Server | null> {
   }
 }
 
+/** Reads the sessions marked as unread, none when they cannot be read. */
+async function keptUnread(): Promise<number[]> {
+  try {
+    return JSON.parse((await SecureStore.getItemAsync(UNREAD)) ?? '[]') as number[];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the sessions marked as unread for the next start of the app. */
+function keepUnread(unread: number[]): void {
+  SecureStore.setItemAsync(UNREAD, JSON.stringify(unread)).catch(() => undefined);
+}
+
 /**
  * Holds the connection to the server the app is set to, for every screen inside.
  *
@@ -51,8 +68,8 @@ export function ServerProvider({ children }: { children: ReactNode }) {
   const [workbench, setWorkbench] = useState<Workbench | null>(null);
 
   useEffect(() => {
-    kept().then((found) => {
-      setWorkbench(found ? new Workbench(found) : null);
+    Promise.all([kept(), keptUnread()]).then(([found, unread]) => {
+      setWorkbench(found ? new Workbench(found, unread, keepUnread) : null);
       setServer(found);
     });
   }, []);
@@ -79,7 +96,8 @@ export function ServerProvider({ children }: { children: ReactNode }) {
     } else {
       await SecureStore.deleteItemAsync(KEY);
     }
-    setWorkbench(chosen ? new Workbench(chosen) : null);
+    await SecureStore.deleteItemAsync(UNREAD);
+    setWorkbench(chosen ? new Workbench(chosen, [], keepUnread) : null);
     setServer(chosen);
   }, []);
 
@@ -105,6 +123,7 @@ export function useServer(): Chosen {
 const NOTHING: Snapshot = {
   connection: { state: 'connecting' },
   sessions: null,
+  unread: [],
   projects: [],
   agents: [],
   choices: [],

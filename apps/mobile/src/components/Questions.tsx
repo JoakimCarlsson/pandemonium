@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
+import { feelTap } from '../haptics.ts';
 import { COLUMN } from '../layout.ts';
 import { MONO, useTheme } from '../theme.ts';
 import type { Inquiry, Permission, Reply, TrustRequest, Verdict } from '../wire/types.ts';
@@ -172,7 +173,10 @@ export function InquiryCard({
             key={label}
             accessibilityRole={question.multiple ? 'checkbox' : 'radio'}
             accessibilityState={{ checked: picked }}
-            onPress={() => pick(label)}
+            onPress={() => {
+              feelTap();
+              pick(label);
+            }}
             style={{
               borderRadius: 12,
               borderWidth: 1,

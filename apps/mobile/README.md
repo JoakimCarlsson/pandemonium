@@ -4,6 +4,8 @@ A small client of `pandemonium-server` for when you are away from the desktop.
 It lists the sessions with those waiting for you first, shows a conversation as
 it is written, answers questions and permission requests, sends prompts, stops a
 turn and shows what an agent changed.
+Hold a session in the list to mark it as unread, archive it or delete it. The
+unread marks are kept on the phone and are not shared with the desktop.
 
 It is an [Expo](https://docs.expo.dev) app in TypeScript, for Android and iOS.
 It speaks the protocol in [docs/protocol.md](../../docs/protocol.md) and runs no

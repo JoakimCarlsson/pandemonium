@@ -17,6 +17,8 @@ export interface Snapshot {
   connection: Connection;
   /** The sessions that are not closed, or `null` until the server listed them. */
   sessions: SessionInfo[] | null;
+  /** The sessions the reader marked as unread on this phone. */
+  unread: number[];
   /** The folders of the projects on the computer. */
   projects: string[];
   /** The agents a session can be started with, the one used last first. */
@@ -42,6 +44,9 @@ const GATHER = 50;
 
 /** How long a session may take to start, in milliseconds: its worktree is made first, with the ignored files copied into it. */
 const START = 600_000;
+
+/** How long archiving or deleting a session may take, in milliseconds: its agent is stopped and its worktree removed first. */
+const CLOSE = 120_000;
 
 /** The agents looked for besides those the reader has used. */
 const USUAL = ['claude-code', 'codex', 'openrouter'];
@@ -80,6 +85,7 @@ export class Workbench {
   private snapshot: Snapshot = {
     connection: { state: 'connecting' },
     sessions: null,
+    unread: [],
     projects: [],
     agents: [],
     choices: [],
@@ -97,8 +103,16 @@ export class Workbench {
   /** The last change to what the computer keeps, which the next one waits for so that neither undoes the other. */
   private keeping: Promise<unknown> = Promise.resolve();
 
-  /** @param server - The server to connect to. */
-  constructor(server: Server) {
+  private readonly keepUnread: (unread: number[]) => void;
+
+  /**
+   * @param server - The server to connect to.
+   * @param unread - The sessions marked as unread before.
+   * @param keepUnread - Keeps the sessions marked as unread after they changed.
+   */
+  constructor(server: Server, unread: number[], keepUnread: (unread: number[]) => void) {
+    this.snapshot = { ...this.snapshot, unread };
+    this.keepUnread = keepUnread;
     this.client = new Client(server, {
       connection: (connection) => {
         this.change({ connection });
@@ -131,16 +145,77 @@ export class Workbench {
   }
 
   /**
-   * Opens a session: its events so far are replayed and new ones follow.
+   * Opens a session: its events so far are replayed and new ones follow, and it is no longer marked as unread.
    *
    * @param session - The session's number.
    * @throws When the server cannot be asked or does not know the session.
    */
   async open(session: number): Promise<void> {
+    this.markUnread(session, false);
     if (!this.hearings.has(session)) {
       this.hearings.set(session, new Hearing());
       await this.attach(session);
     }
+  }
+
+  /**
+   * Marks a session as unread or read on this phone.
+   *
+   * @param session - The session's number.
+   * @param marked - Whether it is unread.
+   */
+  markUnread(session: number, marked: boolean): void {
+    const { unread } = this.snapshot;
+    if (unread.includes(session) !== marked) {
+      this.setUnread(marked ? [...unread, session] : unread.filter((held) => held !== session));
+    }
+  }
+
+  /** Shows and keeps `unread` as the sessions marked as unread. */
+  private setUnread(unread: number[]): void {
+    this.change({ unread });
+    this.keepUnread(unread);
+  }
+
+  /**
+   * Archives a session: its agent is stopped and its worktree removed, and its conversation is kept.
+   *
+   * @param session - The session's number.
+   * @param discard - Whether changes that are not committed are removed with the worktree.
+   * @returns Whether it was archived; it is not when it has such changes and `discard` is not set.
+   * @throws When the server cannot be asked or could not archive it.
+   */
+  async archive(session: number, discard: boolean): Promise<boolean> {
+    const { response } = await this.client.request(
+      { request: 'close_session', session, discard },
+      CLOSE,
+    );
+    if (response === 'uncommitted') {
+      return false;
+    }
+    this.gone(session);
+    return true;
+  }
+
+  /**
+   * Deletes a session for good, with its conversation and its worktree.
+   *
+   * @param session - The session's number.
+   * @returns `true` once it is deleted.
+   * @throws When the server cannot be asked or could not delete it.
+   */
+  async remove(session: number): Promise<boolean> {
+    await this.client.request({ request: 'delete_session', session }, CLOSE);
+    this.gone(session);
+    return true;
+  }
+
+  /** Takes a session that was archived or deleted off the list. */
+  private gone(session: number): void {
+    this.markUnread(session, false);
+    this.change({
+      sessions: (this.snapshot.sessions ?? []).filter((info) => info.session !== session),
+    });
   }
 
   /**
@@ -406,7 +481,7 @@ export class Workbench {
         break;
       case 'session_closed':
       case 'session_deleted':
-        this.change({ sessions: sessions.filter((info) => info.session !== message.session) });
+        this.gone(message.session);
         break;
       case 'projects_changed':
         this.change({ projects: message.paths });

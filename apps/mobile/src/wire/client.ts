@@ -1,12 +1,5 @@
 import type { Server } from './address.ts';
-import {
-  VERSION,
-  type Answers,
-  type Request,
-  type Response,
-  type Responses,
-  type ServerMessage,
-} from './types.ts';
+import { VERSION, type Answers, type Request, type Response, type ServerMessage } from './types.ts';
 
 /** How the connection stands. */
 export type Connection =
@@ -138,7 +131,7 @@ export class Client {
   request<Asked extends Request>(
     request: Asked,
     patience = PATIENCE,
-  ): Promise<Responses[Answers[Asked['request']]]> {
+  ): Promise<Extract<Response, { response: Answers[Asked['request']] }>> {
     const socket = this.socket;
     if (!this.ready || !socket) {
       return Promise.reject(new Error('Not connected'));
@@ -150,7 +143,8 @@ export class Client {
         reject(new Error('The server did not answer in time'));
       }, patience);
       this.waiting.set(id, {
-        resolve: (response) => resolve(response as Responses[Answers[Asked['request']]]),
+        resolve: (response) =>
+          resolve(response as Extract<Response, { response: Answers[Asked['request']] }>),
         reject,
         timer,
       });

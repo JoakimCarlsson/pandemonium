@@ -205,6 +205,9 @@ export type Request =
   | { request: 'attach'; session: number; after: number }
   | { request: 'prompt'; session: number; text: string; attachments: [] }
   | { request: 'cancel'; session: number }
+  /** Archives a session; without `discard` one whose worktree has uncommitted changes stays open. */
+  | { request: 'close_session'; session: number; discard: boolean }
+  | { request: 'delete_session'; session: number }
   | { request: 'remove_queued'; session: number; queued: number }
   | { request: 'choose'; session: number; ticket: number; option: string }
   | { request: 'answer'; session: number; ticket: number; replies: Reply[] | null }
@@ -246,6 +249,7 @@ export type Request =
 /** What the server answers, by the name of the answer. */
 export interface Responses {
   done: object;
+  uncommitted: object;
   failed: { message: string };
   sessions: { sessions: SessionInfo[] };
   inspected: {
@@ -281,6 +285,8 @@ export interface Answers {
   attach: 'done';
   prompt: 'done';
   cancel: 'done';
+  close_session: 'done' | 'uncommitted';
+  delete_session: 'done';
   remove_queued: 'done';
   choose: 'done';
   answer: 'done';

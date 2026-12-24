@@ -11,17 +11,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { feelHold, feelTap } from '../haptics.ts';
 import { ago, grouped, type Group } from '../session/listing.ts';
 import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
 import { squareColour, useTheme } from '../theme.ts';
 import type { SessionInfo, Standing } from '../wire/types.ts';
 import { ConnectionBar } from './controls.tsx';
+import { SessionMenu } from './SessionMenu.tsx';
 
 /** The least height of a row, in points. */
 const ROW = 48;
 
-/** The sign of how a session stands. */
-function StandingSign({ standing }: { standing: Standing }) {
+/** The sign of how a session stands, and of whether it is marked as unread while it is idle. */
+function StandingSign({ standing, unread }: { standing: Standing; unread: boolean }) {
   const theme = useTheme();
   return (
     <View style={{ width: 20, alignItems: 'center' }}>
@@ -36,13 +38,14 @@ function StandingSign({ standing }: { standing: Standing }) {
         />
       ) : (
         <View
-          accessibilityLabel="Idle"
+          accessibilityLabel={unread ? 'Unread' : 'Idle'}
           style={{
             width: 8,
             height: 8,
             borderRadius: 4,
             borderWidth: 1,
-            borderColor: theme.subtle,
+            borderColor: unread ? theme.accent : theme.subtle,
+            backgroundColor: unread ? theme.accent : 'transparent',
           }}
         />
       )}
@@ -55,12 +58,16 @@ function Row({
   info,
   now,
   selected,
+  unread,
   onOpen,
+  onHold,
 }: {
   info: SessionInfo;
   now: number;
   selected: boolean;
+  unread: boolean;
   onOpen: () => void;
+  onHold: () => void;
 }) {
   const theme = useTheme();
   return (
@@ -68,6 +75,10 @@ function Row({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onOpen}
+      onLongPress={() => {
+        feelHold();
+        onHold();
+      }}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
@@ -79,8 +90,16 @@ function Row({
         backgroundColor: selected || pressed ? theme.surfaceActive : 'transparent',
       })}
     >
-      <StandingSign standing={info.standing ?? 'idle'} />
-      <Text numberOfLines={1} style={{ flex: 1, color: theme.text, fontSize: 16 }}>
+      <StandingSign standing={info.standing ?? 'idle'} unread={unread} />
+      <Text
+        numberOfLines={1}
+        style={{
+          flex: 1,
+          color: theme.text,
+          fontSize: 16,
+          fontWeight: unread ? '700' : '400',
+        }}
+      >
         {info.title}
       </Text>
       <Text style={{ color: theme.subtle, fontSize: 13 }}>{ago(info.updated, now)}</Text>
@@ -202,6 +221,8 @@ export function SessionList({
   const { server, workbench } = useServer();
   const sessions = useSnapshot((snapshot) => snapshot.sessions);
   const projects = useSnapshot((snapshot) => snapshot.projects);
+  const unread = useSnapshot((snapshot) => snapshot.unread);
+  const [held, setHeld] = useState<SessionInfo | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const groups = useMemo(() => (sessions ? grouped(sessions, projects) : []), [sessions, projects]);
@@ -209,6 +230,7 @@ export function SessionList({
 
   /** Asks for the sessions again. */
   const refresh = async () => {
+    feelTap();
     setRefreshing(true);
     await workbench?.refresh().catch(() => undefined);
     setNow(Date.now());
@@ -269,14 +291,16 @@ export function SessionList({
       <ConnectionBar />
       <SectionList
         sections={groups}
-        extraData={selected}
+        extraData={[selected, unread]}
         keyExtractor={(info) => `${info.session}`}
         renderItem={({ item }) => (
           <Row
             info={item}
             now={Math.max(now, item.updated)}
             selected={item.session === selected}
+            unread={unread.includes(item.session)}
             onOpen={() => go(`/session/${item.session}`)}
+            onHold={() => setHeld(item)}
           />
         )}
         ListHeaderComponent={
@@ -298,6 +322,13 @@ export function SessionList({
           />
         }
       />
+      {held ? (
+        <SessionMenu
+          info={held}
+          selected={held.session === selected}
+          onClose={() => setHeld(null)}
+        />
+      ) : null}
     </View>
   );
 }

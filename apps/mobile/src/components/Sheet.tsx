@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState, type ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { FlatList, KeyboardAvoidingView, Modal, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { feelTap } from '../haptics.ts';
 import { useTheme } from '../theme.ts';
 import { Field } from './controls.tsx';
 
@@ -14,24 +15,29 @@ export interface Row {
   key: string;
   name: string;
   description?: string;
-  checked: boolean;
+  icon?: ComponentProps<typeof Ionicons>['name'];
+  /** Whether picking it loses something. */
+  danger?: boolean;
+  checked?: boolean;
   onPick: () => void;
 }
 
 /**
  * A sheet that comes up from the bottom of the screen with rows to pick from.
  *
- * @param props - What is picked, the rows, what stands under them and what
- * closes the sheet.
+ * @param props - What is picked, what is said about it, the rows, what stands
+ * under them and what closes the sheet.
  * @returns The sheet.
  */
 export function Sheet({
   title,
+  detail,
   rows,
   footer,
   onClose,
 }: {
   title: string;
+  detail?: string;
   rows: readonly Row[];
   footer?: ReactNode;
   onClose: () => void;
@@ -78,6 +84,20 @@ export function Sheet({
           >
             {title}
           </Text>
+          {detail ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{
+                color: theme.text,
+                fontSize: 15,
+                lineHeight: 21,
+                paddingHorizontal: 20,
+                paddingBottom: 10,
+              }}
+            >
+              {detail}
+            </Text>
+          ) : null}
           {rows.length > SEARCH_AFTER ? (
             <Field
               accessibilityLabel="Search"
@@ -98,7 +118,10 @@ export function Sheet({
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ selected: item.checked }}
-                onPress={item.onPick}
+                onPress={() => {
+                  feelTap();
+                  item.onPick();
+                }}
                 style={({ pressed }) => ({
                   flexDirection: 'row',
                   alignItems: 'center',
@@ -109,8 +132,17 @@ export function Sheet({
                   backgroundColor: pressed ? theme.surfaceActive : 'transparent',
                 })}
               >
+                {item.icon ? (
+                  <Ionicons
+                    name={item.icon}
+                    size={20}
+                    color={item.danger ? theme.danger : theme.muted}
+                  />
+                ) : null}
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={{ color: theme.text, fontSize: 16 }}>{item.name}</Text>
+                  <Text style={{ color: item.danger ? theme.danger : theme.text, fontSize: 16 }}>
+                    {item.name}
+                  </Text>
                   {item.description ? (
                     <Text style={{ color: theme.muted, fontSize: 13, lineHeight: 18 }}>
                       {item.description}
@@ -121,7 +153,11 @@ export function Sheet({
               </Pressable>
             )}
             ListEmptyComponent={
-              <Text style={{ color: theme.muted, fontSize: 15, padding: 20 }}>Nothing matches</Text>
+              rows.length > 0 ? (
+                <Text style={{ color: theme.muted, fontSize: 15, padding: 20 }}>
+                  Nothing matches
+                </Text>
+              ) : undefined
             }
           />
           {footer ? (
