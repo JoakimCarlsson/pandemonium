@@ -11,10 +11,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, ConnectionBar, Field } from '../../components/controls.tsx';
+import { ConnectionBar, Field, RoundButton } from '../../components/controls.tsx';
 import { ConversationRow, rowsOf } from '../../components/ConversationItem.tsx';
 import { AskCard, InquiryCard, TrustCard } from '../../components/Questions.tsx';
+import { COLUMN, useWide } from '../../layout.ts';
 import { EMPTY } from '../../session/conversation.ts';
+import { projectOf } from '../../session/listing.ts';
 import { useServer, useSnapshot } from '../../session/ServerProvider.tsx';
 import { useTheme } from '../../theme.ts';
 import type { Request } from '../../wire/types.ts';
@@ -34,9 +36,8 @@ export default function SessionScreen() {
   const session = Number(useLocalSearchParams<{ session: string }>().session);
   const { workbench } = useServer();
   const connected = useSnapshot(({ connection }) => connection.state === 'ready');
-  const title = useSnapshot(
-    ({ sessions }) => sessions?.find((info) => info.session === session)?.title ?? '',
-  );
+  const wide = useWide();
+  const info = useSnapshot(({ sessions }) => sessions?.find((held) => held.session === session));
   const conversation = useSnapshot(({ conversations }) => conversations[session]);
   const { items, working, asks, inquiries, trust, queued, container } = conversation ?? EMPTY;
   const rows = useMemo(() => rowsOf(items), [items]);
@@ -90,7 +91,22 @@ export default function SessionScreen() {
     >
       <Stack.Screen
         options={{
-          title,
+          headerTitle: () => (
+            <View style={{ flexShrink: 1, paddingRight: 12 }}>
+              <Text
+                accessibilityRole="header"
+                numberOfLines={1}
+                style={{ color: theme.text, fontSize: 17, fontWeight: '600' }}
+              >
+                {info?.title}
+              </Text>
+              {info ? (
+                <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 13 }}>
+                  {projectOf(info)}
+                </Text>
+              ) : null}
+            </View>
+          ),
           headerRight: () => (
             <Pressable
               accessibilityRole="button"
@@ -102,7 +118,7 @@ export default function SessionScreen() {
           ),
         }}
       />
-      <ConnectionBar />
+      {wide ? null : <ConnectionBar />}
       <FlatList
         inverted
         data={rows}
@@ -112,7 +128,14 @@ export default function SessionScreen() {
         onScroll={({ nativeEvent }) => setAway(nativeEvent.contentOffset.y > AWAY)}
         maintainVisibleContentPosition={away ? { minIndexForVisible: 0 } : undefined}
         style={{ flex: 1, minHeight: 80 }}
-        contentContainerStyle={{ padding: 16, gap: 14 }}
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: COLUMN,
+          alignSelf: 'center',
+          paddingHorizontal: 20,
+          paddingVertical: 16,
+          gap: 14,
+        }}
         ListHeaderComponent={
           working && !ask && !inquiry ? (
             <View
@@ -158,9 +181,11 @@ export default function SessionScreen() {
       ) : null}
       <View
         style={{
-          borderTopWidth: 1,
-          borderTopColor: theme.border,
-          padding: 12,
+          width: '100%',
+          maxWidth: COLUMN,
+          alignSelf: 'center',
+          paddingHorizontal: 12,
+          paddingTop: 8,
           paddingBottom: 12 + insets.bottom,
           gap: 8,
         }}
@@ -186,26 +211,44 @@ export default function SessionScreen() {
             </Pressable>
           </View>
         ))}
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'flex-end',
+            backgroundColor: theme.raised,
+            borderRadius: 24,
+            padding: 4,
+          }}
+        >
           <Field
             accessibilityLabel="Prompt"
             placeholder={working ? 'Write what comes next' : 'Write to the agent'}
             multiline
             value={draft}
             onChangeText={setDraft}
-            style={{ flex: 1, maxHeight: 140 }}
+            style={{
+              flex: 1,
+              minHeight: 40,
+              maxHeight: 140,
+              paddingVertical: 9,
+              backgroundColor: 'transparent',
+            }}
           />
           {working && !draft.trim() ? (
-            <Button
+            <RoundButton
+              icon="stop"
               label="Stop"
-              variant="danger"
+              ink={theme.danger}
+              fill={theme.surfaceActive}
               disabled={busy}
               onPress={() => send({ request: 'cancel', session })}
             />
           ) : (
-            <Button
+            <RoundButton
+              icon="arrow-up"
               label="Send"
-              variant="primary"
+              ink={theme.onAccent}
+              fill={theme.accent}
               disabled={busy || !draft.trim()}
               onPress={prompt}
             />

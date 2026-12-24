@@ -1,54 +1,38 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, Text } from 'react-native';
+import { Image, Text, View } from 'react-native';
 
-import { Button, Field } from '../components/controls.tsx';
-import { useServer } from '../session/ServerProvider.tsx';
+import { Button, Field, Page } from '../components/controls.tsx';
+import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
 import { useTheme } from '../theme.ts';
-import { readAddress } from '../wire/address.ts';
+import { hostOf, readAddress } from '../wire/address.ts';
 
-/**
- * The screen that says which server the app connects to.
- *
- * @returns The screen.
- */
-export default function Connect() {
+/** The form for a server started by hand with a token of its own. */
+function ByHand() {
   const theme = useTheme();
-  const { server, choose } = useServer();
-  const [address, setAddress] = useState(server?.url ?? '');
-  const [token, setToken] = useState(server?.token ?? '');
+  const { choose } = useServer();
+  const [address, setAddress] = useState('');
+  const [token, setToken] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
-
-  /** Keeps `chosen`, or forgets the server, and shows its sessions. */
-  const keep = (chosen: Parameters<typeof choose>[0]) =>
-    choose(chosen).then(
-      () => router.replace('/'),
-      () => setProblem('The phone could not keep the server'),
-    );
 
   /** Reads what was typed and connects to it. */
   const connect = () => {
     const url = readAddress(address);
-    if (url) {
-      keep({ url, token: token.trim() });
-    } else {
-      setProblem('This is not an address. Try desk:6868 or 100.64.0.2:6868.');
+    if (!url) {
+      setProblem('That is not an address. Try desk:6868 or 100.64.0.2:6868.');
+      return;
     }
+    choose({ name: hostOf(url), urls: [url], token: token.trim() }).then(
+      () => router.replace('/'),
+      () => setProblem('The phone could not keep the server.'),
+    );
   };
 
-  const label = { color: theme.muted, fontSize: 14 };
   return (
-    <ScrollView
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ padding: 16, gap: 12, maxWidth: 560 }}
-    >
-      <Text style={label}>
-        The machine that runs your agents, and the token its server was started with. Use a network
-        you trust, such as Tailscale: a plain address is not encrypted.
-      </Text>
+    <View style={{ gap: 12 }}>
       <Field
         accessibilityLabel="Address"
-        placeholder="desk:6868"
+        placeholder="Address, such as desk:6868"
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
@@ -57,7 +41,7 @@ export default function Connect() {
       />
       <Field
         accessibilityLabel="Token"
-        placeholder="Token"
+        placeholder="Token the server was started with"
         autoCapitalize="none"
         autoCorrect={false}
         secureTextEntry
@@ -70,15 +54,65 @@ export default function Connect() {
           {problem}
         </Text>
       ) : null}
+      <Button label="Connect" disabled={!address.trim() || !token.trim()} onPress={connect} />
+    </View>
+  );
+}
+
+/**
+ * The screen that connects the app to a computer, or says which one it is
+ * connected to.
+ *
+ * @returns The screen.
+ */
+export default function Connect() {
+  const theme = useTheme();
+  const { server, choose } = useServer();
+  const connection = useSnapshot((snapshot) => snapshot.connection);
+  const [typing, setTyping] = useState(false);
+  const standing = {
+    ready: 'Connected',
+    connecting: 'Connecting…',
+    lost: 'Not reachable right now',
+    denied: 'Not paired any more. Scan a new code to connect again.',
+  }[connection.state];
+
+  return (
+    <Page>
+      <View style={{ alignItems: 'center', gap: 12, paddingBottom: 12 }}>
+        <Image
+          accessibilityIgnoresInvertColors
+          source={require('../../assets/icon.png')}
+          style={{ width: 72, height: 72, borderRadius: 16, marginBottom: 8 }}
+        />
+        <Text
+          accessibilityRole="header"
+          style={{ color: theme.text, fontSize: 26, fontWeight: '700', textAlign: 'center' }}
+        >
+          {server ? server.name : 'Your agents, away from your desk'}
+        </Text>
+        <Text style={{ color: theme.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' }}>
+          {server
+            ? standing
+            : 'On your computer, open Pandemonium’s Settings, then Phones, and choose Pair a Phone. Then scan the code it shows.'}
+        </Text>
+      </View>
       <Button
-        label="Connect"
-        variant="primary"
-        disabled={!address.trim() || !token.trim()}
-        onPress={connect}
+        label={server ? 'Pair with another computer' : 'Scan code'}
+        variant={server && connection.state !== 'denied' ? 'plain' : 'primary'}
+        onPress={() => router.push('/scan')}
       />
       {server ? (
-        <Button label="Forget this server" variant="danger" onPress={() => keep(null)} />
-      ) : null}
-    </ScrollView>
+        <Button
+          label={`Forget ${server.name}`}
+          variant="danger"
+          onPress={() => choose(null).then(() => router.replace('/connect'))}
+        />
+      ) : typing ? (
+        <ByHand />
+      ) : (
+        <Button label="Type an address instead" variant="quiet" onPress={() => setTyping(true)} />
+      )}
+    </Page>
   );
 }

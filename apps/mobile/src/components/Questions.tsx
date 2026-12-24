@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
+import { COLUMN } from '../layout.ts';
 import { MONO, useTheme } from '../theme.ts';
 import type { Inquiry, Permission, Reply, TrustRequest, Verdict } from '../wire/types.ts';
 import { Button, Field } from './controls.tsx';
@@ -22,30 +23,41 @@ function Card({
     <View
       accessibilityLiveRegion="polite"
       style={{
-        borderTopWidth: 2,
-        borderTopColor: theme.warning,
-        backgroundColor: theme.background,
-        padding: 16,
-        gap: 12,
+        width: '100%',
+        maxWidth: COLUMN - 24,
+        alignSelf: 'center',
         flexShrink: 1,
       }}
     >
-      <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600' }}>{title}</Text>
-      {children ? (
+      <View
+        style={{
+          marginHorizontal: 12,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: theme.warning,
+          backgroundColor: theme.surface,
+          padding: 16,
+          gap: 12,
+          flexShrink: 1,
+        }}
+      >
+        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600' }}>{title}</Text>
+        {children ? (
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            style={{ maxHeight: height * 0.35, flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{ gap: 12 }}
+          >
+            {children}
+          </ScrollView>
+        ) : null}
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          style={{ maxHeight: height * 0.35, flexGrow: 0, flexShrink: 1 }}
-          contentContainerStyle={{ gap: 12 }}
+          style={{ flexGrow: 0, flexShrink: 1, minHeight: 44 }}
         >
-          {children}
+          {actions}
         </ScrollView>
-      ) : null}
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        style={{ flexGrow: 0, flexShrink: 1, minHeight: 44 }}
-      >
-        {actions}
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -71,7 +83,7 @@ export function AskCard({
   const theme = useTheme();
   return (
     <Card
-      title={ask.title}
+      title={ask.command && ask.title.includes(ask.command) ? 'Run this command?' : ask.title}
       actions={
         <View style={{ gap: 8 }}>
           {ask.choices.map((choice) => (
@@ -162,10 +174,10 @@ export function InquiryCard({
             accessibilityState={{ checked: picked }}
             onPress={() => pick(label)}
             style={{
-              borderRadius: 8,
+              borderRadius: 12,
               borderWidth: 1,
-              borderColor: picked ? theme.accent : theme.border,
-              backgroundColor: picked ? theme.surfaceActive : theme.surface,
+              borderColor: picked ? theme.accent : 'transparent',
+              backgroundColor: picked ? theme.surfaceActive : theme.raised,
               padding: 12,
               gap: 2,
             }}

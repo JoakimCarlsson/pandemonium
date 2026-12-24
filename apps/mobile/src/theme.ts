@@ -4,6 +4,8 @@ import { Platform, useColorScheme } from 'react-native';
 export interface Theme {
   background: string;
   surface: string;
+  /** What can be typed in or pressed, over either surface. */
+  raised: string;
   surfaceActive: string;
   border: string;
   text: string;
@@ -22,6 +24,7 @@ export interface Theme {
 const DARK: Theme = {
   background: '#1a1b1c',
   surface: '#202122',
+  raised: '#2a2b2d',
   surfaceActive: '#343536',
   border: '#2a2b2c',
   text: '#d6d6d6',
@@ -40,6 +43,7 @@ const DARK: Theme = {
 const LIGHT: Theme = {
   background: '#fbfbfb',
   surface: '#f4f4f5',
+  raised: '#e9e9ec',
   surfaceActive: '#d8d8dc',
   border: '#e2e2e6',
   text: '#26272a',

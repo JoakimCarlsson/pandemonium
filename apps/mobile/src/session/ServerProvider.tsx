@@ -33,7 +33,8 @@ const Context = createContext<Chosen | null>(null);
 async function kept(): Promise<Server | null> {
   try {
     const text = await SecureStore.getItemAsync(KEY);
-    return text ? (JSON.parse(text) as Server) : null;
+    const held = text ? (JSON.parse(text) as Server) : null;
+    return held?.urls?.length ? held : null;
   } catch {
     return null;
   }

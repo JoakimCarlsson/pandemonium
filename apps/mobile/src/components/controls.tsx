@@ -1,10 +1,22 @@
-import { Pressable, Text, TextInput, View, type TextInputProps } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
+import type { ComponentProps, ReactNode } from 'react';
+import {
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type TextInputProps,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSnapshot } from '../session/ServerProvider.tsx';
 import { useTheme } from '../theme.ts';
 
-/** How a button looks: the main action, an ordinary one, or one that refuses or stops something. */
-type Variant = 'primary' | 'plain' | 'danger';
+/** How a button looks: the main action, an ordinary one, one that refuses or stops something, or one that stays in the background. */
+type Variant = 'primary' | 'plain' | 'danger' | 'quiet';
 
 /**
  * A button with a label.
@@ -24,7 +36,12 @@ export function Button({
   disabled?: boolean;
 }) {
   const theme = useTheme();
-  const ink = { primary: theme.onAccent, plain: theme.text, danger: theme.danger }[variant];
+  const { ink, fill } = {
+    primary: { ink: theme.onAccent, fill: theme.accent },
+    plain: { ink: theme.text, fill: theme.raised },
+    danger: { ink: theme.danger, fill: theme.raised },
+    quiet: { ink: theme.muted, fill: 'transparent' },
+  }[variant];
   return (
     <Pressable
       accessibilityRole="button"
@@ -32,21 +49,64 @@ export function Button({
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 44,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: variant === 'primary' ? theme.accent : theme.border,
-        backgroundColor: variant === 'primary' ? theme.accent : theme.surface,
+        minHeight: 48,
+        paddingHorizontal: 18,
+        paddingVertical: 12,
+        borderRadius: 12,
+        backgroundColor: fill,
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: disabled ? 0.5 : pressed ? 0.7 : 1,
+        opacity: disabled ? 0.45 : pressed ? 0.7 : 1,
       })}
     >
-      <Text style={{ color: ink, fontSize: 15, fontWeight: '600', textAlign: 'center' }}>
+      <Text style={{ color: ink, fontSize: 16, fontWeight: '600', textAlign: 'center' }}>
         {label}
       </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * A round button with an icon.
+ *
+ * @param props - The icon, what the button is called to a screen reader, what
+ * pressing does, its colours and whether it can be pressed.
+ * @returns The button.
+ */
+export function RoundButton({
+  icon,
+  label,
+  onPress,
+  ink,
+  fill,
+  disabled = false,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+  ink: string;
+  fill: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      hitSlop={6}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: fill,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: disabled ? 0.35 : pressed ? 0.7 : 1,
+      })}
+    >
+      <Ionicons name={icon} size={20} color={ink} />
     </Pressable>
   );
 }
@@ -64,13 +124,11 @@ export function Field({ style, ...props }: TextInputProps) {
       placeholderTextColor={theme.subtle}
       style={[
         {
-          minHeight: 44,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: theme.border,
-          backgroundColor: theme.surface,
+          minHeight: 48,
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+          borderRadius: 12,
+          backgroundColor: theme.raised,
           color: theme.text,
           fontSize: 16,
         },
@@ -78,6 +136,33 @@ export function Field({ style, ...props }: TextInputProps) {
       ]}
       {...props}
     />
+  );
+}
+
+/**
+ * A screen that says one thing and offers what to do about it, in a column in
+ * its middle, scrolled when there is no room for it.
+ *
+ * @param props - What the column holds, one under another.
+ * @returns The screen.
+ */
+export function Page({ children }: { children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: 24,
+          paddingBottom: 24 + insets.bottom,
+        }}
+      >
+        <View style={{ width: '100%', maxWidth: 400, gap: 12 }}>{children}</View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -91,13 +176,24 @@ export function Empty({ text }: { text: string }) {
   const theme = useTheme();
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <Text style={{ color: theme.muted, fontSize: 15, textAlign: 'center' }}>{text}</Text>
+      <Text
+        style={{
+          color: theme.muted,
+          fontSize: 16,
+          lineHeight: 23,
+          maxWidth: 320,
+          textAlign: 'center',
+        }}
+      >
+        {text}
+      </Text>
     </View>
   );
 }
 
 /**
- * A line saying the app is not connected, shown only while it is not.
+ * A line saying the app is not connected, shown only while it is not. When the
+ * server turned the phone away, pressing it leads to pairing again.
  *
  * @returns The line, or nothing.
  */
@@ -107,17 +203,28 @@ export function ConnectionBar() {
   if (connection.state === 'ready') {
     return null;
   }
+  const denied = connection.state === 'denied';
   const text = {
     connecting: () => 'Connecting…',
     lost: (reason: string) => `${reason}. Trying again…`,
-    denied: (reason: string) => `The server refused: ${reason}`,
+    denied: (reason: string) => `Turned away: ${reason}. Tap to pair again.`,
   }[connection.state](connection.state === 'connecting' ? '' : connection.reason);
   return (
-    <View
+    <Pressable
       accessibilityLiveRegion="polite"
-      style={{ backgroundColor: theme.surfaceActive, paddingHorizontal: 16, paddingVertical: 8 }}
+      accessibilityRole={denied ? 'button' : 'text'}
+      disabled={!denied}
+      onPress={() => router.push('/connect')}
+      style={{
+        backgroundColor: theme.raised,
+        marginHorizontal: 12,
+        marginVertical: 4,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 10,
+      }}
     >
-      <Text style={{ color: theme.text, fontSize: 13 }}>{text}</Text>
-    </View>
+      <Text style={{ color: theme.text, fontSize: 14, lineHeight: 19 }}>{text}</Text>
+    </Pressable>
   );
 }

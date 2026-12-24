@@ -11,24 +11,20 @@ agent itself.
 
 ## Connecting
 
-The app needs the address of a server and the token it was started with. Start
-the server with a token you choose, before opening the window on that machine:
+On the computer, open Pandemonium's Settings, then Phones, and press **Pair a
+Phone**. In the app, press **Scan code**. Each phone gets a token of its own,
+kept in its keychain, and is removed from the same page.
 
-```sh
-pandemonium-server --token TOKEN
-```
+Pairing opens a port for phones on the computer, 6868 unless that is taken, on
+every network it is on. The phone has to reach it: over the same Wi-Fi, or over
+Tailscale when both machines are on it. A firewall on the computer must let the
+port through. The connection is not encrypted by itself, so pair only on a
+network you trust. A paired phone can run commands on the computer through its
+agents.
 
-It listens on `127.0.0.1:6868`. Let your phone reach it over a network you
-trust. With Tailscale on both machines:
-
-```sh
-tailscale serve --bg --tcp 6868 tcp://127.0.0.1:6868
-```
-
-Then enter the machine's name and the token in the app. A plain address is not
-encrypted by the app or the server, so never use one over an open network. An
-`https://` or `wss://` address is encrypted. The token can run commands on that
-machine through its agents; the app keeps it in the phone's keychain.
+**Type an address instead** connects to a server started by hand with
+`pandemonium-server --listen ADDRESS --token TOKEN`, or to one behind an
+`https://` address.
 
 ## Building
 
@@ -57,11 +53,13 @@ An Android emulator reaches a server on the machine it runs on at
   `conversation.ts` takes in events, `workbench.ts` holds a server's sessions
   and asks for missed events after a reconnect.
 - `src/components` and `src/app`: what is drawn, and the screens by their route.
+  From 680 points across, as on an unfolded phone, the sessions stand beside the
+  conversation (`src/layout.ts`).
 
 `src/wire/types.ts` is written by hand and holds only what the app uses. Change
 it with `pm-protocol`.
 
 ## Not built yet
 
-Pairing with a code instead of a typed token, tokens for each device,
-notifications while the app is closed, starting sessions, and merging.
+Notifications while the app is closed, an encrypted relay for when the phone
+cannot reach the computer, starting sessions, and merging.

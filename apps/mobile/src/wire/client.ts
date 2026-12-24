@@ -33,7 +33,7 @@ interface Waiting {
 }
 
 /** How long the server has to let the app in, in milliseconds. */
-const HANDSHAKE = 10_000;
+const HANDSHAKE = 6_000;
 
 /** How long a request waits for its answer, in milliseconds. */
 const PATIENCE = 30_000;
@@ -57,6 +57,8 @@ export class Client {
   private ready = false;
   private stopped = false;
   private attempts = 0;
+  /** Which of the server's addresses is dialled, counted on from the first. */
+  private place = 0;
   private nextId = 1;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private handshake: ReturnType<typeof setTimeout> | undefined;
@@ -80,7 +82,7 @@ export class Client {
     this.listener.connection({ state: 'connecting' });
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.server.url);
+      socket = new WebSocket(this.server.urls[this.place % this.server.urls.length] ?? '');
     } catch (error) {
       this.dropped(error instanceof Error ? error.message : 'The address is not valid');
       return;
@@ -202,6 +204,9 @@ export class Client {
   /** Gives up on `socket` for `reason` and dials again later, unless it was given up on already. */
   private abandon(socket: WebSocket, reason: string): void {
     if (this.socket === socket) {
+      if (!this.ready) {
+        this.place += 1;
+      }
       this.release(reason);
       this.dropped(reason);
     }
@@ -231,7 +236,8 @@ export class Client {
       return;
     }
     this.listener.connection({ state: 'lost', reason });
-    const wait = Math.min(RETRY.first * 2 ** this.attempts, RETRY.longest);
+    const rounds = Math.floor(this.attempts / this.server.urls.length);
+    const wait = Math.min(RETRY.first * 2 ** rounds, RETRY.longest);
     this.attempts += 1;
     clearTimeout(this.retry);
     this.retry = setTimeout(() => this.start(), wait);
