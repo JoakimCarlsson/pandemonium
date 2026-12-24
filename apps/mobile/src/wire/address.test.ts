@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { hostOf, readAddress, readPairing } from './address.ts';
+import { hostOf, readAddress, readPairing, readReach } from './address.ts';
 
 test('addresses are read as they are typed', () => {
   const read = {
@@ -29,6 +29,14 @@ test('a scanned code says where the server is and how to pair', () => {
   for (const other of ['https://example.com/', 'pandemonium://pair?code=ab12', 'desk:6868']) {
     assert.equal(readPairing(other), null, other);
   }
+});
+
+test('a scanned code says how to reach the server from another network', () => {
+  const key = 'ab'.repeat(32);
+  const link = `pandemonium://pair?code=ab12&at=desk&key=${key}&relay=https%3A%2F%2Frelay.example%2F`;
+  const urls = readPairing(link)?.urls ?? [];
+  assert.deepEqual(urls.map(readReach), [null, { key, relay: 'https://relay.example/' }]);
+  assert.equal(readPairing(link.replace(key, 'ab'))?.urls.length, 1);
 });
 
 test('an address is called by its host', () => {

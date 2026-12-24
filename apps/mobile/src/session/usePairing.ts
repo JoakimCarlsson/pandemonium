@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform } from 'react-native';
 
+import { dial } from '../reach.ts';
 import type { Pairing } from '../wire/address.ts';
 import { pair } from '../wire/pair.ts';
 import { useServer } from './ServerProvider.tsx';
@@ -41,7 +42,7 @@ export function usePairing(): Progress {
     setAsking(pairing.name);
     setProblem(null);
     try {
-      await choose(await pair(pairing, phoneName()));
+      await choose(await pair(pairing, phoneName(), dial));
       if (router.canDismiss()) {
         router.dismissAll();
       }

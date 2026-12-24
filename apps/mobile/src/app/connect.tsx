@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 
 import { Button, Field, Page } from '../components/controls.tsx';
+import { route, type Route } from '../reach.ts';
 import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
 import { useTheme } from '../theme.ts';
 import { hostOf, readAddress } from '../wire/address.ts';
@@ -59,6 +60,22 @@ function ByHand() {
   );
 }
 
+/** How often the route is looked at while the screen is open, in milliseconds. */
+const LOOK = 1_000;
+
+/** How a connection from another network travels now, or `null` when there is none. */
+function useRoute(far: boolean): Route | null {
+  const [now, setNow] = useState<Route | null>(null);
+  useEffect(() => {
+    if (!far) {
+      return;
+    }
+    const timer = setInterval(() => setNow(route()), LOOK);
+    return () => clearInterval(timer);
+  }, [far]);
+  return far ? now : null;
+}
+
 /**
  * The screen that connects the app to a computer, or says which one it is
  * connected to.
@@ -70,8 +87,13 @@ export default function Connect() {
   const { server, choose } = useServer();
   const connection = useSnapshot((snapshot) => snapshot.connection);
   const [typing, setTyping] = useState(false);
+  const travels = useRoute(connection.state === 'ready' && connection.far);
   const standing = {
-    ready: 'Connected',
+    ready: {
+      direct: 'Connected over the internet, straight to the computer',
+      relayed: 'Connected over the internet, through the relay',
+      none: 'Connected',
+    }[travels ?? 'none'],
     connecting: 'Connecting…',
     lost: 'Not reachable right now',
     denied: 'Not paired any more. Scan a new code to connect again.',

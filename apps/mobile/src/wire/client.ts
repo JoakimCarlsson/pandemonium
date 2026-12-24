@@ -1,10 +1,14 @@
-import type { Server } from './address.ts';
+import { readReach, type Server } from './address.ts';
 import { VERSION, type Answers, type Request, type Response, type ServerMessage } from './types.ts';
+
+/** Gives the WebSocket address one of a server's addresses is reached at. */
+export type Dial = (url: string) => Promise<string>;
 
 /** How the connection stands. */
 export type Connection =
   | { state: 'connecting' }
-  | { state: 'ready' }
+  /** The app is let in, from another network than the server's own when `far`. */
+  | { state: 'ready'; far: boolean }
   /** The connection dropped or could not be made, and is dialled again. */
   | { state: 'lost'; reason: string }
   /** The server turned the app away, and is not dialled again. */
@@ -25,14 +29,27 @@ interface Waiting {
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** How long the server has to let the app in, in milliseconds. */
-const HANDSHAKE = 6_000;
+/** One try at connecting, and its socket once there is one. */
+interface Attempt {
+  url: string;
+  socket: WebSocket | null;
+}
+
+/**
+ * How long the server has to let the app in, in milliseconds: at its only
+ * address, at one of several on a network the phone may have left, and from
+ * another network.
+ */
+const HANDSHAKE = { only: 6_000, near: 2_500, far: 15_000 };
 
 /** How long a request waits for its answer, in milliseconds. */
 const PATIENCE = 30_000;
 
-/** How long a connection has to prove it still works after the app was away, in milliseconds. */
-const PROBE = 4_000;
+/**
+ * How long a connection has to prove it still works, in milliseconds: after the
+ * app was away, and after the phone changed networks.
+ */
+const PROBE = { away: 4_000, moved: 1_500 };
 
 /** The shortest and longest waits before dialling again, in milliseconds. */
 const RETRY = { first: 500, longest: 15_000 };
@@ -46,7 +63,8 @@ const RETRY = { first: 500, longest: 15_000 };
 export class Client {
   private readonly server: Server;
   private readonly listener: Listener;
-  private socket: WebSocket | null = null;
+  private readonly dial: Dial;
+  private attempt: Attempt | null = null;
   private ready = false;
   private stopped = false;
   private attempts = 0;
@@ -60,38 +78,60 @@ export class Client {
   /**
    * @param server - The server to connect to.
    * @param listener - What is told of the connection and of messages.
+   * @param dial - Gives the WebSocket address an address is reached at.
    */
-  constructor(server: Server, listener: Listener) {
+  constructor(server: Server, listener: Listener, dial: Dial) {
     this.server = server;
     this.listener = listener;
+    this.dial = dial;
   }
 
   /** Dials the server now, unless it is connected or being dialled already. */
   start(): void {
-    if (this.stopped || this.socket) {
+    if (this.stopped || this.attempt) {
       return;
     }
     clearTimeout(this.retry);
     this.listener.connection({ state: 'connecting' });
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(this.server.urls[this.place % this.server.urls.length] ?? '');
-    } catch (error) {
-      this.dropped(error instanceof Error ? error.message : 'The address is not valid');
+    const { urls } = this.server;
+    const url = urls[this.place % urls.length] ?? '';
+    const attempt: Attempt = { url, socket: null };
+    this.attempt = attempt;
+    const patience = readReach(url) ? 'far' : urls.length > 1 ? 'near' : 'only';
+    this.handshake = setTimeout(
+      () => this.abandon(attempt, 'The server did not answer'),
+      HANDSHAKE[patience],
+    );
+    this.dial(url).then(
+      (address) => this.connect(attempt, address),
+      (error) =>
+        this.abandon(attempt, error instanceof Error ? error.message : 'There is no way there'),
+    );
+  }
+
+  /** Opens the socket of `attempt` to the WebSocket at `address`, unless it was given up on. */
+  private connect(attempt: Attempt, address: string): void {
+    if (this.attempt !== attempt) {
       return;
     }
-    this.socket = socket;
-    this.handshake = setTimeout(() => this.abandon(socket, 'The server did not answer'), HANDSHAKE);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(address);
+    } catch (error) {
+      this.abandon(attempt, error instanceof Error ? error.message : 'The address is not valid');
+      return;
+    }
+    attempt.socket = socket;
     socket.onopen = () => {
       socket.send(JSON.stringify({ type: 'hello', version: VERSION, token: this.server.token }));
     };
     socket.onmessage = ({ data }) => {
-      if (this.socket === socket && typeof data === 'string') {
+      if (this.attempt === attempt && typeof data === 'string') {
         this.heard(data);
       }
     };
-    socket.onclose = () => this.abandon(socket, 'The connection was closed');
-    socket.onerror = () => this.abandon(socket, 'The server could not be reached');
+    socket.onclose = () => this.abandon(attempt, 'The connection was closed');
+    socket.onerror = () => this.abandon(attempt, 'The server could not be reached');
   }
 
   /** Closes the connection for good. */
@@ -102,19 +142,23 @@ export class Client {
   }
 
   /**
-   * Makes sure the connection works after the app was in the background, where
-   * a phone may have dropped it without saying so: dials at once when it is
-   * down, and replaces it when it does not answer soon.
+   * Makes sure the connection works after the app was in the background or the
+   * phone changed networks, where it may have dropped without saying so: dials
+   * at once when it is down, and replaces it, by the next address, when it does
+   * not answer soon.
+   *
+   * @param after - What happened.
    */
-  wake(): void {
+  wake(after: keyof typeof PROBE): void {
     if (!this.ready) {
       this.start();
       return;
     }
-    const socket = this.socket;
-    this.request({ request: 'sessions' }, PROBE).catch(() => {
-      if (socket) {
-        this.abandon(socket, 'The connection stopped answering');
+    const attempt = this.attempt;
+    this.request({ request: 'sessions' }, PROBE[after]).catch(() => {
+      if (attempt && this.attempt === attempt) {
+        this.place += 1;
+        this.abandon(attempt, 'The connection stopped answering');
       }
     });
   }
@@ -132,7 +176,7 @@ export class Client {
     request: Asked,
     patience = PATIENCE,
   ): Promise<Extract<Response, { response: Answers[Asked['request']] }>> {
-    const socket = this.socket;
+    const socket = this.attempt?.socket;
     if (!this.ready || !socket) {
       return Promise.reject(new Error('Not connected'));
     }
@@ -165,7 +209,10 @@ export class Client {
         clearTimeout(this.handshake);
         this.ready = true;
         this.attempts = 0;
-        this.listener.connection({ state: 'ready' });
+        this.listener.connection({
+          state: 'ready',
+          far: readReach(this.attempt?.url ?? '') !== null,
+        });
         break;
       case 'denied':
         this.stopped = true;
@@ -195,9 +242,9 @@ export class Client {
     }
   }
 
-  /** Gives up on `socket` for `reason` and dials again later, unless it was given up on already. */
-  private abandon(socket: WebSocket, reason: string): void {
-    if (this.socket === socket) {
+  /** Gives up on `attempt` for `reason` and dials again later, unless it was given up on already. */
+  private abandon(attempt: Attempt, reason: string): void {
+    if (this.attempt === attempt) {
       if (!this.ready) {
         this.place += 1;
       }
@@ -209,8 +256,8 @@ export class Client {
   /** Lets go of the socket and fails every waiting request with `reason`. */
   private release(reason: string): void {
     clearTimeout(this.handshake);
-    const socket = this.socket;
-    this.socket = null;
+    const socket = this.attempt?.socket;
+    this.attempt = null;
     this.ready = false;
     if (socket) {
       socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;

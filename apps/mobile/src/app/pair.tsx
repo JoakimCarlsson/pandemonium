@@ -4,7 +4,7 @@ import { Text } from 'react-native';
 import { Button, Page } from '../components/controls.tsx';
 import { usePairing } from '../session/usePairing.ts';
 import { useTheme } from '../theme.ts';
-import { hostOf, readAddress } from '../wire/address.ts';
+import { hostOf, reachAddress, readAddress } from '../wire/address.ts';
 
 /**
  * The screen a pairing link opens, such as from the phone's own camera. It
@@ -14,17 +14,21 @@ import { hostOf, readAddress } from '../wire/address.ts';
  */
 export default function Pair() {
   const theme = useTheme();
-  const { code, at, name } = useLocalSearchParams<{
+  const { code, at, key, relay, name } = useLocalSearchParams<{
     code?: string;
     at?: string | string[];
+    key?: string;
+    relay?: string;
     name?: string;
   }>();
   const { asking, problem, start } = usePairing();
-  const urls = [at ?? []]
+  const near = [at ?? []]
     .flat()
     .map(readAddress)
     .filter((url) => url !== null);
-  const first = urls[0];
+  const far = reachAddress(key ?? '', relay ?? '');
+  const urls = far ? [...near, far] : near;
+  const first = near[0];
   const words = { color: theme.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' } as const;
   if (!code || first === undefined) {
     return (
@@ -41,7 +45,7 @@ export default function Pair() {
         Pair with {machine}?
       </Text>
       <Text style={words}>
-        This phone will read and answer the agents on {urls.map(hostOf).join(' or ')}. Pair only if
+        This phone will read and answer the agents on {near.map(hostOf).join(' or ')}. Pair only if
         you opened this code on your own computer.
       </Text>
       {problem ? (

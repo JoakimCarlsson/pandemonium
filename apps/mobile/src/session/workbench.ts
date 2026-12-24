@@ -1,3 +1,4 @@
+import { dial } from '../reach.ts';
 import type { Server } from '../wire/address.ts';
 import { Client, type Connection } from '../wire/client.ts';
 import type {
@@ -113,15 +114,19 @@ export class Workbench {
   constructor(server: Server, unread: number[], keepUnread: (unread: number[]) => void) {
     this.snapshot = { ...this.snapshot, unread };
     this.keepUnread = keepUnread;
-    this.client = new Client(server, {
-      connection: (connection) => {
-        this.change({ connection });
-        if (connection.state === 'ready') {
-          this.catchUp().catch(() => undefined);
-        }
+    this.client = new Client(
+      server,
+      {
+        connection: (connection) => {
+          this.change({ connection });
+          if (connection.state === 'ready') {
+            this.catchUp().catch(() => undefined);
+          }
+        },
+        message: (message) => this.heard(message),
       },
-      message: (message) => this.heard(message),
-    });
+      dial,
+    );
   }
 
   /**

@@ -1,6 +1,6 @@
 //! The phones paired with the server: the port it listens for them on, the codes that pair one, and the token each is let in with.
 //!
-//! The port windows connect to stays on the loopback address. Phones get a port of their own, open only while the reader allows phones, where nothing but a code shown in a window or the token of a paired phone lets a client in.
+//! The port windows connect to stays on the loopback address. Phones get a port of their own, open only while the reader allows phones, where nothing but a code shown in a window or the token of a paired phone lets a client in. Phones on other networks come to the same port through an [`Outside`].
 
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use pm_protocol::{DEFAULT_PORT, Phone, PhoneAccess, Response, ServerMessage};
+use pm_reach::Door as Outside;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -26,6 +27,9 @@ const CODE_LIFE: Duration = Duration::from_secs(300);
 /// The most letters of the name a phone gives itself that are kept.
 const LONGEST_NAME: usize = 60;
 
+/// The variable naming the relay phones on other networks find this machine at; empty, it keeps phones to the networks this machine is on.
+const RELAY: &str = "PANDEMONIUM_RELAY";
+
 /// An address of a network phones may share with this machine, asked of the system's routes and never sent anything: one set aside for documentation, which is reached the way the internet is.
 const OUTSIDE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
@@ -40,6 +44,8 @@ struct Kept {
     allowed: bool,
     /// The port it listened on last, which paired phones know.
     port: Option<u16>,
+    /// The secret phones on other networks know this machine by, once one was made.
+    secret: Option<String>,
     /// The phones, the first paired first.
     phones: Vec<Known>,
 }
@@ -76,6 +82,8 @@ struct Held {
     kept: Option<Kept>,
     /// The port phones connect to, while it is open.
     port: Option<Port>,
+    /// The way in for phones on other networks, while it is open.
+    outside: Option<Outside>,
     /// The code that pairs the next phone, and when it was made.
     code: Option<(String, Instant)>,
     /// Why the port could not be opened, when it could not.
@@ -160,17 +168,42 @@ fn escaped(text: &str) -> String {
         .collect()
 }
 
-/// The link a phone pairs with: `code`, the addresses to try and what this machine is called.
-fn link(code: &str, addresses: &[String]) -> String {
+/// The relay phones on other networks find this machine at, or nothing when they are not to; tests stay on this machine.
+fn relay() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let relay = std::env::var(RELAY).unwrap_or_else(|_| pm_reach::RELAY.to_owned());
+    (!relay.is_empty()).then_some(relay)
+}
+
+/// The link a phone pairs with: `code`, the addresses to try, the key and the relay of the way in from other networks when there is one, and what this machine is called.
+fn link(code: &str, addresses: &[String], outside: Option<(&str, &str)>) -> String {
     let places: String = addresses
         .iter()
         .map(|address| format!("&at={address}"))
         .collect();
+    let outside = outside
+        .map(|(key, relay)| format!("&key={key}&relay={}", escaped(relay)))
+        .unwrap_or_default();
     let machine = gethostname::gethostname();
     format!(
-        "pandemonium://pair?code={code}{places}&name={}",
+        "pandemonium://pair?code={code}{places}{outside}&name={}",
         escaped(&machine.to_string_lossy())
     )
+}
+
+/// Opens the way in for phones on other networks, which leads to `port`. Phones on this machine's own networks do without it when it cannot be opened.
+fn open_outside(held: &mut Held, port: u16) -> Option<Outside> {
+    let relay = relay()?;
+    let secret = held
+        .kept()
+        .secret
+        .get_or_insert_with(pm_reach::new_secret)
+        .clone();
+    Outside::open(&secret, &relay, port)
+        .inspect_err(|error| eprintln!("phones on other networks cannot connect: {error}"))
+        .ok()
 }
 
 /// Opens the port phones connect to, `wanted` when it is free and any other when it is not, and serves the phones that connect until it is closed.
@@ -356,6 +389,7 @@ fn listen(core: &Arc<Core>, held: &mut Held) {
     match open(core, held.kept().port.unwrap_or(DEFAULT_PORT)) {
         Ok(port) => {
             held.kept().port = Some(port.number);
+            held.outside = open_outside(held, port.number);
             held.port = Some(port);
             held.problem = None;
         }
@@ -377,6 +411,7 @@ fn allow(core: &Arc<Core>, allowed: bool) -> Result<(), String> {
     } else {
         held.code = None;
         held.problem = None;
+        held.outside = None;
         held.port.take()
     };
     let saved = held.save();
@@ -440,8 +475,16 @@ pub(crate) fn offer(core: &Arc<Core>) -> Response {
         Ok(code) => code,
         Err(error) => return failed(error.to_string()),
     };
-    let link = link(&code, &access.addresses);
-    core.phones.held().code = Some((code, Instant::now()));
+    let mut held = core.phones.held();
+    let relay = relay();
+    let outside = held
+        .outside
+        .as_ref()
+        .map(Outside::key)
+        .zip(relay.as_deref());
+    let link = link(&code, &access.addresses, outside);
+    held.code = Some((code, Instant::now()));
+    drop(held);
     announce(core);
     Response::PhonePairing {
         link,
@@ -558,15 +601,16 @@ mod tests {
         assert!(phones.pair("code", "Fold").is_err());
     }
 
-    /// A pairing link carries the code, every address and the machine's name, escaped.
+    /// A pairing link carries the code, every address, the way in from other networks and the machine's name, escaped.
     #[test]
     fn a_link_carries_what_a_phone_needs() {
-        let link = link(
-            "ab12",
-            &["192.168.1.5:6868".into(), "100.64.0.2:6868".into()],
-        );
-        assert!(link.starts_with(
+        let addresses = ["192.168.1.5:6868".into(), "100.64.0.2:6868".into()];
+        assert!(link("ab12", &addresses, None).starts_with(
             "pandemonium://pair?code=ab12&at=192.168.1.5:6868&at=100.64.0.2:6868&name="
+        ));
+        let outside = Some(("cd34", "https://relay.example/"));
+        assert!(link("ab12", &addresses[..1], outside).starts_with(
+            "pandemonium://pair?code=ab12&at=192.168.1.5:6868&key=cd34&relay=https%3A%2F%2Frelay.example%2F&name="
         ));
         assert_eq!(escaped("Jo's desk"), "Jo%27s%20desk");
     }

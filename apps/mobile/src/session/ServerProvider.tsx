@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
+import { onNetworkChange } from '../reach.ts';
 import type { Server } from '../wire/address.ts';
 import { Workbench, type Snapshot } from './workbench.ts';
 
@@ -81,10 +82,12 @@ export function ServerProvider({ children }: { children: ReactNode }) {
     workbench.client.start();
     const watching = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        workbench.client.wake();
+        workbench.client.wake('away');
       }
     });
+    const stopWatching = onNetworkChange(() => workbench.client.wake('moved'));
     return () => {
+      stopWatching();
       watching.remove();
       workbench.close();
     };

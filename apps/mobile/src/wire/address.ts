@@ -5,8 +5,9 @@ export interface Server {
   /** What its machine is called. */
   name: string;
   /**
-   * The addresses of its WebSocket, such as `ws://192.168.1.5:6868/`, one for
-   * each network it is reached over, in the order they are tried.
+   * The addresses it is reached at, in the order they are tried: of its
+   * WebSocket, such as `ws://192.168.1.5:6868/`, one for each network it is on,
+   * then the one {@link reachAddress} gives for every other network.
    */
   urls: string[];
   /** The token that lets the app in. */
@@ -34,6 +35,35 @@ const SCHEMES: Record<string, 'ws' | 'wss'> = {
 
 /** What the link in a window's code starts with. */
 const PAIR = 'pandemonium://pair?';
+
+/** What the address of a server on another network starts with. */
+const REACH = 'reach:';
+
+/**
+ * The address of a server on another network.
+ *
+ * @param key - The key the server is known by, as 64 hexadecimal digits.
+ * @param relay - The `https://` address of the relay it is found at.
+ * @returns The address, or `null` when either is not what it should be.
+ */
+export function reachAddress(key: string, relay: string): string | null {
+  return /^[0-9a-f]{64}$/.test(key) && /^https:\/\/[^\s/]+\/?$/.test(relay)
+    ? `${REACH}${key}@${relay}`
+    : null;
+}
+
+/**
+ * Takes an address of {@link reachAddress} apart.
+ *
+ * @param url - Any address of a server.
+ * @returns The key and the relay, or `null` for an address of another kind.
+ */
+export function readReach(url: string): { key: string; relay: string } | null {
+  const at = url.indexOf('@');
+  return url.startsWith(REACH) && at > 0
+    ? { key: url.slice(REACH.length, at), relay: url.slice(at + 1) }
+    : null;
+}
 
 /**
  * Reads the address of a server as a reader types it: `desk`, `100.64.0.2:7000`,
@@ -82,12 +112,10 @@ export function readPairing(link: string): Pairing | null {
   }
   const said = new URLSearchParams(link.slice(PAIR.length));
   const code = said.get('code');
-  const urls = said
-    .getAll('at')
-    .map(readAddress)
-    .filter((url) => url !== null);
+  const reach = reachAddress(said.get('key') ?? '', said.get('relay') ?? '');
+  const urls = [...said.getAll('at').map(readAddress), reach].filter((url) => url !== null);
   const first = urls[0];
-  if (!code || first === undefined) {
+  if (!code || first === undefined || readReach(first)) {
     return null;
   }
   return { code, urls, name: said.get('name') || hostOf(first) };
