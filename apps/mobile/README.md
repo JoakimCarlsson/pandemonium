@@ -18,11 +18,11 @@ Phone**. In the app, press **Scan code**. Each phone gets a token of its own,
 kept in its keychain, and is removed from the same page.
 
 Pairing opens a port for phones on the computer, 6868 unless that is taken, on
-every network it is on. The phone has to reach it: over the same Wi-Fi, or over
-Tailscale when both machines are on it. A firewall on the computer must let the
-port through. The connection is not encrypted by itself, so pair only on a
-network you trust. A paired phone can run commands on the computer through its
-agents.
+every network it is on. On the same Wi-Fi, or over Tailscale when both machines
+are on it, the phone connects straight to that port. A firewall on the computer
+must let the port through. This connection is not encrypted by itself, so use it
+only on a network you trust. A paired phone can run commands on the computer
+through its agents.
 
 The app shows the workspaces, chats and sessions of the Pandemonium whose code was
 scanned. Installs beside each other, such as a preview, keep their own.
@@ -31,10 +31,34 @@ scanned. Installs beside each other, such as a preview, keep their own.
 `pandemonium-server --listen ADDRESS --token TOKEN`, or to one behind an
 `https://` address.
 
+### From another network
+
+Away from home, such as on mobile data, the Android app connects over the
+internet, encrypted between the phone and the computer and with no port to
+forward. A relay helps the two find each other. They then connect straight to
+each other when their networks allow it, and through the relay, which cannot
+read what it carries, when they do not. Press the computer's name in the app to
+see which it is. The computer has to be on, with its server running.
+
+The relay is a public one for development and hobby use, run by the makers of
+[iroh](https://docs.rs/iroh). Start the server with
+`PANDEMONIUM_RELAY=https://relay.example/` to use another, or with
+`PANDEMONIUM_RELAY=` to keep phones to the computer's own networks. Pair the
+phone again after changing it. A phone paired before this was built also has to
+scan a new code. [docs/protocol.md](../../docs/protocol.md#phones-on-other-networks)
+says how it works.
+
 ## Building
 
 You need Node 22.18 or newer, and the Android SDK or Xcode. The app has native
 code of its own, so it runs as a development build and not in Expo Go.
+
+The Android build also compiles `crates/pm-reach`, which takes Rust, the NDK and
+the targets of the phones it is for:
+
+```sh
+rustup target add aarch64-linux-android   # x86_64-linux-android for an emulator
+```
 
 ```sh
 npm ci
@@ -61,12 +85,14 @@ An Android emulator reaches a server on the machine it runs on at
 - `src/components` and `src/app`: what is drawn, and the screens by their route.
   From 680 points across, as on an unfolded phone, the sessions stand beside the
   conversation (`src/layout.ts`).
+- `modules/reach` and `src/reach.ts`: the way to a computer on another network,
+  and word of the phone changing networks. The module builds `crates/pm-reach`
+  for Android and calls it from Kotlin.
 
 `src/wire/types.ts` is written by hand and holds only what the app uses. Change
 it with `pm-protocol`.
 
 ## Not built yet
 
-Notifications while the app is closed, an encrypted relay for when the phone
-cannot reach the computer, adding an account, the history of closed sessions,
-attaching files, and merging.
+Notifications while the app is closed, connecting from another network on iOS,
+adding an account, the history of closed sessions, attaching files, and merging.

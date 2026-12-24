@@ -173,7 +173,7 @@ fn code(link: &str, addresses: &[String], room: f32) {
                 );
                 wrapped_note(
                     &format!(
-                        "The phone has to reach {}. The connection is not encrypted, so pair only on a network you trust, such as your home Wi-Fi or Tailscale.",
+                        "On the same network the phone connects to {}. That connection is not encrypted, so use a network you trust, such as your home Wi-Fi or Tailscale.",
                         addresses.join(" or ")
                     ),
                     words,

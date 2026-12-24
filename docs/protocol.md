@@ -26,7 +26,7 @@ is the same in each: only the way to the server's port differs.
 | WSL    | On Windows, runs `wsl.exe -d <distro> --exec sh -c …` to read the distribution's `server.json`. When no server answers there, installs `pandemonium-server` with the installer if it is missing, starts it as a `wsl.exe` process of its own with `--listen 127.0.0.1:0`, so that it and the distribution outlive the client, and connects to `ws://127.0.0.1:<port>/` through WSL's localhost forwarding. |
 | Dev container | Reads the folder's `devcontainer.json` (`image`, `build`, `workspaceFolder`, `containerEnv`, `mounts`, `runArgs`, `postCreateCommand`), builds or pulls the image, and runs one container per folder, found again by its `pandemonium.folder` label, with the folder mounted at the workspace folder and port 6868 published on `127.0.0.1`. Installs and starts the server in it with `docker exec -d … --listen 0.0.0.0:6868`, reads its `server.json` with `docker exec`, and connects to the published port. Progress is reported step by step while this happens. |
 | Session container | A session started with `container` runs its agent and terminals through `docker exec` in the container of its worktree, made as above. The `devcontainer.json` is refused unless `runArgs` holds only `--init`, `--hostname` and `--env`, the workspace folder is an absolute path without `,`, `=`, quotes or control characters, a Dockerfile build reads only paths inside the worktree, and every entry of `mounts` is a volume, a tmpfs or a bind of a path inside the worktree after links are resolved, with no key besides `type`, `source`, `src`, `target`, `dst`, `destination` and `readonly`. The container is not a security boundary. |
-| Phone | Scans a code a window shows, which names the server's addresses on the local network and on Tailscale, and connects to `ws://<address>:<port>/`. The server listens for phones on a port of its own, 6868 or any other when that is taken, on every network, and only while the reader allows phones. Nothing but a pairing code or the token of a paired phone lets a client in there (see [Phones](#phones)). The connection is not encrypted: use a trusted network. |
+| Phone | Scans a code a window shows, which names the server's addresses on the local network and on Tailscale, and connects to `ws://<address>:<port>/`. The server listens for phones on a port of its own, 6868 or any other when that is taken, on every network, and only while the reader allows phones. Nothing but a pairing code or the token of a paired phone lets a client in there (see [Phones](#phones)). This connection is not encrypted: use a trusted network. From any other network the phone comes to the same port over an encrypted connection (see [Phones on other networks](#phones-on-other-networks)). |
 | Tunnel | Opens a local port and, for each connection, runs `cloudflared access tcp --hostname <hostname>` and pipes the bytes through it. The server's machine runs a named tunnel that points at the port the server listens on, so it only connects outward and opens no port. The token is the one the server was started with, kept by the client. |
 
 A project on another machine is addressed `ssh://<destination>/<folder>` for
@@ -38,8 +38,6 @@ host folder of a dev container is written with `/` as `%2F`, `%` as `%25` and
 whitespace as `%XX`, so that it holds no slash; `<folder>` is the folder inside
 the container. The window keeps the token of each direct or tunnelled server in
 its own settings.
-
-A relay for phones, end-to-end encrypted, is planned and is not built.
 
 The WebSocket path is not checked; use `/`.
 
@@ -85,11 +83,12 @@ The server answers with one of:
 the link a window shows as a QR code:
 
 ```text
-pandemonium://pair?code=f1a1a9e5…&at=192.168.1.5:6868&at=100.64.0.7:6868&name=desk
+pandemonium://pair?code=f1a1a9e5…&at=192.168.1.5:6868&at=100.64.0.7:6868&key=b1ebdfb0…&relay=https%3A%2F%2Frelay.example%2F&name=desk
 ```
 
-Each `at` is an address to try. On the port for phones, a phone that is not
-paired yet says `pair` in place of `hello`:
+Each `at` is an address to try. `key` and `relay` say how to reach the server
+from another network, and are left out when it cannot be. On the port for
+phones, a phone that is not paired yet says `pair` in place of `hello`:
 
 ```json
 { "type": "pair", "version": 1, "code": "f1a1a9e5…", "name": "Galaxy Z Fold" }
@@ -103,6 +102,33 @@ closes the phone's connection, and its token is `denied` afterwards.
 `allow_phones` with `allowed: false` closes the port and the connections of
 every phone, which stay paired. A phone can make every request but `phones`,
 `allow_phones`, `pair_phone` and `forget_phone`, which are answered `failed`.
+
+#### Phones on other networks
+
+While phones are allowed, the server also waits for them at a relay, through
+[iroh](https://docs.rs/iroh) (`crates/pm-reach`). `key` is the server's public
+key, 64 hexadecimal digits, whose secret is kept in `phones.json`, and `relay`
+the `https://` address of the relay.
+
+The phone tries each `at` first. When none answers, it connects to `key` at
+`relay` with the ALPN `pandemonium/phones/1` and opens one bidirectional stream.
+The server joins that stream to its port for phones, so the same WebSocket and
+the same `pair` or `hello` follow, and a phone is let in by nothing less than on
+the local network.
+
+The connection is encrypted between the phone and the server, and the phone
+checks that the server holds the secret of `key`. The relay tells the two of
+each other, and they then connect straight to each other when their networks
+allow it. When they do not, the relay carries what is sent: it cannot read it,
+but sees both addresses and keys, when something is sent and how much. No
+connection from another network can be made while the relay is down.
+
+`PANDEMONIUM_RELAY` in the server's environment names the relay. Set to nothing,
+it keeps phones to the networks the server is on. Without it the server uses a
+public relay of iroh's makers, which is meant for development and hobby use. A
+relay must offer QUIC address discovery, or no straight connection is found. A
+phone keeps the relay it was paired with, so pair it again after changing it,
+and likewise a phone paired before its link had a `key`.
 
 ### Being turned away
 
@@ -1808,8 +1834,8 @@ browser helper that take them are in [browser.md](browser.md#adding-screenshots-
   removed or a session renamed or deleted.
 - A client that reconnects to a server restarted on another port has to read
   `server.json` again itself.
-- The relay and TLS are not built. Direct connections send the token in the
-  clear.
+- TLS is not built. Direct connections send the token in the clear; only phones
+  on other networks connect encrypted.
 
 ## What a phone client needs
 
@@ -1820,5 +1846,6 @@ browser helper that take them are in [browser.md](browser.md#adding-screenshots-
    `seq` after every reconnect. At first connect, `projects` and `sessions`
    say what there is, and `attach` with `after: 0` opens a session.
 5. Drawing of the event types above.
-6. Reaching the server: direct (Tailscale), an ssh tunnel through an ssh
-   library, or the relay once it exists.
+6. Reaching the server: direct (the local network or Tailscale), and from other
+   networks with iroh, as in
+   [Phones on other networks](#phones-on-other-networks).

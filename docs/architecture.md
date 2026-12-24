@@ -22,7 +22,8 @@ machine when none is running, apart from itself so that it outlives the window.
 The protocol is the same whichever way the client reaches the server: a direct
 TCP connection (a trusted network such as Tailscale), an ssh `-W` tunnel to a
 server that is already running (nothing is installed or started over ssh), or,
-later, an end-to-end encrypted relay for phones. The phone app is only
+for a phone on another network, an end-to-end encrypted connection that a relay
+helps to set up. The phone app is only
 another client. The protocol is documented in `docs/protocol.md`; a change to
 `pm-protocol` changes that document in the same commit.
 
@@ -253,6 +254,10 @@ One crate per layer, each depending only on the layers below it.
   for Linux, a dev container and a tunnel that opens no port, and the bridge
   that carries a local port through a program's standard streams; the first two
   start the server themselves.
+  `pm-reach`: joins a phone on another network to the server's port for phones,
+  over iroh. `Door` is the server's end and `Way` the phone's, which the app
+  calls through `native.rs` on Android. It carries bytes and knows nothing of
+  pairing or the protocol; `pm-server` decides who is let in.
 - **Terminal:** `pm-terminal`: the emulator a client keeps for a shell the server
   runs: escape sequences parsed into a grid of cells with scrollback and
   selection. `pm-components` draws it as the terminal dock.
@@ -325,7 +330,8 @@ One crate per layer, each depending only on the layers below it.
   icon themes and command names are read by the window. `docs/extensions.md`
   describes the package.
 - **Phone app:** `apps/mobile`: an Expo app in TypeScript, a client of the
-  server like the window, outside the Cargo workspace.
+  server like the window, outside the Cargo workspace. Its Android build
+  compiles `pm-reach` into the app (`apps/mobile/modules/reach`).
 - **Binary:** `pandemonium`: the root composable of the windows, the app's
   handling of what happens in them and the threads that talk to the servers. It
   wires the layers and implements none of them.
