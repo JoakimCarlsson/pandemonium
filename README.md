@@ -55,7 +55,8 @@ welcome as [issues](https://github.com/JoakimCarlsson/pandemonium/issues).
 - **Remote from the first commit.** The window reaches a server on this machine
   or on another one, over a direct connection on a trusted network such as
   Tailscale or through an ssh tunnel. A project added as `ssh://host/folder`
-  lives on `host`. A phone is only another client.
+  lives on `host`. A phone is only another client: the app in
+  [`apps/mobile`](apps/mobile) answers agents and reads their work.
 - **GPU-native.** Rendered with wgpu, windowed through rustle, and built as
   [rustle](https://github.com/JoakimCarlsson/rustle) composables. No web view.
 - **Agents show, not only tell.** An agent can put a Mermaid diagram or a

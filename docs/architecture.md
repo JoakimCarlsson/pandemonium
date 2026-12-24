@@ -22,7 +22,7 @@ machine when none is running, apart from itself so that it outlives the window.
 The protocol is the same whichever way the client reaches the server: a direct
 TCP connection (a trusted network such as Tailscale), an ssh `-W` tunnel to a
 server that is already running (nothing is installed or started over ssh), or,
-later, an end-to-end encrypted relay for phones. A phone app later is only
+later, an end-to-end encrypted relay for phones. The phone app is only
 another client. The protocol is documented in `docs/protocol.md`; a change to
 `pm-protocol` changes that document in the same commit.
 
@@ -324,6 +324,8 @@ One crate per layer, each depending only on the layers below it.
   its commands). An extension lives on the server of its machine; its themes,
   icon themes and command names are read by the window. `docs/extensions.md`
   describes the package.
+- **Phone app:** `apps/mobile`: an Expo app in TypeScript, a client of the
+  server like the window, outside the Cargo workspace.
 - **Binary:** `pandemonium`: the root composable of the windows, the app's
   handling of what happens in them and the threads that talk to the servers. It
   wires the layers and implements none of them.

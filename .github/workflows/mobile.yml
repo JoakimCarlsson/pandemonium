@@ -1,0 +1,41 @@
+name: Mobile
+
+on:
+  push:
+    branches: [main, next, "release/**"]
+    paths:
+      [
+        "apps/mobile/**",
+        "crates/pm-protocol/**",
+        ".github/workflows/mobile.yml",
+      ]
+  pull_request:
+    paths:
+      [
+        "apps/mobile/**",
+        "crates/pm-protocol/**",
+        ".github/workflows/mobile.yml",
+      ]
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: lint, test and bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npx expo export --platform android --platform ios

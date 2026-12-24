@@ -1,7 +1,7 @@
 # The server protocol
 
-How a client talks to `pandemonium-server`. The window uses it, and so will any
-other client, such as a phone app. The types are in `crates/pm-protocol`; this
+How a client talks to `pandemonium-server`. The window uses it, and so do any
+other clients, such as the phone app. The types are in `crates/pm-protocol`; this
 document says what they mean and how a client behaves.
 
 - **Version:** `1` (`pm_protocol::VERSION`).
