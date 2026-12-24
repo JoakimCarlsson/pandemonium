@@ -22,7 +22,8 @@ function urgency(info: SessionInfo): number {
 
 /**
  * Groups sessions by their workspace. In each group those that wait for the
- * reader come first, then the ones at work, then the latest changed.
+ * reader come first, then the ones at work, then the latest changed. Sessions
+ * of a folder that is no longer a workspace are left out, as on the desktop.
  *
  * @param sessions - The sessions to list.
  * @param projects - The folders of the workspaces, which are listed with or without sessions.
@@ -34,8 +35,7 @@ export function grouped(sessions: readonly SessionInfo[], projects: readonly str
   );
   const chats = sorted.filter(({ chat }) => chat);
   const others = sorted.filter(({ chat }) => !chat);
-  const folders = new Set([...projects, ...others.map(({ repository }) => repository)]);
-  const groups: Group[] = [...folders].map((project) => ({
+  const groups: Group[] = projects.map((project) => ({
     key: `project:${project}`,
     title: nameOf(project),
     project,

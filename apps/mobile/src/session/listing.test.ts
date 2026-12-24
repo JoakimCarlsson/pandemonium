@@ -21,7 +21,7 @@ function info(session: number, said: Partial<SessionInfo>): SessionInfo {
   };
 }
 
-test('every workspace is listed, with what waits for the reader first', () => {
+test('only open workspaces are listed, with what waits for the reader first', () => {
   const sessions = [
     info(1, { standing: 'working' }),
     info(2, {}),
@@ -39,7 +39,6 @@ test('every workspace is listed, with what waits for the reader first', () => {
       ['Chats', [4]],
       ['lib', []],
       ['app', [3, 1, 6, 2]],
-      ['gone', [5]],
     ],
   );
 });
