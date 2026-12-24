@@ -617,7 +617,9 @@ fn converse(
                     ServerMessage::DependencyAudit { directory, audit } => {
                         let _ = reporter.send(Incoming::DependencyAudit { directory, audit });
                     }
-                    ServerMessage::Ready { .. } | ServerMessage::Denied { .. } => {}
+                    ServerMessage::Ready { .. }
+                    | ServerMessage::Denied { .. }
+                    | ServerMessage::SessionStands { .. } => {}
                 }
             }
             Ok(Message::Ping(payload)) => {

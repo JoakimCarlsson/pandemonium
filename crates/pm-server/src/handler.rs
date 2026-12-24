@@ -1192,19 +1192,23 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
             session,
             ticket,
             option,
-        } => with_session(core, session, |held| {
-            if let Some(chat) = &held.chat {
+        } => telling(core, session, |held| match &held.chat {
+            Some(chat) => {
                 chat.choose(ticket, Some(option));
+                held.settle_question(session, ticket)
             }
+            None => Told::new(),
         }),
         Request::Answer {
             session,
             ticket,
             replies,
-        } => with_session(core, session, |held| {
-            if let Some(chat) = &held.chat {
+        } => telling(core, session, |held| match &held.chat {
+            Some(chat) => {
                 chat.answer(ticket, replies);
+                held.settle_question(session, ticket)
             }
+            None => Told::new(),
         }),
         Request::Trust {
             session,

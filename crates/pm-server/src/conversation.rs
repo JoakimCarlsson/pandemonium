@@ -235,6 +235,7 @@ pub(crate) fn from_saved(
                     | Event::Show(_)
                     | Event::Ask(_)
                     | Event::Inquire(_)
+                    | Event::Settled(_)
                     | Event::Trust(_)
             )
             && !(offered && matches!(event, Event::Settings(_)))

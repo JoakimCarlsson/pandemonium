@@ -3,7 +3,7 @@
 use pm_harness::Event;
 use serde::{Deserialize, Serialize};
 
-use crate::{Request, Response, SessionInfo};
+use crate::{Request, Response, SessionInfo, SessionStanding};
 
 /// A message from a client to the server.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -63,6 +63,17 @@ pub enum ServerMessage {
     SessionDeleted {
         /// The session.
         session: u64,
+    },
+    /// A session stands differently: its agent started or ended a turn, or asked the reader something or was answered. Sent to every client, whether or not it watches the session.
+    SessionStands {
+        /// The session.
+        session: u64,
+        /// How it stands now.
+        standing: SessionStanding,
+        /// What it is called now.
+        title: String,
+        /// When it last changed, in milliseconds since the epoch.
+        updated: u64,
     },
     /// Another client changed the projects. Sent to every client but the one that changed them.
     ProjectsChanged {

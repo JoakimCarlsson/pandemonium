@@ -77,6 +77,18 @@ impl Session {
             Event::Plan(plan) => self.plan(plan),
             Event::Ask(question) => self.ask = Some(question),
             Event::Inquire(inquiry) => self.inquiry = Some(Draft::new(inquiry)),
+            Event::Settled(ticket) => {
+                if self.ask.as_ref().is_some_and(|open| open.ticket == ticket) {
+                    self.ask = None;
+                }
+                if self
+                    .inquiry
+                    .as_ref()
+                    .is_some_and(|open| open.inquiry.ticket == ticket)
+                {
+                    self.inquiry = None;
+                }
+            }
             Event::Show(exhibit) => {
                 let reply = self.reply();
                 let at = reply.steps.len();

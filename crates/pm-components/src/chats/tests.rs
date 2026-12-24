@@ -32,6 +32,7 @@ fn listed(session: u64, directory: &str) -> pm_protocol::SessionInfo {
         submodule: None,
         chat: true,
         tree: None,
+        standing: None,
     }
 }
 

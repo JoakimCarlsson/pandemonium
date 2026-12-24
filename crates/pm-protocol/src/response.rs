@@ -4,6 +4,18 @@ use pm_git::{Change, Owner, Repository};
 use pm_harness::Discovery;
 use serde::{Deserialize, Serialize};
 
+/// How a session stands, as a list of sessions shows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStanding {
+    /// Its agent is not on a turn.
+    Idle,
+    /// Its agent is on a turn.
+    Working,
+    /// Its agent is on a turn and waits for the reader to answer something.
+    Waiting,
+}
+
 /// What the server knows about one session, enough to list it and open it again.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -45,6 +57,9 @@ pub struct SessionInfo {
     /// The working tree its agent works in, as a canonical path on its server: two sessions with the same one write to the same checkout. Nothing when the server could not resolve it.
     #[serde(default)]
     pub tree: Option<String>,
+    /// How it stands. Nothing from a server that predates it.
+    #[serde(default)]
+    pub standing: Option<SessionStanding>,
 }
 
 /// What the server knows about one shell.

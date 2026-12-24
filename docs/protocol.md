@@ -1276,14 +1276,16 @@ embedded context, and anything else as a link to the stored file.
 
 ## Changes other clients make
 
-These messages tell a client about changes it did not make itself. Neither is
-sent to the client that made the change.
+These messages tell a client about changes it did not make itself. None is
+sent to the client that made the change, except `session_stands`, which goes to
+every client.
 
 ```json
 { "type": "session_added", "info": { "session": 2, "agent": "codex", … } }
 { "type": "session_closed", "session": 2 }
 { "type": "session_deleted", "session": 2 }
 { "type": "projects_changed", "paths": ["~/code/app", "~/code/lib"] }
+{ "type": "session_stands", "session": 2, "standing": "waiting", "title": "Fix the parser", "updated": 1791968806502 }
 { "type": "browser_sites_changed", "sites": { "zoom": {}, "visits": [] } }
 ```
 
@@ -1299,6 +1301,11 @@ sent to the client that made the change.
 - `browser_sites_changed`: another client changed what the browser remembers
   of sites. `sites` is everything remembered now, as in the `browser_sites`
   answer, and replaces the client's copy.
+- `session_stands`: a session stands differently, whoever caused it. `standing`
+  is `idle` when its agent is not on a turn, `working` when it is, and
+  `waiting` when it is on a turn and waits for the reader to answer an `Ask`,
+  an `Inquire` or a `Trust`. It is sent whether or not the client is attached to
+  the session, so a client can list sessions without replaying them.
 
 A client that was disconnected misses these, so after every connect it asks
 `sessions` and `projects` again.
@@ -1339,7 +1346,7 @@ What an agent does arrives as an `event`, not as a response:
 - A client drops an event whose `seq` it already has, so replays are safe.
 
 A **SessionInfo** is `{session, agent, repository, directory, branch, head,
-base, title, closed, updated, last_seq, running, login, submodule, chat, tree}`. `updated` is milliseconds since the epoch,
+base, title, closed, updated, last_seq, running, login, submodule, chat, tree, standing}`. `updated` is milliseconds since the epoch,
 `last_seq` is the number of the session's latest event, `running` says
 whether its agent is running now, and `login` is the id of the login the
 session runs as, `null` for the agent's own. `submodule` is the path of the
@@ -1353,7 +1360,9 @@ works in, as a canonical path on the server: the nearest folder above its
 folder that holds `.git`, or the folder itself outside a repository, so each
 worktree of a repository has its own. Two sessions with the same `tree` write
 to the same checkout. It is `null` when the server could not resolve the
-folder, and a server that predates it leaves it out.
+folder, and a server that predates it leaves it out. `standing` is how the
+session stands, as `session_stands` tells it; a server that predates it leaves
+it out.
 
 ### Signing in again during a session
 
@@ -1403,6 +1412,7 @@ Events use serde's default form, one key naming the type.
 | `{"Ask": Permission}`         | The agent waits for an answer: send `choose` with the `ticket` and the `id` of a choice.                  |
 | `{"Inquire": Inquiry}`      | The agent waits for answers to a form of questions: send `answer` with the `ticket` and a reply for each question. |
 | `{"Answered": [[question, answer]]}` | A client answered a form of questions. `answer` is null for a question that was skipped. |
+| `{"Settled": ticket}`       | The `Ask` or `Inquire` under `ticket` stopped waiting: a client answered it or abandoned the form. Clear it when it is shown. A question also stops waiting when its turn ends, without this event. |
 | `{"Trust": TrustRequest}`    | The agent left out what the project folder brings until the reader trusts the project, and goes on without it: send `trust` with the `ticket`. Sent when the agent starts and again when what is left out changes; a later request replaces an earlier one. |
 | `{"Trusted": {ticket, verdict}}` | The trust request under `ticket` stopped waiting: a client answered it with `verdict`, or it was dropped (`verdict` null) because the agent it came from stopped. Clear it when it is the one shown. |
 | `{"Finished": null}`          | The turn ended. A string instead of null means it failed with that reason.                                |

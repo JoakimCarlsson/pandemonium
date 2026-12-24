@@ -50,6 +50,8 @@ pub enum Event {
     Inquire(Inquiry),
     /// The reader answered a form of questions: each question with what was answered, or nothing when it was skipped.
     Answered(Vec<(String, Option<String>)>),
+    /// The question or form of questions under this ticket stopped waiting, as a client answered it or abandoned the form.
+    Settled(u64),
     /// The turn ended, with the reason it failed where it did.
     Finished(Option<String>),
     /// The turn ended because the account needs signing in again.
