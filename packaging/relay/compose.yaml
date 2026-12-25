@@ -1,0 +1,14 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?set it in .env}
+      RELAY_PASSWORD: ${RELAY_PASSWORD:?set it in .env}
+      RELAY_EMAIL: ${RELAY_EMAIL:?set it in .env}
+    volumes:
+      - certificates:/certificates
+
+volumes:
+  certificates:

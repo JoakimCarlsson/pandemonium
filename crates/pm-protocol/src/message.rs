@@ -3,7 +3,7 @@
 use pm_harness::Event;
 use serde::{Deserialize, Serialize};
 
-use crate::{Request, Response, SessionInfo};
+use crate::{Request, Response, SessionInfo, SessionStanding};
 
 /// A message from a client to the server.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -16,6 +16,15 @@ pub enum ClientMessage {
         version: u32,
         /// The token the server wants, when it wants one.
         token: Option<String>,
+    },
+    /// The first message of a phone that is not paired yet: the code shown in a window, which lets it in once. Answered with `paired`, then `ready`.
+    Pair {
+        /// The protocol version.
+        version: u32,
+        /// The code.
+        code: String,
+        /// What the phone calls itself.
+        name: String,
     },
     /// A request, to be answered by the response carrying the same `id`.
     Request {
@@ -42,6 +51,11 @@ pub enum ServerMessage {
         /// Why.
         reason: String,
     },
+    /// The phone was paired, and is let in with this token from now on.
+    Paired {
+        /// The token to say hello with.
+        token: String,
+    },
     /// The answer to the request with this `id`.
     Response {
         /// The request it answers.
@@ -64,6 +78,17 @@ pub enum ServerMessage {
         /// The session.
         session: u64,
     },
+    /// A session stands differently: its agent started or ended a turn, or asked the reader something or was answered. Sent to every client, whether or not it watches the session.
+    SessionStands {
+        /// The session.
+        session: u64,
+        /// How it stands now.
+        standing: SessionStanding,
+        /// What it is called now.
+        title: String,
+        /// When it last changed, in milliseconds since the epoch.
+        updated: u64,
+    },
     /// Another client changed the projects. Sent to every client but the one that changed them.
     ProjectsChanged {
         /// The projects now, oldest first.
@@ -73,6 +98,22 @@ pub enum ServerMessage {
     BrowserSitesChanged {
         /// What is remembered now.
         sites: crate::BrowserSites,
+    },
+    /// Whether phones may connect changed, or the phones paired did, or one of them connected or left. Sent to every client that is not a phone.
+    PhonesChanged {
+        /// How things are now.
+        access: crate::PhoneAccess,
+    },
+    /// Where a phone reaches the server from now on, in place of what it knew. Sent to a phone when it connects and when the relay changes, but only while the server is connected to the relay that is set, if any.
+    PhoneWays {
+        /// The addresses to try on the server's own networks, each as `host:port`.
+        addresses: Vec<String>,
+        /// The key the server is known by on other networks, when phones there can reach it.
+        #[serde(default)]
+        key: Option<String>,
+        /// The address of the relay it is found at there, holding its password.
+        #[serde(default)]
+        relay: Option<String>,
     },
     /// Something a session's agent did, numbered so a client can ask for what it missed.
     Event {

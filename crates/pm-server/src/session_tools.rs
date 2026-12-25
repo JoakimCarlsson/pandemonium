@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use pm_harness::Event;
+use pm_harness::{Event, Inquiry, Permission, TrustRequest};
 use pm_protocol::Response;
 use serde_json::{Value, json};
 
@@ -560,21 +560,23 @@ pub(crate) fn state(busy: bool, running: bool, log: &[(u64, Event)]) -> String {
     })
 }
 
-/// Whether the turn `log` ends on waits for the reader: the last thing its agent did was ask a question, ask leave or ask for trust, with nothing after it.
-fn waits_for_reader(log: &[(u64, Event)]) -> bool {
+/// Whether the turn `log` ends on waits for the reader: its agent asked a question, asked leave or asked for trust, and nobody has answered yet.
+pub(crate) fn waits_for_reader(log: &[(u64, Event)]) -> bool {
+    let mut answered = Vec::new();
     log.iter()
         .rev()
-        .take_while(|(_, event)| !matches!(event, Event::Prompted { .. }))
-        .find_map(|(_, event)| match event {
-            Event::Ask(_) | Event::Inquire(_) | Event::Trust(_) => Some(true),
-            Event::Said(_)
-            | Event::Tool(_)
-            | Event::Answered(_)
-            | Event::Trusted { .. }
-            | Event::Subagent(_) => Some(false),
-            _ => None,
+        .map(|(_, event)| event)
+        .take_while(|event| !matches!(event, Event::Prompted { .. }))
+        .any(|event| match event {
+            Event::Settled(ticket) | Event::Trusted { ticket, .. } => {
+                answered.push(*ticket);
+                false
+            }
+            Event::Ask(Permission { ticket, .. })
+            | Event::Inquire(Inquiry { ticket, .. })
+            | Event::Trust(TrustRequest { ticket, .. }) => !answered.contains(ticket),
+            _ => false,
         })
-        .unwrap_or(false)
 }
 
 /// The last `most` characters of `text`, with a mark in front when some were left out.

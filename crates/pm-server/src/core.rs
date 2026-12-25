@@ -2,13 +2,13 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use pm_harness::{Agent, Chat, Event};
-use pm_protocol::{ServerMessage, SessionInfo};
+use pm_protocol::{ServerMessage, SessionInfo, SessionStanding};
 
 use crate::debugs::Debugging;
 use crate::documents::Documents;
@@ -89,12 +89,17 @@ impl Outbox {
     /// Queues `message` for the client and wakes the thread that sends it, failing when the client is gone.
     pub(crate) fn send(&self, message: ServerMessage) -> Result<(), Gone> {
         self.sender.send(message).map_err(|_| Gone)?;
+        self.wake();
+        Ok(())
+    }
+
+    /// Wakes the thread that sends to the client.
+    fn wake(&self) {
         if let Ok(held) = self.waker.lock()
             && let Some(waker) = held.as_ref()
         {
             let _ = waker.wake();
         }
-        Ok(())
     }
 }
 
@@ -104,6 +109,28 @@ pub(crate) struct Connection {
     pub(crate) outbox: Outbox,
     /// The sessions the client watches.
     pub(crate) attached: Mutex<HashSet<u64>>,
+    /// The number of the paired phone the client is, or nothing for a window.
+    pub(crate) phone: Option<u64>,
+    /// Whether the server is to hang up on the client.
+    pub(crate) closing: AtomicBool,
+}
+
+impl Connection {
+    /// A client reached through `outbox`, watching nothing yet: the paired phone numbered `phone`, or a window.
+    pub(crate) fn new(outbox: Outbox, phone: Option<u64>) -> Self {
+        Self {
+            outbox,
+            attached: Mutex::new(HashSet::new()),
+            phone,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    /// Has the thread of the connection hang up.
+    pub(crate) fn close(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.outbox.wake();
+    }
 }
 
 /// One session: an agent working in a folder, and everything it has done.
@@ -134,6 +161,8 @@ pub(crate) struct Session {
     pub(crate) handoff: Option<crate::handoff::Handoff>,
     /// The requests waiting for the agent's answer about the files of a turn, the one asked first first; the agent answers them in the order they were asked.
     pub(crate) file_waiters: VecDeque<Sender<pm_harness::FileNews>>,
+    /// How the clients were last told the session stands.
+    pub(crate) told_standing: SessionStanding,
 }
 
 impl Session {
@@ -158,6 +187,7 @@ impl Session {
             resume_before: None,
             handoff: None,
             file_waiters: VecDeque::new(),
+            told_standing: SessionStanding::Idle,
         }
     }
 
@@ -210,6 +240,23 @@ impl Session {
             Event::Finished(_) | Event::SignedOut { .. } | Event::Failed(_) => false,
             _ => open,
         })
+    }
+
+    /// How the session stands.
+    pub(crate) fn standing(&self) -> SessionStanding {
+        if !self.busy {
+            SessionStanding::Idle
+        } else if crate::session_tools::waits_for_reader(&self.log) {
+            SessionStanding::Waiting
+        } else {
+            SessionStanding::Working
+        }
+    }
+
+    /// Notes, for the session numbered `number`, that the question or form under `ticket` was answered, and returns what it noted.
+    pub(crate) fn settle_question(&mut self, number: u64, ticket: u64) -> Told {
+        let event = Event::Settled(ticket);
+        vec![(number, self.note(number, &event), event)]
     }
 
     /// Ends the turn the log leaves open, numbered `number`, as stopped for `reason`, and returns what it noted; nothing when no turn is open.
@@ -396,6 +443,8 @@ pub(crate) struct Core {
     pub(crate) folders: Folders,
     /// The auditors of the dependencies of the folders clients watch.
     pub(crate) audits: crate::audits::Audits,
+    /// The phones paired with the server.
+    pub(crate) phones: crate::phones::Phones,
 }
 
 impl Core {
@@ -413,6 +462,7 @@ impl Core {
             installs: Installs::default(),
             folders: Folders::new(),
             audits: crate::audits::Audits::default(),
+            phones: crate::phones::Phones::default(),
         })
     }
 
@@ -521,17 +571,52 @@ impl Core {
                 submodule: session.meta.submodule.clone(),
                 chat: session.meta.chat,
                 tree: tree_of(&session.directory),
+                standing: Some(session.standing()),
             })
             .collect();
         infos.sort_by_key(|info| info.session);
         infos
     }
 
-    /// Tells the clients watching each session about the events noted in `told`.
+    /// Tells the clients watching each session about the events noted in `told`, and every client about the sessions that stand differently for them.
     pub(crate) fn tell_all(&self, told: Told) {
+        let mut moved: Vec<u64> = told
+            .iter()
+            .filter(|(_, _, event)| moves_standing(event))
+            .map(|(session, _, _)| *session)
+            .collect();
+        moved.sort_unstable();
+        moved.dedup();
         for (session, seq, event) in told {
             self.tell(session, seq, &event);
         }
+        for session in moved {
+            self.tell_standing(session);
+        }
+    }
+
+    /// Tells every client how the session numbered `number` stands, when that is not what they were last told.
+    fn tell_standing(&self, number: u64) {
+        let message = {
+            let Ok(mut sessions) = self.sessions.lock() else {
+                return;
+            };
+            let Some(session) = sessions.get_mut(&number) else {
+                return;
+            };
+            let standing = session.standing();
+            if session.told_standing == standing {
+                return;
+            }
+            session.told_standing = standing;
+            ServerMessage::SessionStands {
+                session: number,
+                standing,
+                title: session.meta.title.clone(),
+                updated: session.meta.updated,
+            }
+        };
+        self.broadcast(&message, None);
     }
 
     /// Tells the clients watching `session` about `event`, numbered `seq`.
@@ -584,6 +669,22 @@ impl Core {
         }
         self.tell_all(told);
     }
+}
+
+/// Whether `event` can change how its session stands: a turn started or ended, or a question was asked or answered.
+fn moves_standing(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Prompted { .. }
+            | Event::Finished(_)
+            | Event::Failed(_)
+            | Event::SignedOut { .. }
+            | Event::Ask(_)
+            | Event::Inquire(_)
+            | Event::Settled(_)
+            | Event::Trust(_)
+            | Event::Trusted { .. }
+    )
 }
 
 /// The time now, in milliseconds since the epoch.

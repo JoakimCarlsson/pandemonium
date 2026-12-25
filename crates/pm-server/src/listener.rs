@@ -3,7 +3,7 @@
 use std::net::TcpListener;
 use std::time::Duration;
 
-use crate::connection::serve;
+use crate::connection::{Door, serve};
 use crate::core::{BELL, Core};
 use crate::credential::write_credential;
 use pm_protocol::{Build, Credential};
@@ -21,7 +21,7 @@ pub struct Settings {
 }
 
 /// A token made of random bytes, as hexadecimal.
-fn random_token() -> std::io::Result<String> {
+pub(crate) fn random_token() -> std::io::Result<String> {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -52,6 +52,7 @@ pub fn run(settings: Settings) -> std::io::Result<()> {
     crate::machine::start_sweeping(core.clone());
     crate::folders::start(core.clone());
     crate::session_tools::start(core.clone());
+    crate::phones::start(&core);
     let watching = core.clone();
     std::thread::spawn(move || {
         loop {
@@ -62,7 +63,7 @@ pub fn run(settings: Settings) -> std::io::Result<()> {
     });
     for stream in listener.incoming().flatten() {
         let (core, token) = (core.clone(), token.clone());
-        std::thread::spawn(move || serve(&core, stream, &token));
+        std::thread::spawn(move || serve(&core, stream, Door::Windows(&token)));
     }
     Ok(())
 }

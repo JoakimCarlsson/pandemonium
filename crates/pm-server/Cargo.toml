@@ -30,6 +30,7 @@ pm-store.workspace = true
 pm-task.workspace = true
 pm-transport.workspace = true
 pm-treesitter.workspace = true
+pm-reach.workspace = true
 pm-update.workspace = true
 portable-pty = "0.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -41,6 +42,8 @@ chrono = { version = "0.4.45", default-features = false, features = [
   "clock",
   "std",
 ] }
+sha2 = "0.11.1"
+gethostname = "1"
 
 [features]
 otlp = ["omc-diagnostics/otlp"]

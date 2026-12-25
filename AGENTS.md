@@ -42,7 +42,8 @@
 - Keep `pm-protocol` and `pm-plugin-api` append-only. Add fields and variants;
   never remove or repurpose existing ones.
 - Update [docs/protocol.md](docs/protocol.md) in the same change as
-  `pm-protocol`. Update [docs/extensions.md](docs/extensions.md) when changing
+  `pm-protocol`, and `apps/mobile/src/wire/types.ts` when the phone app uses
+  what changed. Update [docs/extensions.md](docs/extensions.md) when changing
   the extension package format.
 - Run `make languages` after changing a language folder to regenerate
   `languages/languages.json` and its checksums.
@@ -160,12 +161,15 @@ the new tag.
   successful compilation alone does not verify rendering.
 - For settings UI changes, inspect both `settings-<section>` and
   `settings-<section>-narrow`; the narrow window is 640 by 420.
+- For changes in `apps/mobile`, run `npm run fmt`, `npm run lint` and `npm test`
+  there, and look at the changed screen on an emulator or a phone.
 - For documentation-only changes, check links and the diff; builds and UI
   snapshots are unnecessary.
 
 ## Reference docs
 
-- Use [README.md](README.md) for setup, build commands and snapshot usage.
+- Use [README.md](README.md) for setup, build commands and snapshot usage, and
+  [apps/mobile/README.md](apps/mobile/README.md) for the phone app.
 - Use [docs/architecture.md](docs/architecture.md) when choosing a crate or
   changing layer boundaries.
 - Use [docs/protocol.md](docs/protocol.md) for requests, events and reconnects;

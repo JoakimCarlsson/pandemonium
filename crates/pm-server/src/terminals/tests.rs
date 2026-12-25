@@ -1,8 +1,8 @@
 //! Tests of the shells the server runs.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pm_protocol::ServerMessage;
@@ -28,10 +28,7 @@ fn announces_a_page_a_shell_serves() {
         .open_shell(&directory, "here", None, (80, 24), &BTreeMap::new(), None)
         .expect("shell");
     let (outbox, inbox) = channel();
-    let connection = Arc::new(Connection {
-        outbox: crate::core::Outbox::new(outbox),
-        attached: Mutex::new(HashSet::new()),
-    });
+    let connection = Arc::new(Connection::new(crate::core::Outbox::new(outbox), None));
     assert!(core.attach_terminal(&connection, number, 0));
     std::thread::sleep(Duration::from_millis(500));
     let port = std::net::TcpListener::bind("127.0.0.1:0")

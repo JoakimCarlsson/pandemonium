@@ -96,6 +96,16 @@ lists! {
     PresetControls => PRESET_CONTROLS, 200 * crate::settings_slots::PRESET_COLUMNS as u64;
     /// The choices of how many days the usage page covers, in the order of [`crate::settings_usage::RANGES`].
     UsageRanges => USAGE_RANGES, 8;
+    /// The switches letting phones connect to a server, by the server's place on the phones page.
+    PhoneSwitches => PHONE_SWITCHES, 100;
+    /// The buttons showing the code that pairs a phone with a server, by the server's place on the phones page.
+    PhonePairs => PHONE_PAIRS, 100;
+    /// The buttons forgetting a paired phone, by its place among the phones of every server.
+    PhoneRemoves => PHONE_REMOVES, 1000;
+    /// The buttons opening the form of a server's relay, by the server's place on the phones page.
+    PhoneRelays => PHONE_RELAYS, 100;
+    /// The buttons taking a server's relay away, by the server's place on the phones page.
+    PhoneRelayRemoves => PHONE_RELAY_REMOVES, 100;
 }
 
 /// The rows of one list of the settings window: which list, and how many rows it has room for.

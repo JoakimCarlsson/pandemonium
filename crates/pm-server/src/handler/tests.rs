@@ -1,9 +1,8 @@
 //! Tests of starting chats and closing sessions.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use super::*;
@@ -155,10 +154,7 @@ fn a_chat_works_in_a_scratch_folder_of_its_own() {
     let core = Core::new();
     core.number_from(CHAT);
     let (outbox, _inbox) = std::sync::mpsc::channel();
-    let connection = Arc::new(Connection {
-        outbox: crate::core::Outbox::new(outbox),
-        attached: Mutex::new(HashSet::new()),
-    });
+    let connection = Arc::new(Connection::new(crate::core::Outbox::new(outbox), None));
     let made = seat(
         &core,
         pm_harness::agents()[0],
@@ -230,7 +226,7 @@ fn a_rated_reply_lands_in_the_sessions_trace() {
     let serving = core.clone();
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().expect("accepted");
-        crate::connection::serve(&serving, stream, "token");
+        crate::connection::serve(&serving, stream, crate::connection::Door::Windows("token"));
     });
     let client = pm_client::Client::connect(
         pm_protocol::Target {

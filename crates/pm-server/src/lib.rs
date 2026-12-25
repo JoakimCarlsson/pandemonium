@@ -32,6 +32,8 @@ mod listener;
 mod local_history;
 mod machine;
 mod mcp_endpoint;
+mod pages;
+mod phones;
 mod provider;
 mod queue;
 mod releases;

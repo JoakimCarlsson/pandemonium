@@ -1,8 +1,9 @@
 //! One client's connection: the handshake, then requests in and messages out.
 
 use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pm_protocol::{ClientMessage, ServerMessage, VERSION};
@@ -77,7 +78,7 @@ fn is_quiet(error: &tungstenite::Error) -> bool {
 }
 
 /// Whether the two texts are the same, taking as long to say so whatever they hold.
-fn same(left: &str, right: &str) -> bool {
+pub(crate) fn same(left: &str, right: &str) -> bool {
     left.len() == right.len()
         && left
             .bytes()
@@ -86,48 +87,87 @@ fn same(left: &str, right: &str) -> bool {
             == 0
 }
 
-/// Reads the first message of the connection and lets the client in when it is a hello with the right token.
-fn greet(socket: &mut WebSocket<TcpStream>, token: &str) -> bool {
+/// Which port a client came to, and so what lets it in.
+#[derive(Clone, Copy)]
+pub(crate) enum Door<'a> {
+    /// The port of the windows, which this token lets in.
+    Windows(&'a str),
+    /// The port of the phones, which the code of a window or the token of a paired phone lets in.
+    Phones,
+}
+
+/// A client that was let in: the number of the phone it is, or nothing for a window.
+type Guest = Option<u64>;
+
+/// Who the client is that says `first` at `door`, with the token it is given when it was just paired.
+///
+/// # Errors
+///
+/// Fails with why the client is turned away.
+fn admit(
+    core: &Core,
+    first: ClientMessage,
+    door: Door<'_>,
+) -> Result<(Guest, Option<String>), String> {
+    let (ClientMessage::Hello { version, .. } | ClientMessage::Pair { version, .. }) = &first
+    else {
+        return Err("the first message was not a hello".to_owned());
+    };
+    if *version != VERSION {
+        return Err(format!(
+            "the server speaks protocol {VERSION}, not {version}"
+        ));
+    }
+    match (first, door) {
+        (ClientMessage::Hello { token, .. }, Door::Windows(wanted)) => token
+            .is_some_and(|given| same(&given, wanted))
+            .then_some((None, None))
+            .ok_or_else(|| "the token is wrong".to_owned()),
+        (ClientMessage::Hello { token, .. }, Door::Phones) => token
+            .and_then(|given| core.phones.known(&given))
+            .map(|phone| (Some(phone), None))
+            .ok_or_else(|| "this phone is not paired any more".to_owned()),
+        (ClientMessage::Pair { code, name, .. }, Door::Phones) => {
+            let (phone, token) = core.phones.pair(&code, &name)?;
+            Ok((Some(phone), Some(token)))
+        }
+        _ => Err("phones are not paired on this port".to_owned()),
+    }
+}
+
+/// Reads the first message of the connection and lets the client in when `door` opens for it, giving who it is; nothing when it was turned away.
+fn greet(core: &Core, socket: &mut WebSocket<TcpStream>, door: Door<'_>) -> Option<Guest> {
     let started = Instant::now();
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let hello = serde_json::from_str::<ClientMessage>(&text);
-                return match hello {
-                    Ok(ClientMessage::Hello {
-                        version,
-                        token: given,
-                    }) => {
-                        if version != VERSION {
-                            let reason =
-                                format!("the server speaks protocol {VERSION}, not {version}");
-                            send(socket, &ServerMessage::Denied { reason });
-                            false
-                        } else if !given.as_deref().is_some_and(|given| same(given, token)) {
-                            let reason = "the token is wrong".to_owned();
-                            send(socket, &ServerMessage::Denied { reason });
-                            false
-                        } else {
-                            send(
-                                socket,
-                                &ServerMessage::Ready {
-                                    version: VERSION,
-                                    server: env!("CARGO_PKG_VERSION").to_owned(),
-                                },
-                            )
-                        }
+                let first = serde_json::from_str::<ClientMessage>(&text).ok()?;
+                let (guest, token) = match admit(core, first, door) {
+                    Ok(admitted) => admitted,
+                    Err(reason) => {
+                        send(socket, &ServerMessage::Denied { reason });
+                        return None;
                     }
-                    _ => false,
                 };
+                if let Some(token) = token
+                    && !send(socket, &ServerMessage::Paired { token })
+                {
+                    return None;
+                }
+                let ready = ServerMessage::Ready {
+                    version: VERSION,
+                    server: env!("CARGO_PKG_VERSION").to_owned(),
+                };
+                return send(socket, &ready).then_some(guest);
             }
-            Ok(Message::Close(_)) => return false,
+            Ok(Message::Close(_)) => return None,
             Ok(_) => {}
             Err(error) if is_quiet(&error) => {
                 if started.elapsed() > HELLO_WAIT {
-                    return false;
+                    return None;
                 }
             }
-            Err(_) => return false,
+            Err(_) => return None,
         }
     }
 }
@@ -144,32 +184,43 @@ fn prepare(socket: &WebSocket<TcpStream>) -> Option<(mio::Poll, mio::net::TcpStr
     Some((poll, watched))
 }
 
-/// Serves the client on `stream` until it goes away. The thread sleeps until the client says something or a message is queued for it.
-pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, token: &str) {
-    let _ = stream.set_read_timeout(Some(TICK));
+/// Serves the client on `stream`, which came to `door`, until it goes away. The thread sleeps until the client says something or a message is queued for it.
+pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, door: Door<'_>) {
+    let _ = stream.set_read_timeout(Some(HELLO_WAIT));
     let _ = stream.set_nodelay(true);
     let Ok(mut socket) = tungstenite::accept(stream) else {
         return;
     };
-    if !greet(&mut socket, token) {
+    let _ = socket.get_ref().set_read_timeout(Some(TICK));
+    let Some(phone) = greet(core, &mut socket, door) else {
         return;
-    }
+    };
     let (outbox, pending) = mpsc::channel::<ServerMessage>();
     let Some((mut poll, _watched)) = prepare(&socket) else {
         return;
     };
-    let connection = Arc::new(Connection {
-        outbox: Outbox::new(outbox),
-        attached: Mutex::new(std::collections::HashSet::new()),
-    });
+    let connection = Arc::new(Connection::new(Outbox::new(outbox), phone));
     if let Ok(waker) = mio::Waker::new(poll.registry(), QUEUED) {
         connection.outbox.wake_with(Arc::new(waker));
     }
     if let Ok(mut connections) = core.connections.lock() {
         connections.push(connection.clone());
     }
+    if let Some(phone) = phone {
+        if core.phones.arrived(phone) {
+            crate::phones::tell_ways(core, std::slice::from_ref(&connection));
+        } else {
+            connection.close();
+        }
+        crate::phones::announce(core);
+    }
     let mut events = mio::Events::with_capacity(4);
     'serving: loop {
+        if connection.closing.load(Ordering::Acquire) {
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            break;
+        }
         while let Ok(message) = pending.try_recv() {
             if !send(&mut socket, &message) {
                 break 'serving;
@@ -203,6 +254,9 @@ pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, token: &str) {
     }
     if let Ok(mut connections) = core.connections.lock() {
         connections.retain(|held| !Arc::ptr_eq(held, &connection));
+    }
+    if phone.is_some() {
+        crate::phones::announce(core);
     }
     crate::handler::release_queues(core, &connection);
     crate::browser_tools::forget(&connection);
@@ -280,7 +334,7 @@ mod tests {
         let core = Core::new();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            serve(&core, stream, "token");
+            serve(&core, stream, Door::Windows("token"));
         });
         let client = pm_client::Client::connect(
             pm_protocol::Target {
@@ -323,7 +377,7 @@ mod tests {
         let core = Core::new();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            serve(&core, stream, "token");
+            serve(&core, stream, Door::Windows("token"));
         });
         let client = pm_client::Client::connect(
             pm_protocol::Target {

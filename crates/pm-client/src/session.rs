@@ -64,6 +64,8 @@ pub enum Incoming {
     ProjectsChanged(Vec<String>),
     /// Another client changed what the browser remembers of sites; this is what is remembered now.
     BrowserSitesChanged(pm_protocol::BrowserSites),
+    /// Whether phones may connect to the server, or the ones paired with it, changed; this is how things are now.
+    PhonesChanged(pm_protocol::PhoneAccess),
     /// Something a shell printed, which has not been reported before.
     TerminalOutput {
         /// The shell.
@@ -448,6 +450,7 @@ fn converse(
             request: Request::Attach {
                 session: *session,
                 after,
+                recent: None,
             },
         };
         if let Err(reason) = send(socket, &message) {
@@ -480,6 +483,7 @@ fn converse(
                             request: Request::Attach {
                                 session,
                                 after: from,
+                                recent: None,
                             },
                         };
                         if let Err(reason) = send(socket, &message) {
@@ -565,6 +569,9 @@ fn converse(
                     ServerMessage::ProjectsChanged { paths } => {
                         let _ = reporter.send(Incoming::ProjectsChanged(paths));
                     }
+                    ServerMessage::PhonesChanged { access } => {
+                        let _ = reporter.send(Incoming::PhonesChanged(access));
+                    }
                     ServerMessage::BrowserSitesChanged { sites } => {
                         let _ = reporter.send(Incoming::BrowserSitesChanged(sites));
                     }
@@ -617,7 +624,11 @@ fn converse(
                     ServerMessage::DependencyAudit { directory, audit } => {
                         let _ = reporter.send(Incoming::DependencyAudit { directory, audit });
                     }
-                    ServerMessage::Ready { .. } | ServerMessage::Denied { .. } => {}
+                    ServerMessage::Ready { .. }
+                    | ServerMessage::Paired { .. }
+                    | ServerMessage::Denied { .. }
+                    | ServerMessage::PhoneWays { .. }
+                    | ServerMessage::SessionStands { .. } => {}
                 }
             }
             Ok(Message::Ping(payload)) => {

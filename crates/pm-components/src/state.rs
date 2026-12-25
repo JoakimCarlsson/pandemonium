@@ -580,6 +580,15 @@ pub enum Outgoing {
         /// The sessions' numbers; every session when empty.
         sessions: Vec<u64>,
     },
+    /// Asks every connected server which phones are paired with it.
+    Phones,
+    /// Asks the server on `host` to do something about phones.
+    PhoneOrder {
+        /// The machine the server is on, or nothing for this one.
+        host: Option<String>,
+        /// What to do.
+        order: crate::settings_phones::PhoneOrder,
+    },
     /// Asks every connected server what its sessions used over the last `days` days, today included.
     UsageReport {
         /// How many days the report covers.
@@ -2374,6 +2383,7 @@ impl WorkspaceState {
             id if crate::settings_agents::is_key_field(id) => self.key_field(id),
             id if crate::settings_pages::is_setting_field(id) => self.setting_field(id),
             id if crate::settings_machines::is_machine_field(id) => self.machine_field(id),
+            id if crate::settings_phones::is_relay_field(id) => self.relay_field(id),
             id if crate::settings_models::is_model_field(id) => self.model_field(id),
             id if crate::settings_slots::is_slot_field(id) => self.slot_field(id),
             Target::Settings(SettingsEvent::SettingsFind) => Some(&self.settings_page.find),

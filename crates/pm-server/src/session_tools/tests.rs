@@ -227,7 +227,26 @@ fn states_follow_the_log() {
         state(true, true, &numbered(vec![prompted.clone()])),
         "working"
     );
-    assert!(state(true, true, &numbered(vec![prompted.clone(), asking])).starts_with("waiting"));
+    assert!(
+        state(
+            true,
+            true,
+            &numbered(vec![
+                prompted.clone(),
+                asking.clone(),
+                Event::Said("meanwhile".to_owned())
+            ])
+        )
+        .starts_with("waiting")
+    );
+    assert_eq!(
+        state(
+            true,
+            true,
+            &numbered(vec![prompted.clone(), asking, Event::Settled(1)])
+        ),
+        "working"
+    );
     assert_eq!(
         state(
             false,

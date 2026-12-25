@@ -36,6 +36,7 @@ pm-plugin = { path = "crates/pm-plugin" }
 pm-agent-library = { path = "crates/pm-agent-library" }
 pm-mcp = { path = "crates/pm-mcp" }
 pm-update = { path = "crates/pm-update" }
+pm-reach = { path = "crates/pm-reach" }
 
 [profile.dist]
 inherits = "release"

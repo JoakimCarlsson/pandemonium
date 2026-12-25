@@ -1,7 +1,7 @@
 # The server protocol
 
-How a client talks to `pandemonium-server`. The window uses it, and so will any
-other client, such as a phone app. The types are in `crates/pm-protocol`; this
+How a client talks to `pandemonium-server`. The window uses it, and so do any
+other clients, such as the phone app. The types are in `crates/pm-protocol`; this
 document says what they mean and how a client behaves.
 
 - **Version:** `1` (`pm_protocol::VERSION`).
@@ -15,7 +15,7 @@ document says what they mean and how a client behaves.
 
 ## Connecting
 
-A client reaches the server one of six ways. The protocol on the connection
+A client reaches the server one of several ways. The protocol on the connection
 is the same in each: only the way to the server's port differs.
 
 | Way    | What the client does                                                                                                                                                                                         |
@@ -26,6 +26,7 @@ is the same in each: only the way to the server's port differs.
 | WSL    | On Windows, runs `wsl.exe -d <distro> --exec sh -c …` to read the distribution's `server.json`. When no server answers there, installs `pandemonium-server` with the installer if it is missing, starts it as a `wsl.exe` process of its own with `--listen 127.0.0.1:0`, so that it and the distribution outlive the client, and connects to `ws://127.0.0.1:<port>/` through WSL's localhost forwarding. |
 | Dev container | Reads the folder's `devcontainer.json` (`image`, `build`, `workspaceFolder`, `containerEnv`, `mounts`, `runArgs`, `postCreateCommand`), builds or pulls the image, and runs one container per folder, found again by its `pandemonium.folder` label, with the folder mounted at the workspace folder and port 6868 published on `127.0.0.1`. Installs and starts the server in it with `docker exec -d … --listen 0.0.0.0:6868`, reads its `server.json` with `docker exec`, and connects to the published port. Progress is reported step by step while this happens. |
 | Session container | A session started with `container` runs its agent and terminals through `docker exec` in the container of its worktree, made as above. The `devcontainer.json` is refused unless `runArgs` holds only `--init`, `--hostname` and `--env`, the workspace folder is an absolute path without `,`, `=`, quotes or control characters, a Dockerfile build reads only paths inside the worktree, and every entry of `mounts` is a volume, a tmpfs or a bind of a path inside the worktree after links are resolved, with no key besides `type`, `source`, `src`, `target`, `dst`, `destination` and `readonly`. The container is not a security boundary. |
+| Phone | Scans a code a window shows, which names the server's addresses on the local network and on Tailscale, and connects to `ws://<address>:<port>/`. The server listens for phones on a port of its own, 6868 or any other when that is taken, on every network, and only while the reader allows phones. Nothing but a pairing code or the token of a paired phone lets a client in there (see [Phones](#phones)). This connection is not encrypted: use a trusted network. From any other network the phone comes to the same port over an encrypted connection (see [Phones on other networks](#phones-on-other-networks)). |
 | Tunnel | Opens a local port and, for each connection, runs `cloudflared access tcp --hostname <hostname>` and pipes the bytes through it. The server's machine runs a named tunnel that points at the port the server listens on, so it only connects outward and opens no port. The token is the one the server was started with, kept by the client. |
 
 A project on another machine is addressed `ssh://<destination>/<folder>` for
@@ -37,8 +38,6 @@ host folder of a dev container is written with `/` as `%2F`, `%` as `%25` and
 whitespace as `%XX`, so that it holds no slash; `<folder>` is the folder inside
 the container. The window keeps the token of each direct or tunnelled server in
 its own settings.
-
-A relay for phones, end-to-end encrypted, is planned and is not built.
 
 The WebSocket path is not checked; use `/`.
 
@@ -77,6 +76,74 @@ The server answers with one of:
 { "type": "ready", "version": 1, "server": "0.12.0" }
 { "type": "denied", "reason": "the token is wrong" }
 ```
+
+### Phones
+
+`pair_phone` makes a code, good for one phone and five minutes, and answers with
+the link a window shows as a QR code:
+
+```text
+pandemonium://pair?code=f1a1a9e5…&at=192.168.1.5:6868&at=100.64.0.7:6868&key=b1ebdfb0…&relay=https%3A%2F%2Frelay.example%2F&name=desk
+```
+
+Each `at` is an address to try. `key` and `relay` say how to reach the server
+from another network, and are left out when it cannot be. On the port for
+phones, a phone that is not paired yet says `pair` in place of `hello`:
+
+```json
+{ "type": "pair", "version": 1, "code": "f1a1a9e5…", "name": "Galaxy Z Fold" }
+{ "type": "paired", "token": "5d0c11ab…" }
+{ "type": "ready", "version": 1, "server": "0.12.0" }
+```
+
+The phone keeps the token and says `hello` with it from then on. The server
+keeps only its SHA-256, in `phones.json` in the data folder. `forget_phone`
+closes the phone's connection, and its token is `denied` afterwards.
+`allow_phones` with `allowed: false` closes the port and the connections of
+every phone, which stay paired. A phone can make every request but `phones`,
+`allow_phones`, `pair_phone`, `forget_phone` and `set_phone_relay`, which are
+answered `failed`.
+
+#### Phones on other networks
+
+While phones are allowed, the server also waits for them at a relay, through
+[iroh](https://docs.rs/iroh) (`crates/pm-reach`). `key` is the server's public
+key, 64 hexadecimal digits, whose secret is kept in `phones.json`, and `relay`
+the `https://` address of the relay, with the password it asks for in it:
+`https://:password@relay.example/`.
+
+The phone tries each `at` first. When none answers, it connects to `key` at
+`relay` with the ALPN `pandemonium/phones/1` and opens one bidirectional stream.
+The server joins that stream to its port for phones, so the same WebSocket and
+the same `pair` or `hello` follow, and a phone is let in by nothing less than on
+the local network.
+
+The connection is encrypted between the phone and the server, and the phone
+checks that the server holds the secret of `key`. The relay tells the two of
+each other, and they then connect straight to each other when their networks
+allow it. When they do not, the relay carries what is sent: it cannot read it,
+but sees both addresses and keys, when something is sent and how much. No
+connection from another network can be made while the relay is down.
+
+None of this happens until `set_phone_relay` names a relay; without one the
+link has no `key` and no `relay`. `packaging/relay` holds a relay to run. A
+relay must offer QUIC address discovery, or most networks allow no straight
+connection.
+
+After `ready`, and again when the relay changes, the server tells a phone where
+to reach it from then on. The phone keeps this in place of what its link said:
+
+```json
+{ "type": "phone_ways", "addresses": ["192.168.1.5:6868"], "key": "b1ebdfb0…", "relay": "https://:password@relay.example/" }
+```
+
+`key` and `relay` are null when the server cannot be reached from other
+networks. Nothing is sent while the server is not connected to the relay that is
+set, so a relay that does not work never takes the place of one that does. The
+relay before is kept for 15 seconds after a change, so that phones connected
+through it hear of the new one.
+
+### Being turned away
 
 `denied` is sent for a protocol version that differs and for a wrong or missing
 token, and the server then closes the connection. The server sends nothing
@@ -139,7 +206,8 @@ request with exactly one `response` carrying the same `id`.
 | `delete_session`| `session`                                                                                      | `done`          |
 | `rename_session`| `session`, `title`                                                                              | `done`          |
 | `set`          | `session`, `setting`, `value`                                                                    | `done`          |
-| `attach`       | `session`, `after`                                                                               | `done`          |
+| `attach`       | `session`, `after`, `recent` (optional)                                                          | `done`, or `attached` with `recent` |
+| `earlier`      | `session`, `before`, `items`                                                                     | `earlier`       |
 | `inspect`      | `directory`, `base`                                                                              | `inspected`     |
 | `standing`     | `directory`                                                                                      | `standing`      |
 | `diffs`        | `directory`, `paths`                                                                             | `diffs`         |
@@ -154,6 +222,11 @@ request with exactly one `response` carrying the same `id`.
 | `remove_model_server` | `id`                                                                                      | `model_servers` |
 | `find_models`  | `server`: as in `save_model_server`                                                              | `found_models`  |
 | `model_slots`  | `session`: number or null, `change`: `SlotChange` or null                                        | `model_slots`   |
+| `phones`       | none                                                                                             | `phones`        |
+| `allow_phones` | `allowed`                                                                                        | `phones`        |
+| `pair_phone`   | none                                                                                             | `phone_pairing` |
+| `forget_phone` | `phone`                                                                                          | `phones`        |
+| `set_phone_relay` | `address`: as the reader writes it, empty for none, `password` (optional)                     | `phones`        |
 | `browser_sites` | none                                                                                          | `browser_sites` |
 | `browser_visited` | `url`, `title` (optional, empty keeps the title remembered), `id` (optional)                | `done`          |
 | `browser_titled` | `url`, `title`                                                                                | `done`          |
@@ -541,7 +614,10 @@ otherwise).
   other session of the same repository that waits on a request the same way,
   each with a `Trusted` event of its own; `Allow` answers this session alone.
 - **`attach`:** subscribes the connection to a session and replays the events
-  numbered after `after`. See [Events](#events).
+  numbered after `after`. With `after: 0` and `recent`, only the newest page of
+  the conversation is replayed, `recent` items long. See [Events](#events).
+- **`earlier`:** the page of `items` items before the event numbered `before`,
+  which is the `start` of the page the client has. See [Events](#events).
 - **`standing`:** where a folder stands, answered from git's refs alone and so
   at once however many files differ: the branch, the abbreviated head, what the
   branch follows, the operation it is stopped in, and whether the folder is a
@@ -1198,6 +1274,8 @@ embedded context, and anything else as a link to the stored file.
 | `bytes`      | `bytes` (base64): what a file holds, `truncated`: whether it was cut short |
 | `identity`   | `default`, `selected`: who the agent is signed in as, or null |
 | `started`    | `session`, `directory`, `branch` (always null for now), `head` (null without a worktree), `skipped`: `[[path, reason]]` for submodules the worktree could not check out, `tree`: the working tree as in `SessionInfo` |
+| `attached`   | `start`: the `seq` of the event the page starts at, or null when nothing came before it, `turns`: how many of the reader's turns came before the page, `working`: whether the agent was on a turn where it starts |
+| `earlier`    | `events`: `[[seq, event]]` in order, and `start`, `turns` and `working` as in `attached` |
 | `standing`   | `branch`: string or null, `head`: string or null, `tracking`: `{upstream, ahead, behind, remotes}`, `operation`: as in `inspected`, `repositories`: `[{path, branch, head, tracking}]`, `repository`: whether the folder is a repository or holds some |
 | `diffs`      | `files`: `[{path, diff, words}]`, one for each of the files asked for that a repository of the folder holds |
 | `inspected`  | `changes`: `[{path, diff, words, staged, untracked, index, worktree, conflicted, from, submodule, repository, moved, added, removed, lazy}]`, `added` and `removed` the lines the file puts in and takes out, counted over the whole file, and `lazy` true when `diff` and `words` are left out because the file's diff is asked for with `diffs` (an older server leaves `lazy` false and sends them), files inside submodules listed under their paths from the root with `submodule` the submodule's path, files of a folder of repositories listed under their paths from the folder with `repository` the child's folder name and null for one repository, and a submodule checked out at another commit than the one recorded as its own path with `moved`: `{from, to, commits, back}` (abbreviated commits, the subjects between them oldest first, `back` when it went back past them) and an empty `diff`, `commits`: `[string]` or null, `branch`: string or null, `head`: string or null, `tracking`: `{upstream, ahead, behind, remotes}`, `operation`: `Merge`, `Rebase` or `CherryPick` with what git prepared, or null, `repositories` (optional): `[{path, branch, head, tracking}]` for each child of a folder of repositories, empty for one repository; `branch`, `head` and `tracking` then sum up the children: the one branch they are all on or the branches joined by ` · `, the first child's commit, and the commits ahead and behind added up, following something only when every child does |
@@ -1206,6 +1284,8 @@ embedded context, and anything else as a link to the stored file.
 | `mcp_servers` | `servers`: `[{name, target, env, description, website, enabled, extension}]`          |
 | `usage_report` | `report`: `{days: [{day, models}], models: [{model, totals}], sessions: [{session, title, project, updated, totals}], total}`, each `totals` and `total` being `{requests, input, output, cache_read, cache_write, cost, missed}` |
 | `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
+| `phones` | `access`: `{allowed, addresses, phones: [{id, name, paired, seen, connected}], problem, relay: {address, password, connected, problem}}`; `addresses` are where phones reach the server, `paired` and `seen` milliseconds since the Unix epoch, `problem` why the server cannot listen for phones, or null, and `relay` the one set with `set_phone_relay` and how the server stands with it, or null |
+| `phone_pairing` | `link`: what to show as a QR code, `seconds`: how long its code is good for, `access`: as of `phones` |
 | `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
 | `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
 | `model_slots` | `slots`: `[{name, model, backups, resolved, source, inherited, recommended, providers}]`, built-in slots first; `model` and `backups` are the any-provider assignment, `resolved` and `source` are for the conversation's provider (for no provider before a conversation is open), and `source` is `Environment`, `Project`, `User`, `Recommended` or `Main`; `recommended` is the model the harness recommends for the slot; `providers`: `[{provider, model, backups, resolved, source, recommended}]`, one per signed-in provider and per provider with an assignment of its own, where `resolved` and `source` say what a conversation of that provider uses and where it comes from (`Main` when it falls to the conversation's model), filled with no conversation open too; a page showing one provider reads its entry; `presets`: `[{name, slots: [{name, model, backups, providers}], effort}]` |
@@ -1276,15 +1356,18 @@ embedded context, and anything else as a link to the stored file.
 
 ## Changes other clients make
 
-These messages tell a client about changes it did not make itself. Neither is
-sent to the client that made the change.
+These messages tell a client about changes it did not make itself. None is
+sent to the client that made the change, except `session_stands` and
+`phones_changed`, which go to every client they concern.
 
 ```json
 { "type": "session_added", "info": { "session": 2, "agent": "codex", … } }
 { "type": "session_closed", "session": 2 }
 { "type": "session_deleted", "session": 2 }
 { "type": "projects_changed", "paths": ["~/code/app", "~/code/lib"] }
+{ "type": "session_stands", "session": 2, "standing": "waiting", "title": "Fix the parser", "updated": 1791968806502 }
 { "type": "browser_sites_changed", "sites": { "zoom": {}, "visits": [] } }
+{ "type": "phones_changed", "access": { "allowed": true, "addresses": ["192.168.1.5:6868"], "phones": [], "problem": null, "relay": null } }
 ```
 
 - `session_added`: another client started or branched a session. `info` is a
@@ -1299,6 +1382,15 @@ sent to the client that made the change.
 - `browser_sites_changed`: another client changed what the browser remembers
   of sites. `sites` is everything remembered now, as in the `browser_sites`
   answer, and replaces the client's copy.
+- `phones_changed`: whether phones may connect changed, the relay or how the
+  server stands with it did, a phone was paired or
+  forgotten, or one connected or left, whoever caused it. `access` is as in the
+  `phones` answer. It is not sent to phones.
+- `session_stands`: a session stands differently, whoever caused it. `standing`
+  is `idle` when its agent is not on a turn, `working` when it is, and
+  `waiting` when it is on a turn and waits for the reader to answer an `Ask`,
+  an `Inquire` or a `Trust`. It is sent whether or not the client is attached to
+  the session, so a client can list sessions without replaying them.
 
 A client that was disconnected misses these, so after every connect it asks
 `sessions` and `projects` again.
@@ -1337,9 +1429,20 @@ What an agent does arrives as an `event`, not as a response:
 - Events can arrive before the `started` response of the request that made the
   session. A client should hold them until it knows the session.
 - A client drops an event whose `seq` it already has, so replays are safe.
+- A client that shows the end of a long conversation first sends `attach` with
+  `after: 0` and `recent`, the number of items it wants: a prompt, a reply, a
+  thought, a plan, a tool call and a note are one each. The server sends that
+  page's events and then `attached`. A server that predates `recent` replays
+  the whole session and answers `done`.
+- While `start` is not null, `earlier` with `before: start` gives the page
+  before. A page also holds events numbered lower than its `start`: what still
+  stands there, such as the settings, waiting prompts and open questions, and
+  the first word of tool calls the page says more about. When the page before
+  arrives, a client drops those of the later page and tells the conversation
+  again from the events of both. `turns` is what a `Rewound` counts on from.
 
 A **SessionInfo** is `{session, agent, repository, directory, branch, head,
-base, title, closed, updated, last_seq, running, login, submodule, chat, tree}`. `updated` is milliseconds since the epoch,
+base, title, closed, updated, last_seq, running, login, submodule, chat, tree, standing}`. `updated` is milliseconds since the epoch,
 `last_seq` is the number of the session's latest event, `running` says
 whether its agent is running now, and `login` is the id of the login the
 session runs as, `null` for the agent's own. `submodule` is the path of the
@@ -1353,7 +1456,9 @@ works in, as a canonical path on the server: the nearest folder above its
 folder that holds `.git`, or the folder itself outside a repository, so each
 worktree of a repository has its own. Two sessions with the same `tree` write
 to the same checkout. It is `null` when the server could not resolve the
-folder, and a server that predates it leaves it out.
+folder, and a server that predates it leaves it out. `standing` is how the
+session stands, as `session_stands` tells it; a server that predates it leaves
+it out.
 
 ### Signing in again during a session
 
@@ -1403,6 +1508,7 @@ Events use serde's default form, one key naming the type.
 | `{"Ask": Permission}`         | The agent waits for an answer: send `choose` with the `ticket` and the `id` of a choice.                  |
 | `{"Inquire": Inquiry}`      | The agent waits for answers to a form of questions: send `answer` with the `ticket` and a reply for each question. |
 | `{"Answered": [[question, answer]]}` | A client answered a form of questions. `answer` is null for a question that was skipped. |
+| `{"Settled": ticket}`       | The `Ask` or `Inquire` under `ticket` stopped waiting: a client answered it or abandoned the form. Clear it when it is shown. A question also stops waiting when its turn ends, without this event. |
 | `{"Trust": TrustRequest}`    | The agent left out what the project folder brings until the reader trusts the project, and goes on without it: send `trust` with the `ticket`. Sent when the agent starts and again when what is left out changes; a later request replaces an earlier one. |
 | `{"Trusted": {ticket, verdict}}` | The trust request under `ticket` stopped waiting: a client answered it with `verdict`, or it was dropped (`verdict` null) because the agent it came from stopped. Clear it when it is the one shown. |
 | `{"Finished": null}`          | The turn ended. A string instead of null means it failed with that reason.                                |
@@ -1760,8 +1866,8 @@ browser helper that take them are in [browser.md](browser.md#adding-screenshots-
   removed or a session renamed or deleted.
 - A client that reconnects to a server restarted on another port has to read
   `server.json` again itself.
-- The relay and TLS are not built. Direct connections send the token in the
-  clear.
+- TLS is not built. Direct connections send the token in the clear; only phones
+  on other networks connect encrypted.
 
 ## What a phone client needs
 
@@ -1772,5 +1878,6 @@ browser helper that take them are in [browser.md](browser.md#adding-screenshots-
    `seq` after every reconnect. At first connect, `projects` and `sessions`
    say what there is, and `attach` with `after: 0` opens a session.
 5. Drawing of the event types above.
-6. Reaching the server: direct (Tailscale), an ssh tunnel through an ssh
-   library, or the relay once it exists.
+6. Reaching the server: direct (the local network or Tailscale), and from other
+   networks with iroh, as in
+   [Phones on other networks](#phones-on-other-networks).

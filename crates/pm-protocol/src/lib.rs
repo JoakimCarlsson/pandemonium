@@ -12,6 +12,7 @@ mod history;
 mod insights;
 mod machine;
 mod message;
+mod phones;
 mod release;
 mod request;
 mod response;
@@ -44,6 +45,7 @@ pub use machine::{
     SecurityPreferences, ShellPreferences, WorkspacePreferences,
 };
 pub use message::{ClientMessage, ServerMessage};
+pub use phones::{Phone, PhoneAccess, PhoneRelay};
 pub use pm_agent_library as library;
 pub use pm_buffer::{Position, Span};
 pub use pm_dap::{
@@ -60,7 +62,7 @@ pub use pm_lsp::{
 pub use pm_task::Task;
 pub use release::ReleaseAsset;
 pub use request::{Attachment, Login, McpServer, Request, ToolListing};
-pub use response::{Response, SessionInfo, TerminalInfo};
+pub use response::{Response, SessionInfo, SessionStanding, TerminalInfo};
 pub use sites::{
     BrowserSites, PLAIN_ZOOM, VISIT_IDS_KEPT, VISITS_KEPT, Visit, origin_of, site_host_of,
     zoom_percent,

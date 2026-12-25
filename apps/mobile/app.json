@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "Pandemonium",
+    "slug": "pandemonium",
+    "scheme": "pandemonium",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#1a1b1c",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "io.github.joakimcarlsson.pandemonium.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Pandemonium connects to the server that runs your agents."
+      }
+    },
+    "android": {
+      "package": "io.github.joakimcarlsson.pandemonium.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#1a1b1c",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Pandemonium uses the camera to scan the code that pairs it with your computer, and to take photos for your prompts.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pandemonium adds the photos you pick to your prompts.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": ["image/*"],
+            "multipleShareMimeTypes": ["image/*"]
+          }
+        }
+      ]
+    ]
+  }
+}

@@ -363,6 +363,18 @@ pub enum Request {
         session: u64,
         /// The sequence number of the last event the client has.
         after: u64,
+        /// With `after` nought, how many of the newest items of the conversation to replay instead of all of it, answered with `attached`; a server that predates it replays all and answers `done`.
+        #[serde(default)]
+        recent: Option<usize>,
+    },
+    /// The items of a session's conversation before the page that starts at an event; answered with `earlier`.
+    Earlier {
+        /// The session.
+        session: u64,
+        /// The sequence number of the event the page after them starts at.
+        before: u64,
+        /// How many items: a prompt, a reply, a thought, a plan, a tool call or a note each.
+        items: usize,
     },
     /// What a session's folder holds that differs from the last commit, and its own commits.
     Inspect {
@@ -1520,6 +1532,28 @@ pub enum Request {
     DependencyAudit {
         /// The folder.
         directory: String,
+    },
+    /// Whether phones may connect, and the ones paired; answered with `phones`. This and the other requests about phones fail when a phone asks them.
+    Phones,
+    /// Lets phones connect, or stops listening for them and hangs up on those connected; answered with `phones`.
+    AllowPhones {
+        /// Whether they may.
+        allowed: bool,
+    },
+    /// Lets phones connect and makes a code that pairs one phone, in place of the code before; answered with `phone_pairing`.
+    PairPhone,
+    /// Forgets a paired phone, which is hung up on and not let in again; answered with `phones`.
+    ForgetPhone {
+        /// Its number.
+        phone: u64,
+    },
+    /// Sets the relay phones on other networks find the server at, which connected phones are told of; answered with `phones`.
+    SetPhoneRelay {
+        /// Its address, such as `relay.example.com`; empty keeps phones to the server's own networks.
+        address: String,
+        /// The password it asks for, empty when it asks for none.
+        #[serde(default)]
+        password: String,
     },
 }
 

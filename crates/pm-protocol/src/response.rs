@@ -4,6 +4,18 @@ use pm_git::{Change, Owner, Repository};
 use pm_harness::Discovery;
 use serde::{Deserialize, Serialize};
 
+/// How a session stands, as a list of sessions shows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStanding {
+    /// Its agent is not on a turn.
+    Idle,
+    /// Its agent is on a turn.
+    Working,
+    /// Its agent is on a turn and waits for the reader to answer something.
+    Waiting,
+}
+
 /// What the server knows about one session, enough to list it and open it again.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -45,6 +57,9 @@ pub struct SessionInfo {
     /// The working tree its agent works in, as a canonical path on its server: two sessions with the same one write to the same checkout. Nothing when the server could not resolve it.
     #[serde(default)]
     pub tree: Option<String>,
+    /// How it stands. Nothing from a server that predates it.
+    #[serde(default)]
+    pub standing: Option<SessionStanding>,
 }
 
 /// What the server knows about one shell.
@@ -615,6 +630,26 @@ pub enum Response {
         /// The sessions found.
         hits: Vec<crate::ChatHit>,
     },
+    /// The connection is subscribed to a session, and the newest page of its conversation was sent as events before this.
+    Attached {
+        /// The sequence number of the event the page starts at, or nothing when nothing came before it. Events numbered lower were sent because the page builds on them.
+        start: Option<u64>,
+        /// How many of the reader's turns came before the page.
+        turns: u64,
+        /// Whether the agent was on a turn where the page starts.
+        working: bool,
+    },
+    /// A page of a session's conversation from before the one the client has.
+    Earlier {
+        /// Its events with their sequence numbers, in order. Those numbered lower than `start` are there because the page builds on them.
+        events: Vec<(u64, pm_harness::Event)>,
+        /// The sequence number of the event the page starts at, or nothing when nothing came before it.
+        start: Option<u64>,
+        /// How many of the reader's turns came before the page.
+        turns: u64,
+        /// Whether the agent was on a turn where the page starts.
+        working: bool,
+    },
     /// The newest pull request of the branch asked about, or nothing when it has none, its code host is not supported, or the host could not say.
     PullRequest {
         /// The pull request.
@@ -686,6 +721,20 @@ pub enum Response {
     DependencyAudit {
         /// The audit; nothing while auditing is off or before the folder's first audit ended.
         audit: Option<crate::DependencyAudit>,
+    },
+    /// Whether phones may connect and the ones paired, after a `phones`, `allow_phones` or `forget_phone`.
+    Phones {
+        /// How things are now.
+        access: crate::PhoneAccess,
+    },
+    /// What pairs a phone, after a `pair_phone`.
+    PhonePairing {
+        /// The link to show as a QR code: `pandemonium://pair` with the `code`, each address to try as `at`, and the `name` of the server's machine.
+        link: String,
+        /// How many seconds the code is good for.
+        seconds: u64,
+        /// How things are now.
+        access: crate::PhoneAccess,
     },
 }
 
