@@ -1,4 +1,4 @@
-//! What both ends of a connection share.
+//! What the connections from phones are made with.
 
 use std::fmt;
 use std::time::Duration;
@@ -10,13 +10,13 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 
-/// The name of what is spoken over a connection, which both ends must give.
+/// The name of what is spoken over a connection, which the phone must give too.
 pub(crate) const PROTOCOL: &[u8] = b"pandemonium/phones/1";
 
 /// How long letting go of an endpoint may take before it is cut off.
 const PARTING: Duration = Duration::from_secs(1);
 
-/// Why a server could not be opened to, or reached from, another network.
+/// Why a server could not be opened to other networks.
 #[derive(Debug)]
 pub struct Error(String);
 
@@ -45,7 +45,7 @@ pub fn new_secret() -> String {
         .collect()
 }
 
-/// Writes the `address` of a relay and the `password` it asks for, empty when it asks for none, as the one address [`crate::Door`] and [`crate::Way`] take. An address without a scheme is taken as `https://`.
+/// Writes the `address` of a relay and the `password` it asks for, empty when it asks for none, as the one address [`crate::Door`] and phones take. An address without a scheme is taken as `https://`.
 ///
 /// # Errors
 ///
@@ -94,16 +94,14 @@ fn read_relay(relay: &str) -> Result<RelayConfig, Error> {
     })
 }
 
-/// Settings for an endpoint that uses `relay`, an address of [`relay`], and no other service, so that nothing about it is published; and where the relay is.
+/// Settings for an endpoint that uses `relay`, an address of [`relay`], and no other service, so that nothing about it is published.
 ///
 /// # Errors
 ///
 /// Fails when `relay` is no address.
-pub(crate) fn endpoint(relay: &str) -> Result<(Builder, RelayUrl), Error> {
+pub(crate) fn endpoint(relay: &str) -> Result<Builder, Error> {
     let relay = read_relay(relay)?;
-    let url = relay.url.clone();
-    let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(relay.into()));
-    Ok((builder, url))
+    Ok(Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(relay.into())))
 }
 
 /// The threads an endpoint runs on.

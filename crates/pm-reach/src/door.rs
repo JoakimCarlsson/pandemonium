@@ -1,4 +1,4 @@
-//! The server's end.
+//! What phones on other networks connect to.
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -105,7 +105,7 @@ impl Door {
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, Error> {
         let secret: SecretKey = secret.parse().map_err(Error::new)?;
-        let (builder, _) = endpoint(relay)?;
+        let builder = endpoint(relay)?;
         let runtime = runtime()?;
         let endpoint = runtime
             .block_on(
