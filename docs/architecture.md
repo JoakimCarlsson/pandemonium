@@ -255,9 +255,9 @@ One crate per layer, each depending only on the layers below it.
   that carries a local port through a program's standard streams; the first two
   start the server themselves.
   `pm-reach`: joins a phone on another network to the server's port for phones,
-  over iroh. `Door` is the server's end and `Way` the phone's, which the app
-  calls through `native.rs` on Android. It carries bytes and knows nothing of
-  pairing or the protocol; `pm-server` decides who is let in.
+  over iroh. `Door` is the server's end; the phone's is in the app's repository.
+  It carries bytes and knows nothing of pairing or the protocol; `pm-server`
+  decides who is let in.
 - **Terminal:** `pm-terminal`: the emulator a client keeps for a shell the server
   runs: escape sequences parsed into a grid of cells with scrollback and
   selection. `pm-components` draws it as the terminal dock.
@@ -329,9 +329,10 @@ One crate per layer, each depending only on the layers below it.
   its commands). An extension lives on the server of its machine; its themes,
   icon themes and command names are read by the window. `docs/extensions.md`
   describes the package.
-- **Phone app:** `apps/mobile`: an Expo app in TypeScript, a client of the
-  server like the window, outside the Cargo workspace. Its Android build
-  compiles `pm-reach` into the app (`apps/mobile/modules/reach`).
+- **Phone app:** an Expo app in TypeScript, a client of the server like the
+  window, in a repository of its own,
+  [pandemonium-mobile](https://github.com/JoakimCarlsson/pandemonium-mobile),
+  which is released apart from this one.
 - **Binary:** `pandemonium`: the root composable of the windows, the app's
   handling of what happens in them and the threads that talk to the servers. It
   wires the layers and implements none of them.

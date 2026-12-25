@@ -56,8 +56,8 @@ welcome as [issues](https://github.com/JoakimCarlsson/pandemonium/issues).
   or on another one, over a direct connection on a trusted network such as
   Tailscale or through an ssh tunnel. A project added as `ssh://host/folder`
   lives on `host`. A phone is only another client: the app in
-  [`apps/mobile`](apps/mobile) answers agents and reads their work, at home or
-  from another network.
+  [pandemonium-mobile](https://github.com/JoakimCarlsson/pandemonium-mobile)
+  answers agents and reads their work, at home or from another network.
 - **GPU-native.** Rendered with wgpu, windowed through rustle, and built as
   [rustle](https://github.com/JoakimCarlsson/rustle) composables. No web view.
 - **Agents show, not only tell.** An agent can put a Mermaid diagram or a
@@ -178,8 +178,8 @@ against the release's `SHA256SUMS` and put the binary in `~/.local/bin`. The
 window also adds a launcher entry on Linux or `Pandemonium.app` in
 `~/Applications` on macOS.
 
-The phone app for Android is not part of these releases;
-[apps/mobile](apps/mobile/README.md#installing) says how to install it.
+The phone app for Android is released in
+[pandemonium-mobile](https://github.com/JoakimCarlsson/pandemonium-mobile#installing).
 
 ### Preview
 
