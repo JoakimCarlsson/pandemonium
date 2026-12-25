@@ -49,6 +49,10 @@
   format.
 - Run `make languages` after changing a language folder to regenerate
   `languages/languages.json` and its checksums.
+- Clients and servers of different versions work together. When adding a
+  request, raise `REVISION` in `pm-protocol`, once per release, and give the
+  request that number in `Request::revision`. Never raise `VERSION` for an
+  addition: it shuts out every client and server that has another.
 
 ## Building against a local oh-my-crab
 

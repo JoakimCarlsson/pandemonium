@@ -74,5 +74,8 @@ pub use usage::{UsageDay, UsageModel, UsageReport, UsageSession, UsageTotals};
 /// The version of the protocol this build speaks; clients and servers refuse each other when they differ.
 pub const VERSION: u32 = 1;
 
+/// How much has been added to the protocol since revisions were counted, raised by one with every change that adds requests. Clients and servers at different revisions work together: each says its own when they connect, and one that says none is at 0.
+pub const REVISION: u32 = 1;
+
 /// The port a server listens on when it is not told another.
 pub const DEFAULT_PORT: u16 = 6868;
