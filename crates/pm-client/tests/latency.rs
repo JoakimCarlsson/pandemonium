@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pm_client::{Client, Incoming};
-use pm_protocol::{ClientMessage, Request, Response, ServerMessage, Target, VERSION};
+use pm_protocol::{ClientMessage, REVISION, Request, Response, ServerMessage, Target, VERSION};
 use tungstenite::Message;
 
 /// Serves one connection: lets the client in, then answers every request at once.
@@ -26,6 +26,7 @@ fn serve(listener: TcpListener) {
                 &mut socket,
                 ServerMessage::Ready {
                     version: VERSION,
+                    revision: REVISION,
                     server: "test".to_owned(),
                 },
             ),

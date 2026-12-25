@@ -5,6 +5,7 @@ other clients, such as the phone app. The types are in `crates/pm-protocol`; thi
 document says what they mean and how a client behaves.
 
 - **Version:** `1` (`pm_protocol::VERSION`).
+- **Revision:** `1` (`pm_protocol::REVISION`). See [Revisions](#revisions).
 - **Transport:** a WebSocket on a TCP connection. Every message is one text
   message holding one JSON object. Server messages larger than 16 MiB use
   continuation frames, each carrying at most 16 MiB. Clients reassemble them
@@ -67,15 +68,32 @@ since the server started.
 The first message of every connection is `hello`, sent within 5 seconds.
 
 ```json
-{ "type": "hello", "version": 1, "token": "94cca7ed…" }
+{ "type": "hello", "version": 1, "revision": 1, "token": "94cca7ed…" }
 ```
 
 The server answers with one of:
 
 ```json
-{ "type": "ready", "version": 1, "server": "0.12.0" }
+{ "type": "ready", "version": 1, "revision": 1, "server": "0.12.0" }
 { "type": "denied", "reason": "the token is wrong" }
 ```
+
+### Revisions
+
+A client and a server need not be of the same release. `version` changes only
+when the two could not understand each other at all, and must be the same on
+both ends. `revision` counts what has been added since, and may differ. Each end
+says its own, and one that leaves it out is at 0.
+
+- A client does not send a request that came with a later revision than the
+  server's. It tells the reader that the server has to be updated.
+- The server answers a request it does not know with `failed`. A server at
+  revision 0 does not answer it at all.
+- Both ignore fields, messages and events they do not know.
+
+| Revision | Requests it added |
+| -------- | ----------------- |
+| 1        | `earlier`, `phones`, `allow_phones`, `pair_phone`, `forget_phone`, `set_phone_relay` |
 
 ### Phones
 
@@ -91,9 +109,9 @@ from another network, and are left out when it cannot be. On the port for
 phones, a phone that is not paired yet says `pair` in place of `hello`:
 
 ```json
-{ "type": "pair", "version": 1, "code": "f1a1a9e5…", "name": "Galaxy Z Fold" }
+{ "type": "pair", "version": 1, "revision": 1, "code": "f1a1a9e5…", "name": "Galaxy Z Fold" }
 { "type": "paired", "token": "5d0c11ab…" }
-{ "type": "ready", "version": 1, "server": "0.12.0" }
+{ "type": "ready", "version": 1, "revision": 1, "server": "0.12.0" }
 ```
 
 The phone keeps the token and says `hello` with it from then on. The server

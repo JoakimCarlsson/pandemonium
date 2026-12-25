@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pm_protocol::{ClientMessage, Request, Response, ServerMessage, Target, VERSION};
+use pm_protocol::{ClientMessage, REVISION, Request, Response, ServerMessage, Target, VERSION};
 use tungstenite::{Message, WebSocket};
 
 /// How long a dial may take.
@@ -284,8 +284,8 @@ fn is_quiet(error: &tungstenite::Error) -> bool {
     )
 }
 
-/// Dials the server and says hello, returning the connection once the server has let it in.
-fn dial(target: &Target) -> Result<WebSocket<TcpStream>, String> {
+/// Dials the server and says hello, returning the connection once the server has let it in, with the revision of the protocol the server is at.
+fn dial(target: &Target) -> Result<(WebSocket<TcpStream>, u32), String> {
     let address = target
         .address
         .to_socket_addrs()
@@ -301,6 +301,7 @@ fn dial(target: &Target) -> Result<WebSocket<TcpStream>, String> {
         &mut socket,
         &ClientMessage::Hello {
             version: VERSION,
+            revision: REVISION,
             token: Some(target.token.clone()),
         },
     )?;
@@ -308,9 +309,9 @@ fn dial(target: &Target) -> Result<WebSocket<TcpStream>, String> {
         match socket.read() {
             Ok(Message::Text(text)) => {
                 return match serde_json::from_str::<ServerMessage>(&text) {
-                    Ok(ServerMessage::Ready { .. }) => {
+                    Ok(ServerMessage::Ready { revision, .. }) => {
                         let _ = socket.get_mut().set_read_timeout(Some(TICK));
-                        Ok(socket)
+                        Ok((socket, revision))
                     }
                     Ok(ServerMessage::Denied { reason }) => Err(reason),
                     _ => Err("the server did not say it was ready".to_owned()),
@@ -327,9 +328,9 @@ fn keep(target: &Target, ordered: &Receiver<Order>, reporter: &Reporter, bell: &
     let mut memory = Memory::default();
     loop {
         match dial(target) {
-            Ok(mut socket) => {
+            Ok((mut socket, revision)) => {
                 let _ = reporter.send(Incoming::Connected);
-                let gone = converse(&mut socket, ordered, reporter, &mut memory, bell);
+                let gone = converse(&mut socket, revision, ordered, reporter, &mut memory, bell);
                 if let Ok(mut held) = bell.lock() {
                     *held = None;
                 }
@@ -424,9 +425,10 @@ fn prepare(
     Ok((poll, watched))
 }
 
-/// Carries orders to the server and what it says back, until the connection fails, giving the reason, or the client is dropped, giving nothing. The thread sleeps until the server says something or an order is queued and rings `bell`.
+/// Carries orders to the server, which is at `revision` of the protocol, and what it says back, until the connection fails, giving the reason, or the client is dropped, giving nothing. The thread sleeps until the server says something or an order is queued and rings `bell`.
 fn converse(
     socket: &mut WebSocket<TcpStream>,
+    revision: u32,
     ordered: &Receiver<Order>,
     reporter: &Reporter,
     memory: &mut Memory,
@@ -462,6 +464,16 @@ fn converse(
             match ordered.try_recv() {
                 Ok(Order::Send(id, request)) => {
                     let request = *request;
+                    if request.revision() > revision {
+                        let _ = reporter.send(Incoming::Response {
+                            id,
+                            response: Response::Failed {
+                                message: "Pandemonium on the server is too old for this; update it"
+                                    .to_owned(),
+                            },
+                        });
+                        continue;
+                    }
                     memory.waiting.push((id, request.clone()));
                     if let Err(reason) = send(socket, &ClientMessage::Request { id, request }) {
                         return Some(reason);

@@ -14,6 +14,9 @@ pub enum ClientMessage {
     Hello {
         /// The protocol version.
         version: u32,
+        /// The revision of the protocol the client is at, [`crate::REVISION`]; 0 from one that predates revisions.
+        #[serde(default)]
+        revision: u32,
         /// The token the server wants, when it wants one.
         token: Option<String>,
     },
@@ -21,6 +24,9 @@ pub enum ClientMessage {
     Pair {
         /// The protocol version.
         version: u32,
+        /// The revision of the protocol the phone is at, [`crate::REVISION`]; 0 from one that predates revisions.
+        #[serde(default)]
+        revision: u32,
         /// The code.
         code: String,
         /// What the phone calls itself.
@@ -43,6 +49,9 @@ pub enum ServerMessage {
     Ready {
         /// The protocol version the server speaks.
         version: u32,
+        /// The revision of the protocol the server is at, [`crate::REVISION`]; 0 from one that predates revisions.
+        #[serde(default)]
+        revision: u32,
         /// The version of the server program.
         server: String,
     },

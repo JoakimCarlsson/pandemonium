@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use pm_protocol::{ClientMessage, ServerMessage, VERSION};
+use pm_protocol::{ClientMessage, REVISION, Response, ServerMessage, VERSION};
+use serde::Deserialize;
 use tungstenite::protocol::frame::Frame;
 use tungstenite::protocol::frame::coding::{Data, OpCode};
 use tungstenite::{Message, WebSocket};
@@ -87,6 +88,31 @@ pub(crate) fn same(left: &str, right: &str) -> bool {
             == 0
 }
 
+/// A request this server cannot read, of which only the id is known.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Unread {
+    /// A request, to be answered under its `id`.
+    Request {
+        /// What the answer is matched to.
+        id: u64,
+    },
+}
+
+/// The answer to the message `text`, which could not be read, when it is a request: a client newer than this server may ask what it does not know, and must not be left waiting.
+fn refusal(text: &str) -> Option<ServerMessage> {
+    let Unread::Request { id } = serde_json::from_str(text).ok()?;
+    Some(ServerMessage::Response {
+        id,
+        response: Response::Failed {
+            message: format!(
+                "Pandemonium {} on the server does not know this request; update it",
+                env!("CARGO_PKG_VERSION")
+            ),
+        },
+    })
+}
+
 /// Which port a client came to, and so what lets it in.
 #[derive(Clone, Copy)]
 pub(crate) enum Door<'a> {
@@ -156,6 +182,7 @@ fn greet(core: &Core, socket: &mut WebSocket<TcpStream>, door: Door<'_>) -> Opti
                 }
                 let ready = ServerMessage::Ready {
                     version: VERSION,
+                    revision: REVISION,
                     server: env!("CARGO_PKG_VERSION").to_owned(),
                 };
                 return send(socket, &ready).then_some(guest);
@@ -227,10 +254,8 @@ pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, door: Door<'_>) {
             }
         }
         match socket.read() {
-            Ok(Message::Text(text)) => {
-                if let Ok(ClientMessage::Request { id, request }) =
-                    serde_json::from_str::<ClientMessage>(&text)
-                {
+            Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(&text) {
+                Ok(ClientMessage::Request { id, request }) => {
                     let (core, connection) = (core.clone(), connection.clone());
                     std::thread::spawn(move || {
                         let response = handle(&core, &connection, request);
@@ -239,7 +264,15 @@ pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, door: Door<'_>) {
                             .send(ServerMessage::Response { id, response });
                     });
                 }
-            }
+                Ok(_) => {}
+                Err(_) => {
+                    if let Some(refused) = refusal(&text)
+                        && !send(&mut socket, &refused)
+                    {
+                        break;
+                    }
+                }
+            },
             Ok(Message::Ping(payload)) => {
                 let _ = socket.send(Message::Pong(payload));
             }
@@ -324,6 +357,50 @@ mod tests {
             ServerMessage::ProjectsChanged { paths: Vec::new() }
         );
         server.join().unwrap();
+    }
+
+    /// A request the server does not know is answered as failed under its own id, and the connection goes on; what is no request is let be.
+    #[test]
+    fn refuses_a_request_it_does_not_know() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let core = Core::new();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            serve(&core, stream, Door::Windows("token"));
+        });
+        let stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (mut socket, _) = tungstenite::client(format!("ws://{address}/"), stream).unwrap();
+        for text in [
+            r#"{"type":"hello","version":1,"token":"token"}"#,
+            r#"{"type":"from_the_future","id":6}"#,
+            r#"{"type":"request","id":7,"request":{"request":"from_the_future"}}"#,
+            r#"{"type":"request","id":8,"request":{"request":"attach_terminal","terminal":99,"after":0}}"#,
+        ] {
+            socket.send(Message::text(text)).unwrap();
+        }
+        let mut hear = || {
+            let text = socket.read().unwrap().into_text().unwrap();
+            serde_json::from_str::<ServerMessage>(&text).unwrap()
+        };
+        assert!(matches!(
+            hear(),
+            ServerMessage::Ready {
+                revision: REVISION,
+                ..
+            }
+        ));
+        assert!(matches!(
+            hear(),
+            ServerMessage::Response {
+                id: 7,
+                response: Response::Failed { .. }
+            }
+        ));
+        assert!(matches!(hear(), ServerMessage::Response { id: 8, .. }));
     }
 
     /// A request sent after a quiet spell is answered by the real connection without either side waiting for a tick.

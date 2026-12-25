@@ -620,7 +620,7 @@ pub(crate) fn offer(core: &Arc<Core>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pm_protocol::{ClientMessage, Request, VERSION};
+    use pm_protocol::{ClientMessage, REVISION, Request, VERSION};
     use tungstenite::stream::MaybeTlsStream;
     use tungstenite::{Message, WebSocket};
 
@@ -662,6 +662,7 @@ mod tests {
         core.phones.held().code = Some((code.clone(), Instant::now()));
         let pair = ClientMessage::Pair {
             version: VERSION,
+            revision: REVISION,
             code,
             name: "Fold".to_owned(),
         };
@@ -677,6 +678,7 @@ mod tests {
 
         let hello = ClientMessage::Hello {
             version: VERSION,
+            revision: REVISION,
             token: Some(token),
         };
         let (mut phone, answer) = say(port, &hello);

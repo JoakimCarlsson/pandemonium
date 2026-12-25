@@ -1557,6 +1557,21 @@ pub enum Request {
     },
 }
 
+impl Request {
+    /// The revision of the protocol this request came with; a server at an earlier one does not know it.
+    pub fn revision(&self) -> u32 {
+        match self {
+            Self::Earlier { .. }
+            | Self::Phones
+            | Self::AllowPhones { .. }
+            | Self::PairPhone
+            | Self::ForgetPhone { .. }
+            | Self::SetPhoneRelay { .. } => 1,
+            _ => 0,
+        }
+    }
+}
+
 #[cfg(test)]
 /// Tests for how requests are written.
 mod tests {
