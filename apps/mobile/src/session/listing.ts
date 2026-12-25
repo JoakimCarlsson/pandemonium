@@ -47,6 +47,32 @@ export function grouped(sessions: readonly SessionInfo[], projects: readonly str
 }
 
 /**
+ * Groups sessions by the day they last changed on, the latest changed first.
+ *
+ * @param sessions - The sessions.
+ * @param now - The time now, in milliseconds since the epoch.
+ * @returns The groups that hold any: today, yesterday and earlier, by the phone's calendar.
+ */
+export function byDay(
+  sessions: readonly SessionInfo[],
+  now: number,
+): { title: string; data: SessionInfo[] }[] {
+  const midnight = new Date(now);
+  midnight.setHours(0, 0, 0, 0);
+  const today = midnight.getTime();
+  const yesterday = midnight.setDate(midnight.getDate() - 1);
+  const sorted = [...sessions].sort((one, other) => other.updated - one.updated);
+  return [
+    { title: 'Today', data: sorted.filter(({ updated }) => updated >= today) },
+    {
+      title: 'Yesterday',
+      data: sorted.filter(({ updated }) => updated >= yesterday && updated < today),
+    },
+    { title: 'Earlier', data: sorted.filter(({ updated }) => updated < yesterday) },
+  ].filter(({ data }) => data.length > 0);
+}
+
+/**
  * What a folder is called.
  *
  * @param path - The folder.

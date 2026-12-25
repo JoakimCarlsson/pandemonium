@@ -26,7 +26,8 @@ function Panes() {
   const path = usePathname();
   const { server } = useServer();
   const open = /^\/(?:session|changes)\/(\d+)/.exec(path);
-  const beside = wide && !!server && (open !== null || ['/', '/new', '/add'].includes(path));
+  const beside =
+    wide && !!server && (open !== null || ['/', '/new', '/add', '/history'].includes(path));
   return (
     <View
       style={{
@@ -67,6 +68,7 @@ function Panes() {
           <Stack.Screen name="pair" options={{ title: '' }} />
           <Stack.Screen name="new" options={{ title: 'New session' }} />
           <Stack.Screen name="add" options={{ title: 'New workspace' }} />
+          <Stack.Screen name="history" options={{ title: 'History' }} />
           <Stack.Screen
             name="session/[session]"
             options={{ title: '', headerBackVisible: !beside }}

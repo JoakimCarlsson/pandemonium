@@ -4,7 +4,7 @@ import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConnectionBar, Empty } from '../../components/controls.tsx';
-import { useServer, useSnapshot } from '../../session/ServerProvider.tsx';
+import { useServer, useSession, useSnapshot } from '../../session/ServerProvider.tsx';
 import { MONO, useTheme } from '../../theme.ts';
 import type { Change, Responses } from '../../wire/types.ts';
 
@@ -54,7 +54,7 @@ export default function Changes() {
   const session = Number(useLocalSearchParams<{ session: string }>().session);
   const { workbench } = useServer();
   const connected = useSnapshot(({ connection }) => connection.state === 'ready');
-  const info = useSnapshot(({ sessions }) => sessions?.find((held) => held.session === session));
+  const info = useSession(session);
   const directory = info?.directory;
   const base = info?.base ?? null;
   const [found, setFound] = useState<Responses['inspected'] | null>(null);

@@ -11,7 +11,8 @@ type Stage = 'menu' | 'uncommitted' | 'delete' | 'busy';
 
 /**
  * The menu of a session that was held: marks it as unread or read, archives it
- * or deletes it. It asks first when something would be lost.
+ * or deletes it, or only deletes it when it is archived. It asks first when
+ * something would be lost.
  *
  * @param props - The session, whether it is the one shown beside the list, and
  * what closes the menu.
@@ -54,26 +55,35 @@ export function SessionMenu({
   };
 
   const cancel: Row = { key: 'cancel', name: 'Cancel', icon: 'close', onPick: onClose };
+  const files = info.chat
+    ? ', with its folder and the files in it'
+    : info.closed
+      ? ''
+      : ', with its worktree and the changes in it';
   const { heading, words, rows }: { heading: string; words?: string; rows: Row[] } = {
     menu: {
       heading: title,
       words: problem,
       rows: [
-        {
-          key: 'unread',
-          name: unread ? 'Mark as read' : 'Mark as unread',
-          icon: unread ? ('mail-open-outline' as const) : ('mail-unread-outline' as const),
-          onPick: () => {
-            workbench?.markUnread(session, !unread);
-            onClose();
-          },
-        },
-        {
-          key: 'archive',
-          name: 'Archive',
-          icon: 'archive-outline' as const,
-          onPick: () => attempt(workbench?.archive(session, false)),
-        },
+        ...(info.closed
+          ? []
+          : [
+              {
+                key: 'unread',
+                name: unread ? 'Mark as read' : 'Mark as unread',
+                icon: unread ? ('mail-open-outline' as const) : ('mail-unread-outline' as const),
+                onPick: () => {
+                  workbench?.markUnread(session, !unread);
+                  onClose();
+                },
+              },
+              {
+                key: 'archive',
+                name: 'Archive',
+                icon: 'archive-outline' as const,
+                onPick: () => attempt(workbench?.archive(session, false)),
+              },
+            ]),
         {
           key: 'delete',
           name: 'Delete',
@@ -99,9 +109,7 @@ export function SessionMenu({
     },
     delete: {
       heading: `Delete ${title} for good?`,
-      words: `Its conversation and everything saved for it are deleted, with its ${
-        info.chat ? 'folder' : 'worktree'
-      } and ${info.chat ? 'the files' : 'the changes'} in it. This cannot be undone.`,
+      words: `Its conversation and everything saved for it are deleted${files}. This cannot be undone.`,
       rows: [
         {
           key: 'delete',

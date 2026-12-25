@@ -20,7 +20,7 @@ import { agentName } from '../../session/agents.ts';
 import { EMPTY } from '../../session/conversation.ts';
 import { projectOf } from '../../session/listing.ts';
 import { SENDING } from '../../session/pictures.ts';
-import { useServer, useSnapshot } from '../../session/ServerProvider.tsx';
+import { useServer, useSession, useSnapshot } from '../../session/ServerProvider.tsx';
 import { sessionPlace, usePictures } from '../../session/usePictures.ts';
 import { useTheme } from '../../theme.ts';
 import type { Request } from '../../wire/types.ts';
@@ -41,7 +41,8 @@ export default function SessionScreen() {
   const { workbench } = useServer();
   const connected = useSnapshot(({ connection }) => connection.state === 'ready');
   const wide = useWide();
-  const info = useSnapshot(({ sessions }) => sessions?.find((held) => held.session === session));
+  const info = useSession(session);
+  const archived = info?.closed ? info.directory : null;
   const conversation = useSnapshot(({ conversations }) => conversations[session]);
   const { items, settings, working, asks, inquiries, trust, queued, container } =
     conversation ?? EMPTY;
@@ -50,11 +51,33 @@ export default function SessionScreen() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
+  const readOnly = archived !== null && gone === archived;
   const pictures = usePictures(sessionPlace(session), setProblem);
 
   useEffect(() => {
     workbench?.open(session).catch(() => undefined);
   }, [workbench, session]);
+
+  useEffect(() => {
+    if (!workbench || !connected || archived === null) {
+      return;
+    }
+    let left = false;
+    /** Notes whether the folder the session worked in is gone. */
+    const note = (missing: boolean) => {
+      if (!left) {
+        setGone(missing ? archived : null);
+      }
+    };
+    workbench.client.request({ request: 'folders', path: archived }).then(
+      () => note(false),
+      () => note(true),
+    );
+    return () => {
+      left = true;
+    };
+  }, [workbench, connected, archived]);
 
   /** Sends `request` and says why when it fails, or when no answer comes within `patience` milliseconds; tells whether it went through. */
   const send = async (request: Request, patience?: number): Promise<boolean> => {
@@ -120,15 +143,16 @@ export default function SessionScreen() {
               ) : null}
             </View>
           ),
-          headerRight: () => (
-            <Pressable
-              accessibilityRole="button"
-              hitSlop={12}
-              onPress={() => router.push(`/changes/${session}`)}
-            >
-              <Text style={{ color: theme.muted, fontSize: 15 }}>Changes</Text>
-            </Pressable>
-          ),
+          headerRight: () =>
+            readOnly ? null : (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={12}
+                onPress={() => router.push(`/changes/${session}`)}
+              >
+                <Text style={{ color: theme.muted, fontSize: 15 }}>Changes</Text>
+              </Pressable>
+            ),
         }}
       />
       {wide ? null : <ConnectionBar />}
@@ -224,32 +248,42 @@ export default function SessionScreen() {
             </Pressable>
           </View>
         ))}
-        <Composer
-          value={draft}
-          onChange={setDraft}
-          pictures={pictures}
-          placeholder={
-            working ? 'Write what comes next' : 'Reply to the agent, or type / for commands'
-          }
-          agent={info?.agent ?? ''}
-          settings={settings}
-          login={info?.login ?? null}
-          session={session}
-          onProblem={setProblem}
-        >
-          {working && !written ? (
-            <RoundButton
-              icon="stop"
-              label="Stop"
-              ink={theme.danger}
-              fill={theme.surfaceActive}
-              disabled={busy}
-              onPress={() => send({ request: 'cancel', session })}
-            />
-          ) : (
-            <SendButton disabled={busy || pictures.reading || !written} onPress={prompt} />
-          )}
-        </Composer>
+        {readOnly ? (
+          <Text style={{ color: theme.muted, fontSize: 14, textAlign: 'center', padding: 8 }}>
+            This session is archived and its folder was removed, so it can only be read.
+          </Text>
+        ) : (
+          <Composer
+            value={draft}
+            onChange={setDraft}
+            pictures={pictures}
+            placeholder={
+              archived !== null
+                ? 'Write to open this archived session again'
+                : working
+                  ? 'Write what comes next'
+                  : 'Reply to the agent, or type / for commands'
+            }
+            agent={info?.agent ?? ''}
+            settings={settings}
+            login={info?.login ?? null}
+            session={session}
+            onProblem={setProblem}
+          >
+            {working && !written ? (
+              <RoundButton
+                icon="stop"
+                label="Stop"
+                ink={theme.danger}
+                fill={theme.surfaceActive}
+                disabled={busy}
+                onPress={() => send({ request: 'cancel', session })}
+              />
+            ) : (
+              <SendButton disabled={busy || pictures.reading || !written} onPress={prompt} />
+            )}
+          </Composer>
+        )}
       </View>
     </KeyboardAvoidingView>
   );

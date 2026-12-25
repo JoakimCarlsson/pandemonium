@@ -2,7 +2,26 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { SessionInfo } from '../wire/types.ts';
-import { grouped, inside, parentOf, titleOf } from './listing.ts';
+import { byDay, grouped, inside, parentOf, titleOf } from './listing.ts';
+
+test('sessions are grouped by the calendar day they changed on, the latest first', () => {
+  const now = new Date(2026, 11, 25, 0, 30).getTime();
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  const sessions = [
+    info(1, { updated: at(23, 23) }),
+    info(2, { updated: at(24, 1) }),
+    info(3, { updated: at(25, 0) }),
+    info(4, { updated: at(24, 23) }),
+  ];
+  assert.deepEqual(
+    byDay(sessions, now).map(({ title, data }) => [title, data.map(({ session }) => session)]),
+    [
+      ['Today', [3]],
+      ['Yesterday', [4, 2]],
+      ['Earlier', [1]],
+    ],
+  );
+});
 
 /** A session numbered `session`, as far as `said` says. */
 function info(session: number, said: Partial<SessionInfo>): SessionInfo {

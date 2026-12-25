@@ -13,6 +13,7 @@ import { AppState } from 'react-native';
 
 import { onNetworkChange } from '../reach.ts';
 import type { Server } from '../wire/address.ts';
+import type { SessionInfo } from '../wire/types.ts';
 import { Workbench, type Snapshot, type Store } from './workbench.ts';
 
 /** Where the server is kept in the phone's keychain. */
@@ -131,6 +132,7 @@ export function useServer(): Chosen {
 const NOTHING: Snapshot = {
   connection: { state: 'connecting' },
   sessions: null,
+  closed: [],
   unread: [],
   projects: [],
   agents: [],
@@ -148,6 +150,19 @@ const unwatched = () => () => undefined;
 
 /** The snapshot while no server is set. */
 const nothing = () => NOTHING;
+
+/**
+ * What the server knows of one session, archived or not, drawing again when that changes.
+ *
+ * @param session - The session's number.
+ * @returns The session, or `undefined` when the server did not list it.
+ */
+export function useSession(session: number): SessionInfo | undefined {
+  return useSnapshot(({ sessions, closed }) => {
+    const sought = (held: SessionInfo) => held.session === session;
+    return sessions?.find(sought) ?? closed.find(sought);
+  });
+}
 
 /**
  * A part of what the server's sessions look like now, drawing again when that part changes.

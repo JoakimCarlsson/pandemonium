@@ -307,6 +307,7 @@ export function SessionList({
           <View>
             <Entry icon="chatbubble-outline" label="New chat" onPress={() => go('/new')} />
             <Entry icon="add" label="New workspace" onPress={() => go('/add')} />
+            <Entry icon="time-outline" label="History" onPress={() => go('/history')} />
           </View>
         }
         renderSectionHeader={({ section }) => over(section)}

@@ -19,6 +19,8 @@ export interface Snapshot {
   connection: Connection;
   /** The sessions that are not closed, or `null` until the server listed them. */
   sessions: SessionInfo[] | null;
+  /** The sessions that were archived, whose conversations are kept. */
+  closed: SessionInfo[];
   /** The sessions the reader marked as unread on this phone. */
   unread: number[];
   /** The folders of the projects on the computer. */
@@ -107,6 +109,7 @@ export class Workbench {
     allowances: {},
     mode: null,
     conversations: {},
+    closed: [],
   };
   private readonly listeners = new Set<() => void>();
   private readonly hearings = new Map<number, Hearing>();
@@ -220,7 +223,7 @@ export class Workbench {
     if (response === 'uncommitted') {
       return false;
     }
-    this.gone(session);
+    this.archived(session);
     return true;
   }
 
@@ -237,12 +240,23 @@ export class Workbench {
     return true;
   }
 
-  /** Takes a session that was archived or deleted off the list. */
+  /** Takes a session that was deleted off the lists. */
   private gone(session: number): void {
     this.markUnread(session, false);
+    const { sessions, closed } = this.snapshot;
     this.change({
-      sessions: (this.snapshot.sessions ?? []).filter((info) => info.session !== session),
+      sessions: (sessions ?? []).filter((info) => info.session !== session),
+      closed: closed.filter((info) => info.session !== session),
     });
+  }
+
+  /** Moves a session that was archived to the closed ones. */
+  private archived(session: number): void {
+    const info = this.snapshot.sessions?.find((held) => held.session === session);
+    if (info) {
+      this.gone(session);
+      this.change({ closed: [...this.snapshot.closed, { ...info, closed: true }] });
+    }
   }
 
   /**
@@ -266,6 +280,7 @@ export class Workbench {
     ]);
     this.change({
       sessions: sessions.filter((info) => !info.closed),
+      closed: sessions.filter((info) => info.closed),
       projects: paths,
       choices,
       accounts: { logins, in_use, removed_defaults },
@@ -474,8 +489,9 @@ export class Workbench {
   /** Lists the sessions after connecting and asks for what was missed of the ones that are open. */
   private async catchUp(): Promise<void> {
     await this.refresh();
+    const listed = [...(this.snapshot.sessions ?? []), ...this.snapshot.closed];
     for (const [session, hearing] of this.hearings) {
-      const info = this.snapshot.sessions?.find((known) => known.session === session);
+      const info = listed.find((known) => known.session === session);
       if (info && info.last_seq < hearing.conversation.seq) {
         this.hearings.set(session, new Hearing());
         this.gathered.delete(session);
@@ -507,6 +523,8 @@ export class Workbench {
         });
         break;
       case 'session_closed':
+        this.archived(message.session);
+        break;
       case 'session_deleted':
         this.gone(message.session);
         break;

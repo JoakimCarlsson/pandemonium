@@ -207,9 +207,19 @@ export interface Attachment {
   data: string;
 }
 
+/** A session whose title or conversation holds what was looked for. */
+export interface ChatHit {
+  session: number;
+  /** Where the best match is: the title, something the reader sent, or something the agent said. */
+  field: 'title' | 'prompt' | 'reply';
+  /** The words around the match, on one line. */
+  preview: string;
+}
+
 /** What the app asks of the server. */
 export type Request =
   | { request: 'sessions' }
+  | { request: 'search_chats'; query: string }
   | { request: 'attach'; session: number; after: number }
   | { request: 'prompt'; session: number; text: string; attachments: Attachment[] }
   | { request: 'cancel'; session: number }
@@ -260,6 +270,7 @@ export interface Responses {
   uncommitted: object;
   failed: { message: string };
   sessions: { sessions: SessionInfo[] };
+  chats_found: { hits: ChatHit[] };
   inspected: {
     changes: Change[];
     commits: string[] | null;
@@ -290,6 +301,7 @@ export type Response = {
 /** The answer each request gets when it does not fail. */
 export interface Answers {
   sessions: 'sessions';
+  search_chats: 'chats_found';
   attach: 'done';
   prompt: 'done';
   cancel: 'done';

@@ -12,6 +12,10 @@ those on the phone. On Android, pictures can also be shared with Pandemonium
 from any other app, and go into the prompt you pick. They are sent as JPEG, at
 most 2000 pixels on the longest side.
 
+**History** lists every session the computer keeps, archived ones included, and
+searches their titles and conversations. A prompt opens an archived session
+again. One whose worktree was removed when it was archived can only be read.
+
 It is an [Expo](https://docs.expo.dev) app in TypeScript, for Android and iOS.
 It speaks the protocol in [docs/protocol.md](../../docs/protocol.md) and runs no
 agent itself.
@@ -100,5 +104,5 @@ it with `pm-protocol`.
 ## Not built yet
 
 Notifications while the app is closed, connecting from another network and
-sharing pictures with the app on iOS, adding an account, the history of closed
-sessions, attaching files other than pictures, and merging.
+sharing pictures with the app on iOS, adding an account, attaching files other
+than pictures, and merging.
