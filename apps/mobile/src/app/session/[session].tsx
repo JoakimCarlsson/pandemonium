@@ -44,7 +44,7 @@ export default function SessionScreen() {
   const info = useSession(session);
   const archived = info?.closed ? info.directory : null;
   const conversation = useSnapshot(({ conversations }) => conversations[session]);
-  const { items, settings, working, asks, inquiries, trust, queued, container } =
+  const { items, settings, working, asks, inquiries, trust, queued, container, earlier } =
     conversation ?? EMPTY;
   const rows = useMemo(() => rowsOf(items), [items]);
   const [away, setAway] = useState(false);
@@ -173,6 +173,18 @@ export default function SessionScreen() {
           paddingVertical: 16,
           gap: 14,
         }}
+        onEndReached={() => workbench?.earlier(session).catch(() => undefined)}
+        onEndReachedThreshold={1}
+        ListFooterComponent={
+          earlier ? (
+            <ActivityIndicator accessibilityLabel="Loading earlier messages" color={theme.muted} />
+          ) : undefined
+        }
+        ListEmptyComponent={
+          conversation ? undefined : (
+            <ActivityIndicator accessibilityLabel="Opening the session" color={theme.muted} />
+          )
+        }
         ListHeaderComponent={
           working && !ask && !inquiry ? (
             <View

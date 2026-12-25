@@ -630,6 +630,26 @@ pub enum Response {
         /// The sessions found.
         hits: Vec<crate::ChatHit>,
     },
+    /// The connection is subscribed to a session, and the newest page of its conversation was sent as events before this.
+    Attached {
+        /// The sequence number of the event the page starts at, or nothing when nothing came before it. Events numbered lower were sent because the page builds on them.
+        start: Option<u64>,
+        /// How many of the reader's turns came before the page.
+        turns: u64,
+        /// Whether the agent was on a turn where the page starts.
+        working: bool,
+    },
+    /// A page of a session's conversation from before the one the client has.
+    Earlier {
+        /// Its events with their sequence numbers, in order. Those numbered lower than `start` are there because the page builds on them.
+        events: Vec<(u64, pm_harness::Event)>,
+        /// The sequence number of the event the page starts at, or nothing when nothing came before it.
+        start: Option<u64>,
+        /// How many of the reader's turns came before the page.
+        turns: u64,
+        /// Whether the agent was on a turn where the page starts.
+        working: bool,
+    },
     /// The newest pull request of the branch asked about, or nothing when it has none, its code host is not supported, or the host could not say.
     PullRequest {
         /// The pull request.

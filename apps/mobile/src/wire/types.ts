@@ -216,11 +216,24 @@ export interface ChatHit {
   preview: string;
 }
 
+/** Where a page of a conversation starts. */
+export interface PageStart {
+  /** The number of the event it starts at, or `null` when nothing came before it. */
+  start: number | null;
+  /** How many of the reader's turns came before it. */
+  turns: number;
+  /** Whether the agent was on a turn there. */
+  working: boolean;
+}
+
 /** What the app asks of the server. */
 export type Request =
   | { request: 'sessions' }
   | { request: 'search_chats'; query: string }
-  | { request: 'attach'; session: number; after: number }
+  /** Replays the events after `after`, or of an unheard session the `recent` newest items; an older server replays all. */
+  | { request: 'attach'; session: number; after: number; recent?: number }
+  /** Asks for the page of `items` items before the one that starts at the event `before`. */
+  | { request: 'earlier'; session: number; before: number; items: number }
   | { request: 'prompt'; session: number; text: string; attachments: Attachment[] }
   | { request: 'cancel'; session: number }
   /** Archives a session; without `discard` one whose worktree has uncommitted changes stays open. */
@@ -267,6 +280,8 @@ export type Request =
 /** What the server answers, by the name of the answer. */
 export interface Responses {
   done: object;
+  attached: PageStart;
+  earlier: { events: [seq: number, event: AgentEvent][] } & PageStart;
   uncommitted: object;
   failed: { message: string };
   sessions: { sessions: SessionInfo[] };
@@ -302,7 +317,8 @@ export type Response = {
 export interface Answers {
   sessions: 'sessions';
   search_chats: 'chats_found';
-  attach: 'done';
+  attach: 'done' | 'attached';
+  earlier: 'earlier';
   prompt: 'done';
   cancel: 'done';
   close_session: 'done' | 'uncommitted';

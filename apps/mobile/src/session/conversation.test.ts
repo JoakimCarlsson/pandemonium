@@ -106,6 +106,42 @@ test('a rewind drops its turn and all after it', () => {
   );
 });
 
+test('an earlier page goes in front, in place of what stood in for it', () => {
+  const hearing = new Hearing();
+  hearing.begin({ start: 5, turns: 1, working: true }, [
+    { seq: 3, event: tool('a', { title: 'Run', state: 'Running' }) },
+    { seq: 5, event: { Said: 'now' } },
+    { seq: 6, event: tool('a', { state: 'Done' }) },
+  ]);
+  assert.equal(hearing.conversation.earlier, true);
+  assert.equal(hearing.conversation.working, true);
+  hearing.precede({ start: null, turns: 0, working: false }, [
+    { seq: 1, event: PROMPT },
+    { seq: 2, event: { Said: 'before' } },
+    { seq: 3, event: tool('a', { title: 'Run', state: 'Running' }) },
+    { seq: 4, event: { Thought: 'hm' } },
+  ]);
+  assert.deepEqual(
+    hearing.conversation.items.map(({ kind }) => kind),
+    ['prompt', 'said', 'tool', 'thought', 'said'],
+  );
+  assert.deepEqual(states(hearing), { a: 'Done' });
+  assert.equal(hearing.conversation.earlier, false);
+  assert.equal(hearing.conversation.seq, 6);
+});
+
+test('a rewind counts the turns before the page', () => {
+  const hearing = new Hearing();
+  hearing.begin({ start: 10, turns: 3, working: false }, [
+    { seq: 10, event: PROMPT },
+    { seq: 11, event: PROMPT },
+    { seq: 12, event: { Rewound: { turn: 4 } } },
+  ]);
+  assert.equal(hearing.conversation.items.length, 1);
+  hearing.hear([{ seq: 13, event: { Rewound: { turn: 1 } } }]);
+  assert.equal(hearing.conversation.items.length, 0);
+});
+
 test('events the app does not know are passed over', () => {
   const hearing = heard('SignedIn', { Brandnew: { a: 1 } } as AgentEvent, { Said: 'hi' });
   assert.equal(hearing.conversation.seq, 3);

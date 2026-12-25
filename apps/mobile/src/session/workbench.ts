@@ -46,6 +46,12 @@ export interface Snapshot {
 /** How long events are gathered before the screens are told, in milliseconds. */
 const GATHER = 50;
 
+/** How many items of a conversation are asked for at a time. */
+const PAGE = 40;
+
+/** How long the events of a session may take to arrive, in milliseconds: a server that knows no pages sends all of them. */
+const REPLAY = 120_000;
+
 /** How long a session may take to start, in milliseconds: its worktree is made first, with the ignored files copied into it. */
 const START = 600_000;
 
@@ -114,6 +120,10 @@ export class Workbench {
   private readonly listeners = new Set<() => void>();
   private readonly hearings = new Map<number, Hearing>();
   private readonly gathered = new Map<number, { seq: number; event: AgentEvent }[]>();
+  /** The sessions whose missed events are still arriving, which are drawn once all of them are here. */
+  private readonly replaying = new Set<number>();
+  /** The sessions an earlier page of was asked for. */
+  private readonly paging = new Set<number>();
   private gathering: ReturnType<typeof setTimeout> | undefined;
   /** The last change to what the computer keeps, which the next one waits for so that neither undoes the other. */
   private keeping: Promise<unknown> = Promise.resolve();
@@ -500,11 +510,69 @@ export class Workbench {
     }
   }
 
-  /** Asks for the events of `session` after the last one held. */
+  /**
+   * Asks for the events of `session` after the last one held, or for its newest
+   * page when none is, and shows them together: the server answers after the
+   * last of them. A page that did not arrive whole is dropped.
+   */
   private async attach(session: number): Promise<void> {
     this.flush();
     const after = this.hearings.get(session)?.conversation.seq ?? 0;
-    await this.client.request({ request: 'attach', session, after });
+    this.replaying.add(session);
+    try {
+      const answer = await this.client.request(
+        { request: 'attach', session, after, recent: PAGE },
+        REPLAY,
+      );
+      const hearing = this.hearings.get(session);
+      if (answer.response === 'attached' && hearing?.conversation.seq === 0) {
+        hearing.begin(answer, this.gathered.get(session) ?? []);
+        this.gathered.delete(session);
+      }
+    } catch (error) {
+      if (after === 0) {
+        this.gathered.delete(session);
+      }
+      throw error;
+    } finally {
+      this.replaying.delete(session);
+      this.flush();
+      this.show([session]);
+    }
+  }
+
+  /**
+   * Asks for the page before what is held of a session's conversation, and for
+   * the ones before it while they add nothing to see. Does nothing when the
+   * conversation is held whole or a page is on its way.
+   *
+   * @param session - The session's number.
+   * @throws When the server cannot be asked.
+   */
+  async earlier(session: number): Promise<void> {
+    const hearing = this.hearings.get(session);
+    if (!hearing || this.paging.has(session)) {
+      return;
+    }
+    this.paging.add(session);
+    try {
+      const shown = hearing.conversation.items.length;
+      while (hearing.start !== null && hearing.conversation.items.length <= shown) {
+        const { events, ...page } = await this.client.request({
+          request: 'earlier',
+          session,
+          before: hearing.start,
+          items: PAGE,
+        });
+        hearing.precede(
+          page,
+          events.map(([seq, event]) => ({ seq, event })),
+        );
+      }
+      this.show([session]);
+    } finally {
+      this.paging.delete(session);
+    }
   }
 
   /** Takes in a message of the server. */
@@ -573,19 +641,19 @@ export class Workbench {
     }
   }
 
-  /** Takes the gathered events into their conversations. A session started here is heard from its first event without being opened. */
+  /** Takes the gathered events into their conversations, but for those still replaying. A session started here is heard from its first event without being opened. */
   private flush(): void {
     clearTimeout(this.gathering);
     this.gathering = undefined;
-    const heard = [...this.gathered.keys()];
-    for (const [session, events] of this.gathered) {
+    const heard = [...this.gathered].filter(([session]) => !this.replaying.has(session));
+    for (const [session, events] of heard) {
       const hearing = this.hearings.get(session) ?? new Hearing();
       this.hearings.set(session, hearing);
       hearing.hear(events);
+      this.gathered.delete(session);
     }
-    this.gathered.clear();
     if (heard.length > 0) {
-      this.show(heard);
+      this.show(heard.map(([session]) => session));
     }
   }
 

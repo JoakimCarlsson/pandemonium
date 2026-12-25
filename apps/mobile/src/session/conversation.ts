@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   EventBodies,
   Inquiry,
+  PageStart,
   Permission,
   PlanStep,
   Setting,
@@ -60,6 +61,8 @@ export interface Conversation {
   container: string | null;
   /** The calls and commands that go on when the turn ends. */
   background: string[];
+  /** Whether there is more of it before the first item, which the server was not asked for yet. */
+  earlier: boolean;
 }
 
 /** A conversation nothing was heard of yet. */
@@ -74,6 +77,7 @@ export const EMPTY: Conversation = {
   queued: [],
   container: null,
   background: [],
+  earlier: false,
 };
 
 /** An event taken apart into its name and what it carries. */
@@ -90,9 +94,24 @@ function named(event: AgentEvent): Named {
   return { name, body } as Named;
 }
 
+/** An event with its number. */
+export interface Heard {
+  seq: number;
+  event: AgentEvent;
+}
+
+/** Where a conversation that is held whole starts. */
+const BEGINNING: PageStart = { start: null, turns: 0, working: false };
+
 /** Takes in the events of one session and keeps the conversation they tell. */
 export class Hearing {
   private held: Conversation = EMPTY;
+  /** The events taken in, for telling the conversation again once those before them arrive. */
+  private heard: Heard[] = [];
+  /** Where the earliest page taken in starts. */
+  private page: PageStart = BEGINNING;
+  /** How many of the reader's turns come before the first item. */
+  private turns = 0;
   /** The place of each tool's item, by the tool's id. */
   private readonly places = new Map<string, number>();
   /** The call at the top of the conversation each nested call belongs under. */
@@ -105,17 +124,52 @@ export class Hearing {
     return this.held;
   }
 
+  /** The number of the event the conversation is held from, or `null` when it is held whole. */
+  get start(): number | null {
+    return this.page.start;
+  }
+
+  /**
+   * Starts over with a page.
+   *
+   * @param page - Where the page starts.
+   * @param events - Its events, in order.
+   */
+  begin(page: PageStart, events: readonly Heard[]): void {
+    this.page = page;
+    this.turns = page.turns;
+    this.heard = [];
+    this.places.clear();
+    this.roots.clear();
+    this.freshThought = true;
+    this.held = { ...EMPTY, working: page.working, earlier: page.start !== null };
+    this.hear(events);
+  }
+
+  /**
+   * Puts the page before the conversation held in front of it. What was held
+   * from before its start only stood in for that page.
+   *
+   * @param page - Where the page starts.
+   * @param events - Its events, in order.
+   */
+  precede(page: PageStart, events: readonly Heard[]): void {
+    const from = this.page.start ?? 0;
+    this.begin(page, [...events, ...this.heard.filter(({ seq }) => seq >= from)]);
+  }
+
   /**
    * Takes in the events that arrived together, dropping those heard before.
    *
    * @param events - The events with their numbers, in order.
    */
-  hear(events: readonly { seq: number; event: AgentEvent }[]): void {
+  hear(events: readonly Heard[]): void {
     this.held = { ...this.held, items: [...this.held.items] };
-    for (const { seq, event } of events) {
-      if (seq > this.held.seq) {
-        this.held.seq = seq;
-        this.take(seq, named(event));
+    for (const heard of events) {
+      if (heard.seq > this.held.seq) {
+        this.held.seq = heard.seq;
+        this.heard.push(heard);
+        this.take(heard.seq, named(heard.event));
       }
     }
   }
@@ -362,11 +416,15 @@ export class Hearing {
     }
   }
 
-  /** Drops the reader's turn `turn`, counted from nought, and all after it. */
+  /** Drops the reader's turn `turn`, counted from nought, and all after it, which is everything when the turn is from before the first item. */
   private rewind(turn: number): void {
     const { held } = this;
-    let prompts = 0;
-    const cut = held.items.findIndex((item) => item.kind === 'prompt' && prompts++ === turn);
+    let prompts = this.turns;
+    const cut =
+      turn < this.turns
+        ? 0
+        : held.items.findIndex((item) => item.kind === 'prompt' && prompts++ === turn);
+    this.turns = Math.min(this.turns, turn);
     if (cut >= 0) {
       held.items = held.items.slice(0, cut);
       for (const [id, place] of this.places) {

@@ -450,6 +450,7 @@ fn converse(
             request: Request::Attach {
                 session: *session,
                 after,
+                recent: None,
             },
         };
         if let Err(reason) = send(socket, &message) {
@@ -482,6 +483,7 @@ fn converse(
                             request: Request::Attach {
                                 session,
                                 after: from,
+                                recent: None,
                             },
                         };
                         if let Err(reason) = send(socket, &message) {

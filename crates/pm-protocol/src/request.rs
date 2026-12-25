@@ -363,6 +363,18 @@ pub enum Request {
         session: u64,
         /// The sequence number of the last event the client has.
         after: u64,
+        /// With `after` nought, how many of the newest items of the conversation to replay instead of all of it, answered with `attached`; a server that predates it replays all and answers `done`.
+        #[serde(default)]
+        recent: Option<usize>,
+    },
+    /// The items of a session's conversation before the page that starts at an event; answered with `earlier`.
+    Earlier {
+        /// The session.
+        session: u64,
+        /// The sequence number of the event the page after them starts at.
+        before: u64,
+        /// How many items: a prompt, a reply, a thought, a plan, a tool call or a note each.
+        items: usize,
     },
     /// What a session's folder holds that differs from the last commit, and its own commits.
     Inspect {

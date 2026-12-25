@@ -12,6 +12,7 @@ use crate::conversation;
 use crate::core::{Connection, Core, Session, Told, now};
 use crate::debugs;
 use crate::languages;
+use crate::pages;
 use crate::queue::Prompt;
 use crate::sessions::{self, Meta};
 use crate::tasks;
@@ -642,8 +643,14 @@ fn with_session(core: &Core, number: u64, action: impl FnOnce(&mut Session)) -> 
     }
 }
 
-/// Subscribes `connection` to a session, replays what it missed after `after`, and starts the session's agent when it is not running, so that its models and context are told without waiting for a prompt.
-fn attach(core: &Core, connection: &Arc<Connection>, number: u64, after: u64) -> Response {
+/// Subscribes `connection` to a session, replays what it missed after `after`, and starts the session's agent when it is not running, so that its models and context are told without waiting for a prompt. A client that has nothing yet and names how many `recent` items it wants gets the page that holds them, and is told where it starts.
+fn attach(
+    core: &Core,
+    connection: &Arc<Connection>,
+    number: u64,
+    after: u64,
+    recent: Option<usize>,
+) -> Response {
     let Ok(mut sessions) = core.sessions.lock() else {
         return failed("the server is shutting down");
     };
@@ -653,13 +660,29 @@ fn attach(core: &Core, connection: &Arc<Connection>, number: u64, after: u64) ->
     if let Ok(mut attached) = connection.attached.lock() {
         attached.insert(number);
     }
-    for (seq, event) in session.log.iter().filter(|(seq, _)| *seq > after) {
+    let tell = |(seq, event): (u64, pm_harness::Event)| {
         let _ = connection.outbox.send(ServerMessage::Event {
             session: number,
-            seq: *seq,
-            event: event.clone(),
+            seq,
+            event,
         });
-    }
+    };
+    let answer = match recent.filter(|_| after == 0) {
+        Some(items) => {
+            let page = pages::page(&session.log, None, items);
+            page.events.into_iter().for_each(tell);
+            Response::Attached {
+                start: page.start,
+                turns: page.turns,
+                working: page.working,
+            }
+        }
+        None => {
+            let missed = session.log.iter().filter(|(seq, _)| *seq > after);
+            missed.cloned().for_each(tell);
+            Response::Done
+        }
+    };
     let told = if session.chat.is_none() && !session.meta.closed && session.directory.is_dir() {
         session.ready_agent(number)
     } else {
@@ -667,7 +690,24 @@ fn attach(core: &Core, connection: &Arc<Connection>, number: u64, after: u64) ->
     };
     drop(sessions);
     core.tell_all(told);
-    Response::Done
+    answer
+}
+
+/// The page of a session's log that holds the `items` items before the event numbered `before`.
+fn earlier(core: &Core, number: u64, before: u64, items: usize) -> Response {
+    let Ok(sessions) = core.sessions.lock() else {
+        return failed("the server is shutting down");
+    };
+    let Some(session) = sessions.get(&number) else {
+        return failed(format!("no session is numbered {number}"));
+    };
+    let page = pages::page(&session.log, Some(before), items);
+    Response::Earlier {
+        events: page.events,
+        start: page.start,
+        turns: page.turns,
+        working: page.working,
+    }
 }
 
 /// The answer listing the model servers `listed`, or saying why they could not be read or changed.
@@ -1282,7 +1322,16 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
                 chat.set(&setting, &value);
             }
         }),
-        Request::Attach { session, after } => attach(core, connection, session, after),
+        Request::Attach {
+            session,
+            after,
+            recent,
+        } => attach(core, connection, session, after, recent),
+        Request::Earlier {
+            session,
+            before,
+            items,
+        } => earlier(core, session, before, items),
         Request::Inspect { directory, base } => {
             let directory = place(&directory);
             let directory = directory.as_path();

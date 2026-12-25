@@ -206,7 +206,8 @@ request with exactly one `response` carrying the same `id`.
 | `delete_session`| `session`                                                                                      | `done`          |
 | `rename_session`| `session`, `title`                                                                              | `done`          |
 | `set`          | `session`, `setting`, `value`                                                                    | `done`          |
-| `attach`       | `session`, `after`                                                                               | `done`          |
+| `attach`       | `session`, `after`, `recent` (optional)                                                          | `done`, or `attached` with `recent` |
+| `earlier`      | `session`, `before`, `items`                                                                     | `earlier`       |
 | `inspect`      | `directory`, `base`                                                                              | `inspected`     |
 | `standing`     | `directory`                                                                                      | `standing`      |
 | `diffs`        | `directory`, `paths`                                                                             | `diffs`         |
@@ -613,7 +614,10 @@ otherwise).
   other session of the same repository that waits on a request the same way,
   each with a `Trusted` event of its own; `Allow` answers this session alone.
 - **`attach`:** subscribes the connection to a session and replays the events
-  numbered after `after`. See [Events](#events).
+  numbered after `after`. With `after: 0` and `recent`, only the newest page of
+  the conversation is replayed, `recent` items long. See [Events](#events).
+- **`earlier`:** the page of `items` items before the event numbered `before`,
+  which is the `start` of the page the client has. See [Events](#events).
 - **`standing`:** where a folder stands, answered from git's refs alone and so
   at once however many files differ: the branch, the abbreviated head, what the
   branch follows, the operation it is stopped in, and whether the folder is a
@@ -1270,6 +1274,8 @@ embedded context, and anything else as a link to the stored file.
 | `bytes`      | `bytes` (base64): what a file holds, `truncated`: whether it was cut short |
 | `identity`   | `default`, `selected`: who the agent is signed in as, or null |
 | `started`    | `session`, `directory`, `branch` (always null for now), `head` (null without a worktree), `skipped`: `[[path, reason]]` for submodules the worktree could not check out, `tree`: the working tree as in `SessionInfo` |
+| `attached`   | `start`: the `seq` of the event the page starts at, or null when nothing came before it, `turns`: how many of the reader's turns came before the page, `working`: whether the agent was on a turn where it starts |
+| `earlier`    | `events`: `[[seq, event]]` in order, and `start`, `turns` and `working` as in `attached` |
 | `standing`   | `branch`: string or null, `head`: string or null, `tracking`: `{upstream, ahead, behind, remotes}`, `operation`: as in `inspected`, `repositories`: `[{path, branch, head, tracking}]`, `repository`: whether the folder is a repository or holds some |
 | `diffs`      | `files`: `[{path, diff, words}]`, one for each of the files asked for that a repository of the folder holds |
 | `inspected`  | `changes`: `[{path, diff, words, staged, untracked, index, worktree, conflicted, from, submodule, repository, moved, added, removed, lazy}]`, `added` and `removed` the lines the file puts in and takes out, counted over the whole file, and `lazy` true when `diff` and `words` are left out because the file's diff is asked for with `diffs` (an older server leaves `lazy` false and sends them), files inside submodules listed under their paths from the root with `submodule` the submodule's path, files of a folder of repositories listed under their paths from the folder with `repository` the child's folder name and null for one repository, and a submodule checked out at another commit than the one recorded as its own path with `moved`: `{from, to, commits, back}` (abbreviated commits, the subjects between them oldest first, `back` when it went back past them) and an empty `diff`, `commits`: `[string]` or null, `branch`: string or null, `head`: string or null, `tracking`: `{upstream, ahead, behind, remotes}`, `operation`: `Merge`, `Rebase` or `CherryPick` with what git prepared, or null, `repositories` (optional): `[{path, branch, head, tracking}]` for each child of a folder of repositories, empty for one repository; `branch`, `head` and `tracking` then sum up the children: the one branch they are all on or the branches joined by ` · `, the first child's commit, and the commits ahead and behind added up, following something only when every child does |
@@ -1423,6 +1429,17 @@ What an agent does arrives as an `event`, not as a response:
 - Events can arrive before the `started` response of the request that made the
   session. A client should hold them until it knows the session.
 - A client drops an event whose `seq` it already has, so replays are safe.
+- A client that shows the end of a long conversation first sends `attach` with
+  `after: 0` and `recent`, the number of items it wants: a prompt, a reply, a
+  thought, a plan, a tool call and a note are one each. The server sends that
+  page's events and then `attached`. A server that predates `recent` replays
+  the whole session and answers `done`.
+- While `start` is not null, `earlier` with `before: start` gives the page
+  before. A page also holds events numbered lower than its `start`: what still
+  stands there, such as the settings, waiting prompts and open questions, and
+  the first word of tool calls the page says more about. When the page before
+  arrives, a client drops those of the later page and tells the conversation
+  again from the events of both. `turns` is what a `Rewound` counts on from.
 
 A **SessionInfo** is `{session, agent, repository, directory, branch, head,
 base, title, closed, updated, last_seq, running, login, submodule, chat, tree, standing}`. `updated` is milliseconds since the epoch,
