@@ -22,16 +22,12 @@ agent itself.
 
 ## Installing
 
-Every [release](https://github.com/JoakimCarlsson/pandemonium/releases) has the
-Android app as an APK ending in `-android-arm64.apk`, with the same version as
-the desktop. To be offered new ones on the phone, add
-`https://github.com/JoakimCarlsson/pandemonium` to
-[Obtainium](https://github.com/ImranR98/Obtainium), and turn on its option to
-include pre-releases to follow the previews. Previews and stable releases are the
-same app on the phone, so one replaces the other.
+The app has no release yet, and is not part of the desktop's. To install it on
+an Android phone, [build it](#building), or take the APK that the Mobile workflow
+keeps with each of its runs, as `pandemonium-android-arm64`.
 
-An app built on your own machine or by a pull request is signed with another
-key. Uninstall it before installing a release, and pair the phone again.
+The two are signed with a debug key and not a release key. Uninstall such a
+build before installing one signed with another key, and pair the phone again.
 
 ## Connecting
 
@@ -100,10 +96,9 @@ An Android emulator reaches a server on the machine it runs on at
 
 ## Releasing
 
-The app is released with the desktop, by `make release`. The release workflow
-builds the APK, gives it the workflow's run number as its version code, so that
-each build is newer than the last, and signs it with the key in the repository's
-secrets:
+The app is released apart from the desktop, and has no release workflow yet.
+`make release` does not build it. The key to sign its releases with is in the
+repository's secrets:
 
 - `ANDROID_KEYSTORE`: the PKCS #12 keystore, in base64.
 - `ANDROID_KEYSTORE_PASSWORD`: its password.
@@ -111,8 +106,8 @@ secrets:
 Keep a copy of both outside GitHub, which does not give secrets back. Phones
 refuse an update signed with any other key.
 
-Pull requests that touch the app build it too, and keep the APK with the run,
-signed with the public debug key.
+The Mobile workflow builds the app for pull requests that touch it, and keeps
+the APK with the run, signed with the public debug key.
 
 ## Layout
 

@@ -156,42 +156,9 @@ jobs:
             build/dist/pandemonium-browser-*.sha256
           if-no-files-found: error
 
-  android:
-    name: build (Android)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/android
-        id: app
-        with:
-          version-code: ${{ github.run_number }}
-
-      - name: Sign
-        env:
-          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          slug=pandemonium
-          case "$TAG" in *-*) slug=pandemonium-preview ;; esac
-          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
-          key="$RUNNER_TEMP/pandemonium.p12"
-          mkdir -p build/dist
-          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$key"
-          "$tools/apksigner" sign --ks "$key" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --out "build/dist/$slug-$TAG-android-arm64.apk" "${{ steps.app.outputs.apk }}"
-          rm "$key"
-          "$tools/apksigner" verify --print-certs build/dist/*.apk
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: android-arm64
-          path: build/dist/*.apk
-          if-no-files-found: error
-
   publish:
     name: publish
-    needs: [build, android]
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
