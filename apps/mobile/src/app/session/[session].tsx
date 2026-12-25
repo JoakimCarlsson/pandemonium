@@ -19,7 +19,9 @@ import { COLUMN, useWide } from '../../layout.ts';
 import { agentName } from '../../session/agents.ts';
 import { EMPTY } from '../../session/conversation.ts';
 import { projectOf } from '../../session/listing.ts';
+import { SENDING } from '../../session/pictures.ts';
 import { useServer, useSnapshot } from '../../session/ServerProvider.tsx';
+import { sessionPlace, usePictures } from '../../session/usePictures.ts';
 import { useTheme } from '../../theme.ts';
 import type { Request } from '../../wire/types.ts';
 
@@ -48,17 +50,18 @@ export default function SessionScreen() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const pictures = usePictures(sessionPlace(session), setProblem);
 
   useEffect(() => {
     workbench?.open(session).catch(() => undefined);
   }, [workbench, session]);
 
-  /** Sends `request` and says why when it fails; tells whether it went through. */
-  const send = async (request: Request): Promise<boolean> => {
+  /** Sends `request` and says why when it fails, or when no answer comes within `patience` milliseconds; tells whether it went through. */
+  const send = async (request: Request, patience?: number): Promise<boolean> => {
     setSending(true);
     setProblem(null);
     try {
-      await workbench?.client.request(request);
+      await workbench?.client.request(request, patience);
       return true;
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The request failed');
@@ -71,8 +74,12 @@ export default function SessionScreen() {
   /** Hands the agent what was written. */
   const prompt = async () => {
     const text = draft.trim();
-    if (await send({ request: 'prompt', session, text, attachments: [] })) {
-      setDraft((held) => (held.trim() === text ? '' : held));
+    const { held } = pictures;
+    const attachments = held.map(({ attachment }) => attachment);
+    const patience = held.length > 0 ? SENDING : undefined;
+    if (await send({ request: 'prompt', session, text, attachments }, patience)) {
+      setDraft((now) => (now.trim() === text ? '' : now));
+      pictures.remove(held);
     }
   };
 
@@ -86,6 +93,7 @@ export default function SessionScreen() {
   const ask = asks[0];
   const inquiry = inquiries[0];
   const busy = sending || !connected;
+  const written = !!draft.trim() || pictures.held.length > 0;
   return (
     <KeyboardAvoidingView
       behavior="padding"
@@ -200,10 +208,10 @@ export default function SessionScreen() {
             {problem}
           </Text>
         ) : null}
-        {queued.map(({ id, text }) => (
+        {queued.map(({ id, text, files }) => (
           <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 14, flex: 1 }}>
-              Next: {text}
+              Next: {text || files.join(', ')}
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -219,6 +227,7 @@ export default function SessionScreen() {
         <Composer
           value={draft}
           onChange={setDraft}
+          pictures={pictures}
           placeholder={
             working ? 'Write what comes next' : 'Reply to the agent, or type / for commands'
           }
@@ -228,7 +237,7 @@ export default function SessionScreen() {
           session={session}
           onProblem={setProblem}
         >
-          {working && !draft.trim() ? (
+          {working && !written ? (
             <RoundButton
               icon="stop"
               label="Stop"
@@ -238,7 +247,7 @@ export default function SessionScreen() {
               onPress={() => send({ request: 'cancel', session })}
             />
           ) : (
-            <SendButton disabled={busy || !draft.trim()} onPress={prompt} />
+            <SendButton disabled={busy || pictures.reading || !written} onPress={prompt} />
           )}
         </Composer>
       </View>

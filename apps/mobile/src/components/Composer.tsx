@@ -4,10 +4,12 @@ import { Keyboard, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { accountsOf, FUSION, modelName, valueName, type Account } from '../session/agents.ts';
 import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
+import type { Pictures } from '../session/usePictures.ts';
 import { allowanceKey } from '../session/workbench.ts';
 import { useTheme } from '../theme.ts';
 import type { Setting } from '../wire/types.ts';
 import { Choices, Field, RoundButton } from './controls.tsx';
+import { AddPicture, PictureRow } from './Pictures.tsx';
 import { Sheet } from './Sheet.tsx';
 
 /**
@@ -173,18 +175,20 @@ function AccountSheet({
 }
 
 /**
- * The box a prompt is written in, with the model, the mode and the account the
- * agent answers with under it, and the button that sends it.
+ * The box a prompt is written in, with the pictures that go with it over the
+ * words, the model, the mode and the account the agent answers with under them,
+ * and the button that sends it.
  *
- * @param props - What is written and what writing does, the words shown while
- * it is empty, the agent with its settings and login, the session it is at work
- * in or `null` for a new one, what a failed change says, how tall the box is at
- * least, whether it takes the keyboard at once, and the buttons at its end.
+ * @param props - What is written and what writing does, the pictures, the words
+ * shown while it is empty, the agent with its settings and login, the session it
+ * is at work in or `null` for a new one, what a failed change says, how tall the
+ * box is at least, whether it takes the keyboard at once, and the buttons at its end.
  * @returns The box.
  */
 export function Composer({
   value,
   onChange,
+  pictures,
   placeholder,
   agent,
   settings,
@@ -197,6 +201,7 @@ export function Composer({
 }: {
   value: string;
   onChange: (value: string) => void;
+  pictures: Pictures;
   placeholder: string;
   agent: string;
   settings: readonly Setting[];
@@ -237,6 +242,7 @@ export function Composer({
         padding: 6,
       }}
     >
+      <PictureRow pictures={pictures} />
       <Field
         accessibilityLabel="Prompt"
         placeholder={placeholder}
@@ -254,6 +260,7 @@ export function Composer({
         }}
       />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <AddPicture pictures={pictures} />
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}

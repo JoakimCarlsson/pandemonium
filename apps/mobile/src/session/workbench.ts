@@ -4,6 +4,7 @@ import { Client, type Connection } from '../wire/client.ts';
 import type {
   Accounts,
   AgentEvent,
+  Attachment,
   Choice,
   ServerMessage,
   SessionInfo,
@@ -77,6 +78,8 @@ export interface Start {
   container: boolean;
   /** The first prompt. */
   text: string;
+  /** The pictures that go with it. */
+  attachments: Attachment[];
 }
 
 /** What keeps things on the phone for the next start of the app. */
@@ -412,7 +415,7 @@ export class Workbench {
    * @returns The session's number.
    * @throws When the server cannot be asked or could not start it.
    */
-  async start({ project, agent, base, container, text }: Start): Promise<number> {
+  async start({ project, agent, base, container, text, attachments }: Start): Promise<number> {
     await this.keeping;
     const { offers, choices, mode } = this.snapshot;
     const chosen = choices.filter(([owner]) => owner === agent).map(([, setting]) => setting);
@@ -425,11 +428,11 @@ export class Workbench {
         agent,
         repository: project ?? '',
         directory: project ?? '',
-        title: titleOf(text),
+        title: titleOf(text) || (attachments[0]?.name ?? ''),
         base,
         settings,
         text,
-        attachments: [],
+        attachments,
         container,
         scratch: project === null,
       },

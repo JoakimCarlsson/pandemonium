@@ -7,6 +7,11 @@ turn and shows what an agent changed.
 Hold a session in the list to mark it as unread, archive it or delete it. The
 unread marks are kept on the phone and are not shared with the desktop.
 
+The **+** under a prompt adds photos and screenshots, from the camera or from
+those on the phone. On Android, pictures can also be shared with Pandemonium
+from any other app, and go into the prompt you pick. They are sent as JPEG, at
+most 2000 pixels on the longest side.
+
 It is an [Expo](https://docs.expo.dev) app in TypeScript, for Android and iOS.
 It speaks the protocol in [docs/protocol.md](../../docs/protocol.md) and runs no
 agent itself.
@@ -94,5 +99,6 @@ it with `pm-protocol`.
 
 ## Not built yet
 
-Notifications while the app is closed, connecting from another network on iOS,
-adding an account, the history of closed sessions, attaching files, and merging.
+Notifications while the app is closed, connecting from another network and
+sharing pictures with the app on iOS, adding an account, the history of closed
+sessions, attaching files other than pictures, and merging.

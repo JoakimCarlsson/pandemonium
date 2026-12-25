@@ -11,6 +11,7 @@ import { COLUMN } from '../layout.ts';
 import { agentName, chosenSettings, loginOf } from '../session/agents.ts';
 import { nameOf } from '../session/listing.ts';
 import { useServer, useSnapshot } from '../session/ServerProvider.tsx';
+import { newPlace, usePictures } from '../session/usePictures.ts';
 import { useTheme } from '../theme.ts';
 
 /** The icons of the agents that have one of their own. */
@@ -47,6 +48,7 @@ function Form({ project }: { project: string | null }) {
   const [text, setText] = useState('');
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const pictures = usePictures(newPlace(project), setProblem);
   const agent = picked ?? agents[0] ?? '';
   const offered = offers[agent];
   const login = loginOf(agent, accounts);
@@ -83,7 +85,13 @@ function Form({ project }: { project: string | null }) {
     setStarting(true);
     setProblem(null);
     try {
-      const session = await workbench.start({ project, agent, ...place, text: text.trim() });
+      const session = await workbench.start({
+        project,
+        agent,
+        ...place,
+        text: text.trim(),
+        attachments: pictures.held.map(({ attachment }) => attachment),
+      });
       router.replace(`/session/${session}`);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The session could not be started');
@@ -199,6 +207,7 @@ function Form({ project }: { project: string | null }) {
           <Composer
             value={text}
             onChange={setText}
+            pictures={pictures}
             placeholder="Describe a task, ask a question, or type / for commands"
             agent={agent}
             settings={settings}
@@ -214,7 +223,13 @@ function Form({ project }: { project: string | null }) {
               />
             ) : null}
             <SendButton
-              disabled={starting || !connected || !agent || !text.trim()}
+              disabled={
+                starting ||
+                !connected ||
+                !agent ||
+                pictures.reading ||
+                !(text.trim() || pictures.held.length > 0)
+              }
               onPress={start}
             />
           </Composer>

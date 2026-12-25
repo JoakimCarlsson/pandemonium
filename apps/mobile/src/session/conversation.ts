@@ -38,6 +38,7 @@ export type Item = { key: string } & (
 export interface QueuedPrompt {
   id: number;
   text: string;
+  files: string[];
 }
 
 /** A session's conversation as its events tell it. Values are replaced, never changed in place. */
@@ -201,7 +202,7 @@ export class Hearing {
         this.add({ key: `${seq}`, kind: 'prompt', text: body.text, files: body.files });
         break;
       case 'Queued': {
-        const prompt = { id: body.id, text: body.text };
+        const prompt = { id: body.id, text: body.text, files: body.files };
         held.queued = held.queued.some((waiting) => waiting.id === body.id)
           ? held.queued.map((waiting) => (waiting.id === body.id ? prompt : waiting))
           : [...held.queued, prompt];

@@ -199,11 +199,19 @@ export interface Limit {
 /** What the reader chose for a setting of an agent on the computer. */
 export type Choice = [agent: string, setting: string, value: string];
 
+/** A file sent with a prompt. */
+export interface Attachment {
+  /** What it is called, without a folder. */
+  name: string;
+  /** What it holds, in base64. */
+  data: string;
+}
+
 /** What the app asks of the server. */
 export type Request =
   | { request: 'sessions' }
   | { request: 'attach'; session: number; after: number }
-  | { request: 'prompt'; session: number; text: string; attachments: [] }
+  | { request: 'prompt'; session: number; text: string; attachments: Attachment[] }
   | { request: 'cancel'; session: number }
   /** Archives a session; without `discard` one whose worktree has uncommitted changes stays open. */
   | { request: 'close_session'; session: number; discard: boolean }
@@ -239,7 +247,7 @@ export type Request =
       base: string | null;
       settings: [setting: string, value: string][];
       text: string;
-      attachments: [];
+      attachments: Attachment[];
       /** Whether its agent runs in the dev container of its folder. */
       container: boolean;
       /** Whether it is a chat, which belongs to no project. */

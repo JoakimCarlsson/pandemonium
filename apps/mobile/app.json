@@ -31,7 +31,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Pandemonium uses the camera to scan the code that pairs it with your computer.",
+          "cameraPermission": "Pandemonium uses the camera to scan the code that pairs it with your computer, and to take photos for your prompts.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -41,6 +41,23 @@
         {
           "android": {
             "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pandemonium adds the photos you pick to your prompts.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": ["image/*"],
+            "multipleShareMimeTypes": ["image/*"]
           }
         }
       ]

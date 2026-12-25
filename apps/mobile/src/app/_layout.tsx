@@ -4,8 +4,10 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SessionList } from '../components/SessionList.tsx';
+import { ShareSheet } from '../components/ShareSheet.tsx';
 import { PANE, useWide } from '../layout.ts';
 import { ServerProvider, useServer } from '../session/ServerProvider.tsx';
+import { SharedProvider } from '../session/SharedProvider.tsx';
 import { useTheme } from '../theme.ts';
 
 /** Shows `href` in place of what is shown beside the list, so that going back always leads to the list. */
@@ -72,6 +74,15 @@ function Panes() {
           <Stack.Screen name="changes/[session]" options={{ title: 'Changes' }} />
         </Stack>
       </View>
+      {server ? (
+        <ShareSheet
+          go={(href) => {
+            if (href !== path) {
+              show(href);
+            }
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -85,7 +96,9 @@ export default function Layout() {
   return (
     <ServerProvider>
       <StatusBar style="auto" />
-      <Panes />
+      <SharedProvider>
+        <Panes />
+      </SharedProvider>
     </ServerProvider>
   );
 }

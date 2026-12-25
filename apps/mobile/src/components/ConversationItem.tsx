@@ -126,9 +126,11 @@ function Drawn({ item }: { item: Exclude<Item, { kind: 'said' }> }) {
             gap: 4,
           }}
         >
-          <Text selectable style={{ color: theme.text, fontSize: 15, lineHeight: 21 }}>
-            {item.text}
-          </Text>
+          {item.text ? (
+            <Text selectable style={{ color: theme.text, fontSize: 15, lineHeight: 21 }}>
+              {item.text}
+            </Text>
+          ) : null}
           {item.files.length > 0 ? (
             <Text style={{ color: theme.muted, fontSize: 13 }}>{item.files.join(', ')}</Text>
           ) : null}
