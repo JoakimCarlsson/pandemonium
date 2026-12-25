@@ -365,220 +365,6 @@ impl Pending {
     }
 }
 
-#[cfg(test)]
-/// Regression checks for visible request progress.
-mod tests {
-    use super::{Pending, SiteChange, SitesCopy, settle_sites};
-    use pm_protocol::{BrowserSites, Request};
-
-    /// A zoom change to the site of `url`.
-    fn zoom(url: &str, percent: u32) -> SiteChange {
-        SiteChange::Zoom {
-            url: url.to_owned(),
-            percent,
-        }
-    }
-
-    /// An answer to a fetch that a later one superseded is ignored, and the changes made meanwhile are kept for the latest answer.
-    #[test]
-    fn superseded_fetch_answers_are_ignored() {
-        let mut copy = SitesCopy::default();
-        let first = copy.fetch();
-        assert_eq!(copy.change(zoom("https://a.com/", 150)), None);
-        let second = copy.fetch();
-        assert_ne!(first, second);
-        assert_eq!(copy.change(zoom("https://b.com/", 80)), None);
-        assert!(copy.fetched(first, BrowserSites::default()).is_none());
-        assert!(!copy.loaded);
-        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
-        let requests = copy.fetched(second, BrowserSites::default()).unwrap();
-        assert!(copy.loaded);
-        assert_eq!(requests.len(), 2);
-        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
-        assert_eq!(copy.sites.zoom_of("https://b.com/"), Some(80));
-    }
-
-    /// A refetch on reconnect without a disconnect first still queues changes made while it is in flight, so its answer cannot erase them.
-    #[test]
-    fn refetch_while_loaded_keeps_newer_changes() {
-        let mut copy = SitesCopy::default();
-        let first = copy.fetch();
-        assert_eq!(
-            copy.fetched(first, BrowserSites::default()),
-            Some(Vec::new())
-        );
-        assert!(copy.change(zoom("https://a.com/", 150)).is_some());
-        let again = copy.fetch();
-        assert!(!copy.loaded);
-        assert_eq!(copy.change(zoom("https://b.com/", 80)), None);
-        let mut stale = BrowserSites::default();
-        stale.set_zoom("https://a.com/", 150);
-        let requests = copy.fetched(again, stale).unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
-        assert_eq!(copy.sites.zoom_of("https://b.com/"), Some(80));
-    }
-
-    /// Changes pushed by the server replace the copy only once it is loaded.
-    #[test]
-    fn pushed_sites_wait_for_the_copy_to_load() {
-        let mut copy = SitesCopy::default();
-        let mut pushed = BrowserSites::default();
-        pushed.set_zoom("https://a.com/", 150);
-        copy.pushed(pushed.clone());
-        assert_eq!(copy.sites.zoom_of("https://a.com/"), None);
-        let fetch = copy.fetch();
-        copy.fetched(fetch, BrowserSites::default());
-        copy.pushed(pushed);
-        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
-        copy.lost();
-        assert!(!copy.loaded);
-    }
-
-    /// Changes made before the server's copy of sites came are made again on top of it and sent, while those it already holds are not sent again.
-    #[test]
-    fn changes_made_while_waiting_survive_the_fetched_sites() {
-        let mut fetched = BrowserSites::default();
-        fetched.visited("https://docs.rs/", "Docs", 1);
-        fetched.set_zoom("https://example.com/", 150);
-        let queued = vec![
-            SiteChange::Visited {
-                url: "https://crates.io/".to_owned(),
-                title: "Crates".to_owned(),
-                at: 2,
-                id: "v1".to_owned(),
-            },
-            SiteChange::Zoom {
-                url: "https://example.com/a".to_owned(),
-                percent: 150,
-            },
-            SiteChange::Zoom {
-                url: "https://docs.rs/x".to_owned(),
-                percent: 80,
-            },
-        ];
-        let queued = queued.into_iter().map(|change| (change, 0)).collect();
-        let (sites, changes) = settle_sites(fetched, queued);
-        let requests: Vec<Request> = changes.iter().map(|(change, _)| change.request()).collect();
-        assert_eq!(sites.visits.len(), 2);
-        assert_eq!(sites.zoom_of("https://docs.rs/"), Some(80));
-        assert_eq!(sites.zoom_of("https://example.com/"), Some(150));
-        assert_eq!(requests.len(), 2);
-        assert!(
-            matches!(&requests[0], Request::BrowserVisited { url, id: Some(id), .. } if url == "https://crates.io/" && id == "v1")
-        );
-        assert!(matches!(
-            requests[1],
-            Request::SetSiteZoom { percent: 80, .. }
-        ));
-    }
-
-    /// A change sent but never acknowledged is sent again, with the same visit id, after the next fetch, while an acknowledged one is not.
-    #[test]
-    fn unacknowledged_changes_are_sent_again_after_a_reconnect() {
-        let mut copy = SitesCopy::default();
-        let first = copy.fetch();
-        copy.fetched(first, BrowserSites::default());
-        let (acked, _) = copy
-            .change(SiteChange::Visited {
-                url: "https://a.com/".to_owned(),
-                title: "A".to_owned(),
-                at: 1,
-                id: "a".to_owned(),
-            })
-            .unwrap();
-        copy.acknowledged(acked);
-        copy.change(SiteChange::Visited {
-            url: "https://b.com/".to_owned(),
-            title: "B".to_owned(),
-            at: 2,
-            id: "b".to_owned(),
-        })
-        .unwrap();
-        copy.change(zoom("https://c.com/", 150)).unwrap();
-        copy.lost();
-        let again = copy.fetch();
-        let mut server = BrowserSites::default();
-        server.visited("https://a.com/", "A", 1);
-        server.set_zoom("https://c.com/", 150);
-        let resent = copy.fetched(again, server).unwrap();
-        assert_eq!(resent.len(), 1);
-        assert!(matches!(&resent[0].1, Request::BrowserVisited { id: Some(id), .. } if id == "b"));
-        copy.acknowledged(resent[0].0);
-        assert!(copy.sent.is_empty());
-    }
-
-    /// A visit the server recorded before its acknowledgement was lost shows once in the window's copy and is not sent again, since the server's copy holds its id.
-    #[test]
-    fn a_visit_the_server_already_holds_is_not_counted_again() {
-        let mut copy = SitesCopy::default();
-        let first = copy.fetch();
-        copy.fetched(first, BrowserSites::default());
-        copy.change(SiteChange::Visited {
-            url: "https://a.com/".to_owned(),
-            title: "A".to_owned(),
-            at: 1,
-            id: "a".to_owned(),
-        })
-        .unwrap();
-        copy.lost();
-        let again = copy.fetch();
-        let mut server = BrowserSites::default();
-        server.visited_as("https://a.com/", "A", 1, Some("a"));
-        let resent = copy.fetched(again, server).unwrap();
-        assert!(resent.is_empty());
-        assert_eq!(copy.sites.visits[0].count, 1);
-    }
-
-    /// A change the server refuses is sent again after the next fetch, and dropped once it was refused as often as allowed.
-    #[test]
-    fn a_change_refused_too_often_is_dropped() {
-        let mut copy = SitesCopy::default();
-        let first = copy.fetch();
-        copy.fetched(first, BrowserSites::default());
-        let (mut sent, _) = copy.change(zoom("https://a.com/", 150)).unwrap();
-        for _ in 1..super::SITE_CHANGE_TRIES {
-            assert_eq!(copy.refused(sent), None);
-            let again = copy.fetch();
-            let resent = copy.fetched(again, BrowserSites::default()).unwrap();
-            assert_eq!(resent.len(), 1);
-            sent = resent[0].0;
-        }
-        assert_eq!(copy.refused(sent), Some(zoom("https://a.com/", 150)));
-        assert!(copy.sent.is_empty());
-        let again = copy.fetch();
-        assert!(
-            copy.fetched(again, BrowserSites::default())
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(copy.refused(sent), None);
-    }
-
-    /// Background reads leave icons steady while operations still advertise their progress.
-    #[test]
-    fn git_progress_ignores_background_reads() {
-        for pending in [
-            Pending::Inspect(0),
-            Pending::Standing(0),
-            Pending::Diffs(0, Vec::new()),
-            Pending::Log(0),
-            Pending::Stashes(0),
-            Pending::SessionBranches(0),
-        ] {
-            assert!(!pending.is_git());
-        }
-        for pending in [
-            Pending::Stage(0),
-            Pending::Commit(0, false),
-            Pending::Git(0, "Switching branch…"),
-            Pending::Remote(0),
-        ] {
-            assert!(pending.is_git());
-        }
-    }
-}
-
 /// Something done to a shell before the server said which shell it is, kept until it does.
 #[derive(Clone, Debug)]
 enum Held {
@@ -4026,5 +3812,219 @@ fn show_in_file_manager(directory: &str) {
 fn open_sign_in(address: &str) {
     if let Err(reason) = pm_harness::open_address(address) {
         eprintln!("could not open a tool server's sign-in page: {reason}");
+    }
+}
+
+#[cfg(test)]
+/// Regression checks for visible request progress.
+mod tests {
+    use super::{Pending, SiteChange, SitesCopy, settle_sites};
+    use pm_protocol::{BrowserSites, Request};
+
+    /// A zoom change to the site of `url`.
+    fn zoom(url: &str, percent: u32) -> SiteChange {
+        SiteChange::Zoom {
+            url: url.to_owned(),
+            percent,
+        }
+    }
+
+    /// An answer to a fetch that a later one superseded is ignored, and the changes made meanwhile are kept for the latest answer.
+    #[test]
+    fn superseded_fetch_answers_are_ignored() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        assert_eq!(copy.change(zoom("https://a.com/", 150)), None);
+        let second = copy.fetch();
+        assert_ne!(first, second);
+        assert_eq!(copy.change(zoom("https://b.com/", 80)), None);
+        assert!(copy.fetched(first, BrowserSites::default()).is_none());
+        assert!(!copy.loaded);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        let requests = copy.fetched(second, BrowserSites::default()).unwrap();
+        assert!(copy.loaded);
+        assert_eq!(requests.len(), 2);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        assert_eq!(copy.sites.zoom_of("https://b.com/"), Some(80));
+    }
+
+    /// A refetch on reconnect without a disconnect first still queues changes made while it is in flight, so its answer cannot erase them.
+    #[test]
+    fn refetch_while_loaded_keeps_newer_changes() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        assert_eq!(
+            copy.fetched(first, BrowserSites::default()),
+            Some(Vec::new())
+        );
+        assert!(copy.change(zoom("https://a.com/", 150)).is_some());
+        let again = copy.fetch();
+        assert!(!copy.loaded);
+        assert_eq!(copy.change(zoom("https://b.com/", 80)), None);
+        let mut stale = BrowserSites::default();
+        stale.set_zoom("https://a.com/", 150);
+        let requests = copy.fetched(again, stale).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        assert_eq!(copy.sites.zoom_of("https://b.com/"), Some(80));
+    }
+
+    /// Changes pushed by the server replace the copy only once it is loaded.
+    #[test]
+    fn pushed_sites_wait_for_the_copy_to_load() {
+        let mut copy = SitesCopy::default();
+        let mut pushed = BrowserSites::default();
+        pushed.set_zoom("https://a.com/", 150);
+        copy.pushed(pushed.clone());
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), None);
+        let fetch = copy.fetch();
+        copy.fetched(fetch, BrowserSites::default());
+        copy.pushed(pushed);
+        assert_eq!(copy.sites.zoom_of("https://a.com/"), Some(150));
+        copy.lost();
+        assert!(!copy.loaded);
+    }
+
+    /// Changes made before the server's copy of sites came are made again on top of it and sent, while those it already holds are not sent again.
+    #[test]
+    fn changes_made_while_waiting_survive_the_fetched_sites() {
+        let mut fetched = BrowserSites::default();
+        fetched.visited("https://docs.rs/", "Docs", 1);
+        fetched.set_zoom("https://example.com/", 150);
+        let queued = vec![
+            SiteChange::Visited {
+                url: "https://crates.io/".to_owned(),
+                title: "Crates".to_owned(),
+                at: 2,
+                id: "v1".to_owned(),
+            },
+            SiteChange::Zoom {
+                url: "https://example.com/a".to_owned(),
+                percent: 150,
+            },
+            SiteChange::Zoom {
+                url: "https://docs.rs/x".to_owned(),
+                percent: 80,
+            },
+        ];
+        let queued = queued.into_iter().map(|change| (change, 0)).collect();
+        let (sites, changes) = settle_sites(fetched, queued);
+        let requests: Vec<Request> = changes.iter().map(|(change, _)| change.request()).collect();
+        assert_eq!(sites.visits.len(), 2);
+        assert_eq!(sites.zoom_of("https://docs.rs/"), Some(80));
+        assert_eq!(sites.zoom_of("https://example.com/"), Some(150));
+        assert_eq!(requests.len(), 2);
+        assert!(
+            matches!(&requests[0], Request::BrowserVisited { url, id: Some(id), .. } if url == "https://crates.io/" && id == "v1")
+        );
+        assert!(matches!(
+            requests[1],
+            Request::SetSiteZoom { percent: 80, .. }
+        ));
+    }
+
+    /// A change sent but never acknowledged is sent again, with the same visit id, after the next fetch, while an acknowledged one is not.
+    #[test]
+    fn unacknowledged_changes_are_sent_again_after_a_reconnect() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        copy.fetched(first, BrowserSites::default());
+        let (acked, _) = copy
+            .change(SiteChange::Visited {
+                url: "https://a.com/".to_owned(),
+                title: "A".to_owned(),
+                at: 1,
+                id: "a".to_owned(),
+            })
+            .unwrap();
+        copy.acknowledged(acked);
+        copy.change(SiteChange::Visited {
+            url: "https://b.com/".to_owned(),
+            title: "B".to_owned(),
+            at: 2,
+            id: "b".to_owned(),
+        })
+        .unwrap();
+        copy.change(zoom("https://c.com/", 150)).unwrap();
+        copy.lost();
+        let again = copy.fetch();
+        let mut server = BrowserSites::default();
+        server.visited("https://a.com/", "A", 1);
+        server.set_zoom("https://c.com/", 150);
+        let resent = copy.fetched(again, server).unwrap();
+        assert_eq!(resent.len(), 1);
+        assert!(matches!(&resent[0].1, Request::BrowserVisited { id: Some(id), .. } if id == "b"));
+        copy.acknowledged(resent[0].0);
+        assert!(copy.sent.is_empty());
+    }
+
+    /// A visit the server recorded before its acknowledgement was lost shows once in the window's copy and is not sent again, since the server's copy holds its id.
+    #[test]
+    fn a_visit_the_server_already_holds_is_not_counted_again() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        copy.fetched(first, BrowserSites::default());
+        copy.change(SiteChange::Visited {
+            url: "https://a.com/".to_owned(),
+            title: "A".to_owned(),
+            at: 1,
+            id: "a".to_owned(),
+        })
+        .unwrap();
+        copy.lost();
+        let again = copy.fetch();
+        let mut server = BrowserSites::default();
+        server.visited_as("https://a.com/", "A", 1, Some("a"));
+        let resent = copy.fetched(again, server).unwrap();
+        assert!(resent.is_empty());
+        assert_eq!(copy.sites.visits[0].count, 1);
+    }
+
+    /// A change the server refuses is sent again after the next fetch, and dropped once it was refused as often as allowed.
+    #[test]
+    fn a_change_refused_too_often_is_dropped() {
+        let mut copy = SitesCopy::default();
+        let first = copy.fetch();
+        copy.fetched(first, BrowserSites::default());
+        let (mut sent, _) = copy.change(zoom("https://a.com/", 150)).unwrap();
+        for _ in 1..super::SITE_CHANGE_TRIES {
+            assert_eq!(copy.refused(sent), None);
+            let again = copy.fetch();
+            let resent = copy.fetched(again, BrowserSites::default()).unwrap();
+            assert_eq!(resent.len(), 1);
+            sent = resent[0].0;
+        }
+        assert_eq!(copy.refused(sent), Some(zoom("https://a.com/", 150)));
+        assert!(copy.sent.is_empty());
+        let again = copy.fetch();
+        assert!(
+            copy.fetched(again, BrowserSites::default())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(copy.refused(sent), None);
+    }
+
+    /// Background reads leave icons steady while operations still advertise their progress.
+    #[test]
+    fn git_progress_ignores_background_reads() {
+        for pending in [
+            Pending::Inspect(0),
+            Pending::Standing(0),
+            Pending::Diffs(0, Vec::new()),
+            Pending::Log(0),
+            Pending::Stashes(0),
+            Pending::SessionBranches(0),
+        ] {
+            assert!(!pending.is_git());
+        }
+        for pending in [
+            Pending::Stage(0),
+            Pending::Commit(0, false),
+            Pending::Git(0, "Switching branch…"),
+            Pending::Remote(0),
+        ] {
+            assert!(pending.is_git());
+        }
     }
 }
