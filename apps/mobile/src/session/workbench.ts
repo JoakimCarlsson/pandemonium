@@ -1,5 +1,5 @@
 import { dial } from '../reach.ts';
-import type { Server } from '../wire/address.ts';
+import { serverUrls, type Server } from '../wire/address.ts';
 import { Client, type Connection } from '../wire/client.ts';
 import type {
   Accounts,
@@ -79,6 +79,14 @@ export interface Start {
   text: string;
 }
 
+/** What keeps things on the phone for the next start of the app. */
+export interface Store {
+  /** Keeps the sessions marked as unread. */
+  unread(unread: number[]): void;
+  /** Keeps the server, whose addresses changed. */
+  server(server: Server): void;
+}
+
 /** What the app holds of one server: its sessions, and the conversations that were opened. */
 export class Workbench {
   /** The connection to the server. */
@@ -104,16 +112,18 @@ export class Workbench {
   /** The last change to what the computer keeps, which the next one waits for so that neither undoes the other. */
   private keeping: Promise<unknown> = Promise.resolve();
 
-  private readonly keepUnread: (unread: number[]) => void;
+  private server: Server;
+  private readonly store: Store;
 
   /**
    * @param server - The server to connect to.
    * @param unread - The sessions marked as unread before.
-   * @param keepUnread - Keeps the sessions marked as unread after they changed.
+   * @param store - Keeps what changes for the next start of the app.
    */
-  constructor(server: Server, unread: number[], keepUnread: (unread: number[]) => void) {
+  constructor(server: Server, unread: number[], store: Store) {
     this.snapshot = { ...this.snapshot, unread };
-    this.keepUnread = keepUnread;
+    this.server = server;
+    this.store = store;
     this.client = new Client(
       server,
       {
@@ -179,7 +189,16 @@ export class Workbench {
   /** Shows and keeps `unread` as the sessions marked as unread. */
   private setUnread(unread: number[]): void {
     this.change({ unread });
-    this.keepUnread(unread);
+    this.store.unread(unread);
+  }
+
+  /** Takes in and keeps the addresses the server says it is reached at from now on. */
+  private moved(urls: string[]): void {
+    if (urls.length > 0 && urls.join() !== this.server.urls.join()) {
+      this.server = { ...this.server, urls };
+      this.client.move(urls);
+      this.store.server(this.server);
+    }
   }
 
   /**
@@ -487,6 +506,9 @@ export class Workbench {
       case 'session_closed':
       case 'session_deleted':
         this.gone(message.session);
+        break;
+      case 'phone_ways':
+        this.moved(serverUrls(message.addresses, message.key, message.relay));
         break;
       case 'projects_changed':
         this.change({ projects: message.paths });

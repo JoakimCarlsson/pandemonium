@@ -2138,6 +2138,9 @@ impl Work {
                         PhoneOrder::Allow(allowed) => Request::AllowPhones { allowed },
                         PhoneOrder::Pair => Request::PairPhone,
                         PhoneOrder::Forget(phone) => Request::ForgetPhone { phone },
+                        PhoneOrder::Relay { address, password } => {
+                            Request::SetPhoneRelay { address, password }
+                        }
                     };
                     self.ask(&host, request, Pending::Phones(host.clone()));
                 }

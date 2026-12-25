@@ -61,7 +61,7 @@ const RETRY = { first: 500, longest: 15_000 };
  * two prompts: they fail, and the owner decides.
  */
 export class Client {
-  private readonly server: Server;
+  private server: Server;
   private readonly listener: Listener;
   private readonly dial: Dial;
   private attempt: Attempt | null = null;
@@ -84,6 +84,16 @@ export class Client {
     this.server = server;
     this.listener = listener;
     this.dial = dial;
+  }
+
+  /**
+   * Dials the server at other addresses from the next time on, the one in use first when it is still among them.
+   *
+   * @param urls - The addresses, at least one.
+   */
+  move(urls: string[]): void {
+    this.server = { ...this.server, urls };
+    this.place = Math.max(0, urls.indexOf(this.attempt?.url ?? ''));
   }
 
   /** Dials the server now, unless it is connected or being dialled already. */

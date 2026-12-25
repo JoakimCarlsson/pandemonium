@@ -37,6 +37,8 @@ test('a scanned code says how to reach the server from another network', () => {
   const urls = readPairing(link)?.urls ?? [];
   assert.deepEqual(urls.map(readReach), [null, { key, relay: 'https://relay.example/' }]);
   assert.equal(readPairing(link.replace(key, 'ab'))?.urls.length, 1);
+  const guarded = readPairing(link.replace('%2F%2F', '%2F%2F%3Aa%2540b%40'))?.urls[1] ?? '';
+  assert.equal(readReach(guarded)?.relay, 'https://:a%40b@relay.example/');
 });
 
 test('an address is called by its host', () => {

@@ -13,7 +13,7 @@ import { AppState } from 'react-native';
 
 import { onNetworkChange } from '../reach.ts';
 import type { Server } from '../wire/address.ts';
-import { Workbench, type Snapshot } from './workbench.ts';
+import { Workbench, type Snapshot, type Store } from './workbench.ts';
 
 /** Where the server is kept in the phone's keychain. */
 const KEY = 'server';
@@ -53,10 +53,15 @@ async function keptUnread(): Promise<number[]> {
   }
 }
 
-/** Keeps the sessions marked as unread for the next start of the app. */
-function keepUnread(unread: number[]): void {
-  SecureStore.setItemAsync(UNREAD, JSON.stringify(unread)).catch(() => undefined);
-}
+/** Keeps what the workbench holds for the next start of the app. */
+const store: Store = {
+  unread: (unread) => {
+    SecureStore.setItemAsync(UNREAD, JSON.stringify(unread)).catch(() => undefined);
+  },
+  server: (server) => {
+    SecureStore.setItemAsync(KEY, JSON.stringify(server)).catch(() => undefined);
+  },
+};
 
 /**
  * Holds the connection to the server the app is set to, for every screen inside.
@@ -70,7 +75,7 @@ export function ServerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     Promise.all([kept(), keptUnread()]).then(([found, unread]) => {
-      setWorkbench(found ? new Workbench(found, unread, keepUnread) : null);
+      setWorkbench(found ? new Workbench(found, unread, store) : null);
       setServer(found);
     });
   }, []);
@@ -100,7 +105,7 @@ export function ServerProvider({ children }: { children: ReactNode }) {
       await SecureStore.deleteItemAsync(KEY);
     }
     await SecureStore.deleteItemAsync(UNREAD);
-    setWorkbench(chosen ? new Workbench(chosen, [], keepUnread) : null);
+    setWorkbench(chosen ? new Workbench(chosen, [], store) : null);
     setServer(chosen);
   }, []);
 

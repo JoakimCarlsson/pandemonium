@@ -16,6 +16,25 @@ pub struct PhoneAccess {
     /// Why the server cannot listen for phones although it should, when it cannot.
     #[serde(default)]
     pub problem: Option<String>,
+    /// The relay phones on other networks find it at, when one was set.
+    #[serde(default)]
+    pub relay: Option<PhoneRelay>,
+}
+
+/// The relay phones on other networks find a server at.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PhoneRelay {
+    /// Its address, such as `https://relay.example.com/`.
+    pub address: String,
+    /// The password it asks for, empty when it asks for none.
+    #[serde(default)]
+    pub password: String,
+    /// Whether the server is connected to it now.
+    #[serde(default)]
+    pub connected: bool,
+    /// Why the server cannot connect to it, when it cannot.
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /// A phone paired with a server.

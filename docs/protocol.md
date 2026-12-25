@@ -101,14 +101,16 @@ keeps only its SHA-256, in `phones.json` in the data folder. `forget_phone`
 closes the phone's connection, and its token is `denied` afterwards.
 `allow_phones` with `allowed: false` closes the port and the connections of
 every phone, which stay paired. A phone can make every request but `phones`,
-`allow_phones`, `pair_phone` and `forget_phone`, which are answered `failed`.
+`allow_phones`, `pair_phone`, `forget_phone` and `set_phone_relay`, which are
+answered `failed`.
 
 #### Phones on other networks
 
 While phones are allowed, the server also waits for them at a relay, through
 [iroh](https://docs.rs/iroh) (`crates/pm-reach`). `key` is the server's public
 key, 64 hexadecimal digits, whose secret is kept in `phones.json`, and `relay`
-the `https://` address of the relay.
+the `https://` address of the relay, with the password it asks for in it:
+`https://:password@relay.example/`.
 
 The phone tries each `at` first. When none answers, it connects to `key` at
 `relay` with the ALPN `pandemonium/phones/1` and opens one bidirectional stream.
@@ -123,12 +125,23 @@ allow it. When they do not, the relay carries what is sent: it cannot read it,
 but sees both addresses and keys, when something is sent and how much. No
 connection from another network can be made while the relay is down.
 
-`PANDEMONIUM_RELAY` in the server's environment names the relay. Set to nothing,
-it keeps phones to the networks the server is on. Without it the server uses a
-public relay of iroh's makers, which is meant for development and hobby use. A
-relay must offer QUIC address discovery, or no straight connection is found. A
-phone keeps the relay it was paired with, so pair it again after changing it,
-and likewise a phone paired before its link had a `key`.
+None of this happens until `set_phone_relay` names a relay; without one the
+link has no `key` and no `relay`. `packaging/relay` holds a relay to run. A
+relay must offer QUIC address discovery, or most networks allow no straight
+connection.
+
+After `ready`, and again when the relay changes, the server tells a phone where
+to reach it from then on. The phone keeps this in place of what its link said:
+
+```json
+{ "type": "phone_ways", "addresses": ["192.168.1.5:6868"], "key": "b1ebdfb0…", "relay": "https://:password@relay.example/" }
+```
+
+`key` and `relay` are null when the server cannot be reached from other
+networks. Nothing is sent while the server is not connected to the relay that is
+set, so a relay that does not work never takes the place of one that does. The
+relay before is kept for 15 seconds after a change, so that phones connected
+through it hear of the new one.
 
 ### Being turned away
 
@@ -212,6 +225,7 @@ request with exactly one `response` carrying the same `id`.
 | `allow_phones` | `allowed`                                                                                        | `phones`        |
 | `pair_phone`   | none                                                                                             | `phone_pairing` |
 | `forget_phone` | `phone`                                                                                          | `phones`        |
+| `set_phone_relay` | `address`: as the reader writes it, empty for none, `password` (optional)                     | `phones`        |
 | `browser_sites` | none                                                                                          | `browser_sites` |
 | `browser_visited` | `url`, `title` (optional, empty keeps the title remembered), `id` (optional)                | `done`          |
 | `browser_titled` | `url`, `title`                                                                                | `done`          |
@@ -1264,7 +1278,7 @@ embedded context, and anything else as a link to the stored file.
 | `mcp_servers` | `servers`: `[{name, target, env, description, website, enabled, extension}]`          |
 | `usage_report` | `report`: `{days: [{day, models}], models: [{model, totals}], sessions: [{session, title, project, updated, totals}], total}`, each `totals` and `total` being `{requests, input, output, cache_read, cache_write, cost, missed}` |
 | `model_servers` | `servers`: `[{id, label, base_url, wire, api_key_env, api_key, has_api_key, headers, default_model, models, replay_reasoning}]`, `api_key` always null |
-| `phones` | `access`: `{allowed, addresses, phones: [{id, name, paired, seen, connected}], problem}`; `addresses` are where phones reach the server, `paired` and `seen` milliseconds since the Unix epoch, `problem` why the server cannot listen for phones, or null |
+| `phones` | `access`: `{allowed, addresses, phones: [{id, name, paired, seen, connected}], problem, relay: {address, password, connected, problem}}`; `addresses` are where phones reach the server, `paired` and `seen` milliseconds since the Unix epoch, `problem` why the server cannot listen for phones, or null, and `relay` the one set with `set_phone_relay` and how the server stands with it, or null |
 | `phone_pairing` | `link`: what to show as a QR code, `seconds`: how long its code is good for, `access`: as of `phones` |
 | `browser_sites` | `sites`: `{zoom: {origin: percent}, visits: [{url, title, count, last}]}`, the visits most recent last, `last` in seconds since the Unix epoch |
 | `found_models` | `models`: `[string]` in the server's order, `error`: why the server could not be asked, or null |
@@ -1347,7 +1361,7 @@ sent to the client that made the change, except `session_stands` and
 { "type": "projects_changed", "paths": ["~/code/app", "~/code/lib"] }
 { "type": "session_stands", "session": 2, "standing": "waiting", "title": "Fix the parser", "updated": 1791968806502 }
 { "type": "browser_sites_changed", "sites": { "zoom": {}, "visits": [] } }
-{ "type": "phones_changed", "access": { "allowed": true, "addresses": ["192.168.1.5:6868"], "phones": [], "problem": null } }
+{ "type": "phones_changed", "access": { "allowed": true, "addresses": ["192.168.1.5:6868"], "phones": [], "problem": null, "relay": null } }
 ```
 
 - `session_added`: another client started or branched a session. `info` is a
@@ -1362,7 +1376,8 @@ sent to the client that made the change, except `session_stands` and
 - `browser_sites_changed`: another client changed what the browser remembers
   of sites. `sites` is everything remembered now, as in the `browser_sites`
   answer, and replaces the client's copy.
-- `phones_changed`: whether phones may connect changed, a phone was paired or
+- `phones_changed`: whether phones may connect changed, the relay or how the
+  server stands with it did, a phone was paired or
   forgotten, or one connected or left, whoever caused it. `access` is as in the
   `phones` answer. It is not sent to phones.
 - `session_stands`: a session stands differently, whoever caused it. `standing`

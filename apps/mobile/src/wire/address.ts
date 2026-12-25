@@ -43,7 +43,7 @@ const REACH = 'reach:';
  * The address of a server on another network.
  *
  * @param key - The key the server is known by, as 64 hexadecimal digits.
- * @param relay - The `https://` address of the relay it is found at.
+ * @param relay - The `https://` address of the relay it is found at, holding the relay's password when it has one.
  * @returns The address, or `null` when either is not what it should be.
  */
 export function reachAddress(key: string, relay: string): string | null {
@@ -101,6 +101,24 @@ export function hostOf(url: string): string {
 }
 
 /**
+ * The addresses to try a server at, in order.
+ *
+ * @param addresses - Its `host:port` on each network it is on.
+ * @param key - The key it is known by on other networks, if it can be reached from them.
+ * @param relay - The address of the relay it is found at there.
+ * @returns The addresses, without those that are none.
+ */
+export function serverUrls(
+  addresses: string[],
+  key: string | null,
+  relay: string | null,
+): string[] {
+  return [...addresses.map(readAddress), reachAddress(key ?? '', relay ?? '')].filter(
+    (url) => url !== null,
+  );
+}
+
+/**
  * Reads the link in the code a window shows.
  *
  * @param link - What the code holds.
@@ -112,8 +130,7 @@ export function readPairing(link: string): Pairing | null {
   }
   const said = new URLSearchParams(link.slice(PAIR.length));
   const code = said.get('code');
-  const reach = reachAddress(said.get('key') ?? '', said.get('relay') ?? '');
-  const urls = [...said.getAll('at').map(readAddress), reach].filter((url) => url !== null);
+  const urls = serverUrls(said.getAll('at'), said.get('key'), said.get('relay'));
   const first = urls[0];
   if (!code || first === undefined || readReach(first)) {
     return null;

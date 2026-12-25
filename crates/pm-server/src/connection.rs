@@ -207,7 +207,9 @@ pub(crate) fn serve(core: &Arc<Core>, stream: TcpStream, door: Door<'_>) {
         connections.push(connection.clone());
     }
     if let Some(phone) = phone {
-        if !core.phones.arrived(phone) {
+        if core.phones.arrived(phone) {
+            crate::phones::tell_ways(core, std::slice::from_ref(&connection));
+        } else {
             connection.close();
         }
         crate::phones::announce(core);

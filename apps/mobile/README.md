@@ -40,13 +40,13 @@ each other when their networks allow it, and through the relay, which cannot
 read what it carries, when they do not. Press the computer's name in the app to
 see which it is. The computer has to be on, with its server running.
 
-The relay is a public one for development and hobby use, run by the makers of
-[iroh](https://docs.rs/iroh). Start the server with
-`PANDEMONIUM_RELAY=https://relay.example/` to use another, or with
-`PANDEMONIUM_RELAY=` to keep phones to the computer's own networks. Pair the
-phone again after changing it. A phone paired before this was built also has to
-scan a new code. [docs/protocol.md](../../docs/protocol.md#phones-on-other-networks)
-says how it works.
+This takes a relay of your own, since none is built in:
+[packaging/relay](../../packaging/relay/README.md) is one, ready to start on a
+small server. Set it on the computer under Settings, Phones, **From other
+networks**. Paired phones learn of it when they next connect at home, so they
+are not paired again. Tailscale works without a relay.
+[docs/protocol.md](../../docs/protocol.md#phones-on-other-networks) says how it
+works.
 
 ## Building
 

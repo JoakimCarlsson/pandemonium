@@ -731,6 +731,7 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         | Request::AllowPhones { .. }
         | Request::PairPhone
         | Request::ForgetPhone { .. }
+        | Request::SetPhoneRelay { .. }
             if connection.phone.is_some() =>
         {
             failed("phones are managed from a window")
@@ -739,6 +740,9 @@ pub(crate) fn handle(core: &Arc<Core>, connection: &Arc<Connection>, request: Re
         Request::AllowPhones { allowed } => crate::phones::set_allowed(core, allowed),
         Request::PairPhone => crate::phones::offer(core),
         Request::ForgetPhone { phone } => crate::phones::forget(core, phone),
+        Request::SetPhoneRelay { address, password } => {
+            crate::phones::set_relay(core, &address, &password)
+        }
         Request::UsageReport { days } => Response::UsageReport {
             report: crate::ledger::asked(core, days),
         },

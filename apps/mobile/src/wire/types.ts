@@ -316,6 +316,7 @@ export type ServerMessage =
   | { type: 'ready'; version: number; server: string }
   | { type: 'denied'; reason: string }
   | { type: 'paired'; token: string }
+  | { type: 'phone_ways'; addresses: string[]; key: string | null; relay: string | null }
   | { type: 'response'; id: number; response: Response }
   | { type: 'event'; session: number; seq: number; event: AgentEvent }
   | { type: 'session_added'; info: SessionInfo }

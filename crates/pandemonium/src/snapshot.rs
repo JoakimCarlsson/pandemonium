@@ -487,6 +487,8 @@ pub enum Shot {
     SettingsPicker(bool),
     /// The settings window on Servers with the form for adding one open, at its narrowest when the flag is set.
     SettingsMachine(bool),
+    /// The settings window on Phones with the form of this machine's relay open, at its narrowest when the flag is set.
+    SettingsPhoneRelay(bool),
     /// The settings window on Appearance set compact with interface text at 15 pixels, at its narrowest when the flag is set.
     SettingsCompact(bool),
     /// The settings window on Skills with the form for a new skill filled in for every project, at its narrowest when the flag is set.
@@ -3534,6 +3536,7 @@ impl Shot {
                 | Self::SettingsSearch(_)
                 | Self::SettingsPicker(_)
                 | Self::SettingsMachine(_)
+                | Self::SettingsPhoneRelay(_)
                 | Self::SettingsCompact(_)
                 | Self::SettingsMcp
                 | Self::SettingsModelServers(_)
@@ -3558,6 +3561,7 @@ impl Shot {
                 | Self::SettingsSearch(true)
                 | Self::SettingsPicker(true)
                 | Self::SettingsMachine(true)
+                | Self::SettingsPhoneRelay(true)
                 | Self::SettingsDraft(true)
                 | Self::SettingsModelServers(true)
                 | Self::SettingsModelSlots(true)
@@ -3568,7 +3572,7 @@ impl Shot {
         )
     }
 
-    /// The settings shot `name` names: `settings` for the first section, `settings-` and a section's name for another, `settings-search`, `settings-picker`, `settings-machine`, `settings-compact`, `settings-skills-new` or `settings-accounts-cloud`, each with `-narrow` after it for the window at its smallest.
+    /// The settings shot `name` names: `settings` for the first section, `settings-` and a section's name for another, `settings-search`, `settings-picker`, `settings-machine`, `settings-phone-relay`, `settings-compact`, `settings-skills-new` or `settings-accounts-cloud`, each with `-narrow` after it for the window at its smallest.
     pub fn settings_named(name: &str) -> Option<Self> {
         let rest = name.strip_prefix("settings")?;
         let (rest, narrow) = match rest.strip_suffix("-narrow") {
@@ -3582,6 +3586,7 @@ impl Shot {
             "search" => Some(Self::SettingsSearch(narrow)),
             "picker" => Some(Self::SettingsPicker(narrow)),
             "machine" => Some(Self::SettingsMachine(narrow)),
+            "phone-relay" => Some(Self::SettingsPhoneRelay(narrow)),
             "compact" => Some(Self::SettingsCompact(narrow)),
             "form" => Some(Self::SettingsForm),
             "accounts" => Some(Self::SettingsAccounts(narrow)),
@@ -4947,6 +4952,16 @@ impl Shot {
                     .handle(Event::Field(FieldEvent::Typed { field: Target::Settings(SettingsEvent::MachineAddress), text: String::from("100.64.0.9:6868") }))
                     .scrolled_settings(if narrow { 300.0 } else { 0.0 }, 2000.0),
             ),
+            Self::SettingsPhoneRelay(narrow) => Screen::Workspace(
+                phones_sample()
+                    .handle(Event::Settings(SettingsEvent::PhoneCodeHide))
+                    .handle(Event::pressing(
+                        pm_components::settings_rows::PHONE_RELAYS
+                            .id(0)
+                            .expect("the list has room for a server"),
+                    ))
+                    .scrolled_settings(if narrow { 300.0 } else { 0.0 }, 2000.0),
+            ),
             Self::SettingsDraft(narrow) => Screen::Workspace(
                 browser_settings_sample(Section::Skills)
                     .handle(Event::Settings(SettingsEvent::DraftNew))
@@ -5603,7 +5618,7 @@ fn usage_sample() -> WorkspaceState {
     )
 }
 
-/// The settings window on the phones page, with this machine showing the code that pairs a phone beside one paired already, and another machine that lets no phone connect.
+/// The settings window on the phones page, with this machine showing the code that pairs a phone beside one paired already and connected to a relay, and another machine that lets no phone connect.
 fn phones_sample() -> WorkspaceState {
     let access = pm_protocol::PhoneAccess {
         allowed: true,
@@ -5619,6 +5634,11 @@ fn phones_sample() -> WorkspaceState {
             connected: true,
         }],
         problem: None,
+        relay: Some(pm_protocol::PhoneRelay {
+            address: "https://relay.example.com/".to_owned(),
+            connected: true,
+            ..pm_protocol::PhoneRelay::default()
+        }),
     };
     let link = "pandemonium://pair?code=94cca7ed94cca7ed94cca7ed94cca7ed94cca7ed94cca7ed&at=192.168.1.150:6868&at=100.64.0.7:6868&name=desk";
     settings_sample()

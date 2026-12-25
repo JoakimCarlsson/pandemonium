@@ -8,6 +8,6 @@ mod link;
 mod native;
 mod way;
 
-pub use door::Door;
-pub use link::{Error, RELAY, new_secret};
+pub use door::{Door, Standing};
+pub use link::{Error, new_secret, relay};
 pub use way::{Route, Way};

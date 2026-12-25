@@ -1535,6 +1535,14 @@ pub enum Request {
         /// Its number.
         phone: u64,
     },
+    /// Sets the relay phones on other networks find the server at, which connected phones are told of; answered with `phones`.
+    SetPhoneRelay {
+        /// Its address, such as `relay.example.com`; empty keeps phones to the server's own networks.
+        address: String,
+        /// The password it asks for, empty when it asks for none.
+        #[serde(default)]
+        password: String,
+    },
 }
 
 #[cfg(test)]

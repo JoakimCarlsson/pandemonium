@@ -5810,6 +5810,7 @@ version = "0.15.0-rc.11"
 dependencies = [
  "iroh",
  "jni 0.21.1",
+ "percent-encoding",
  "tokio",
 ]
 

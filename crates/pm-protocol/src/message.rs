@@ -104,6 +104,17 @@ pub enum ServerMessage {
         /// How things are now.
         access: crate::PhoneAccess,
     },
+    /// Where a phone reaches the server from now on, in place of what it knew. Sent to a phone when it connects and when the relay changes, but only while the server is connected to the relay that is set, if any.
+    PhoneWays {
+        /// The addresses to try on the server's own networks, each as `host:port`.
+        addresses: Vec<String>,
+        /// The key the server is known by on other networks, when phones there can reach it.
+        #[serde(default)]
+        key: Option<String>,
+        /// The address of the relay it is found at there, holding its password.
+        #[serde(default)]
+        relay: Option<String>,
+    },
     /// Something a session's agent did, numbered so a client can ask for what it missed.
     Event {
         /// The session.

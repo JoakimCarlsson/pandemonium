@@ -884,6 +884,14 @@ pub enum SettingsEvent {
     MachineToken,
     /// Puts away the code that pairs a phone.
     PhoneCodeHide,
+    /// The box the relay's address is written in.
+    PhoneRelayAddress,
+    /// Puts the form of a relay away without keeping it.
+    PhoneRelayCancel,
+    /// The box the relay's password is written in.
+    PhoneRelayPassword,
+    /// Keeps the relay the form holds.
+    PhoneRelaySave,
     /// Opens the form for declaring a model server.
     ModelAdd,
     /// Puts the form away without keeping it.

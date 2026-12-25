@@ -49,6 +49,8 @@ pub struct SettingsPage {
     pub usage: crate::settings_usage::UsagePage,
     /// What each connected server said of phones, this machine's first.
     pub phones: Vec<crate::settings_phones::HostPhones>,
+    /// The form a server's relay is set with, while it is open.
+    pub phone_relay: Option<crate::settings_phones::RelayForm>,
 }
 
 /// The settings the window edits, held together so one setting can be copied from one set to another.

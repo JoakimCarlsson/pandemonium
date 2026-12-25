@@ -2383,6 +2383,7 @@ impl WorkspaceState {
             id if crate::settings_agents::is_key_field(id) => self.key_field(id),
             id if crate::settings_pages::is_setting_field(id) => self.setting_field(id),
             id if crate::settings_machines::is_machine_field(id) => self.machine_field(id),
+            id if crate::settings_phones::is_relay_field(id) => self.relay_field(id),
             id if crate::settings_models::is_model_field(id) => self.model_field(id),
             id if crate::settings_slots::is_slot_field(id) => self.slot_field(id),
             Target::Settings(SettingsEvent::SettingsFind) => Some(&self.settings_page.find),

@@ -8,7 +8,7 @@ use iroh::{Endpoint, EndpointAddr, PublicKey};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 
-use crate::link::{Error, PROTOCOL, endpoint, join, part, read_relay, runtime};
+use crate::link::{Error, PROTOCOL, endpoint, join, part, runtime};
 
 /// How what is sent travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,18 +48,18 @@ async fn carry(
 }
 
 impl Way {
-    /// Opens a way to the door with `key`, which waits at `relay`. The server is reached only once something connects to [`Way::port`].
+    /// Opens a way to the door with `key`, which waits at `relay`, an address of [`crate::relay`]. The server is reached only once something connects to [`Way::port`].
     ///
     /// # Errors
     ///
     /// Fails when `key` or `relay` cannot be read or the network cannot be used.
     pub fn open(key: &str, relay: &str) -> Result<Self, Error> {
         let key: PublicKey = key.parse().map_err(Error::new)?;
-        let relay = read_relay(relay)?;
-        let there = EndpointAddr::new(key).with_relay_url(relay.clone());
+        let (builder, relay) = endpoint(relay)?;
+        let there = EndpointAddr::new(key).with_relay_url(relay);
         let runtime = runtime()?;
         let (endpoint, listener) = runtime.block_on(async {
-            let endpoint = endpoint(relay).bind().await.map_err(Error::new)?;
+            let endpoint = builder.bind().await.map_err(Error::new)?;
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
                 .await
                 .map_err(Error::new)?;

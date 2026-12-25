@@ -45,7 +45,7 @@ pub use machine::{
     SecurityPreferences, ShellPreferences, WorkspacePreferences,
 };
 pub use message::{ClientMessage, ServerMessage};
-pub use phones::{Phone, PhoneAccess};
+pub use phones::{Phone, PhoneAccess, PhoneRelay};
 pub use pm_agent_library as library;
 pub use pm_buffer::{Position, Span};
 pub use pm_dap::{

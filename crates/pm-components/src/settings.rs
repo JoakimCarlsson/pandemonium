@@ -343,6 +343,7 @@ impl WorkspaceState {
             || servers.name_form.take().is_some()
             || page.models.form.take().is_some()
             || page.server_form.take().is_some()
+            || page.phone_relay.take().is_some()
             || page.library.draft.take().is_some()
     }
 
@@ -357,6 +358,7 @@ impl WorkspaceState {
         self.recording = None;
         self.section_changed();
         self.hide_phone_codes();
+        self.settings_page.phone_relay = None;
         if section == Section::Phones {
             self.ask_phones();
         }

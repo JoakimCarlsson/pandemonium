@@ -625,6 +625,7 @@ fn converse(
                     ServerMessage::Ready { .. }
                     | ServerMessage::Paired { .. }
                     | ServerMessage::Denied { .. }
+                    | ServerMessage::PhoneWays { .. }
                     | ServerMessage::SessionStands { .. } => {}
                 }
             }

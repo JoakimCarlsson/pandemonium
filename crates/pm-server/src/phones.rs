@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use pm_protocol::{DEFAULT_PORT, Phone, PhoneAccess, Response, ServerMessage};
-use pm_reach::Door as Outside;
+use pm_protocol::{DEFAULT_PORT, Phone, PhoneAccess, PhoneRelay, Response, ServerMessage};
+use pm_reach::{Door as Outside, Standing};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -27,8 +27,8 @@ const CODE_LIFE: Duration = Duration::from_secs(300);
 /// The most letters of the name a phone gives itself that are kept.
 const LONGEST_NAME: usize = 60;
 
-/// The variable naming the relay phones on other networks find this machine at; empty, it keeps phones to the networks this machine is on.
-const RELAY: &str = "PANDEMONIUM_RELAY";
+/// How long the way in through the relay before stays open after the relay changed: long enough to connect to the new one, and for the phones that came through the one before to hear of it.
+const HANDOVER: Duration = Duration::from_secs(15);
 
 /// An address of a network phones may share with this machine, asked of the system's routes and never sent anything: one set aside for documentation, which is reached the way the internet is.
 const OUTSIDE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
@@ -46,8 +46,42 @@ struct Kept {
     port: Option<u16>,
     /// The secret phones on other networks know this machine by, once one was made.
     secret: Option<String>,
+    /// The relay phones on other networks find this machine at, or nothing to keep phones to the networks it is on.
+    relay: Option<Relay>,
     /// The phones, the first paired first.
     phones: Vec<Known>,
+}
+
+/// A relay as it is kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Relay {
+    /// Its address.
+    address: String,
+    /// The password it asks for, empty when it asks for none.
+    password: String,
+}
+
+impl Relay {
+    /// The relay at `address`, as the reader writes it, asking for `password`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `address` is not one of a relay.
+    fn read(address: &str, password: &str) -> Result<Self, String> {
+        Ok(Self {
+            address: pm_reach::relay(address, "").map_err(|error| error.to_string())?,
+            password: password.to_owned(),
+        })
+    }
+
+    /// The address holding the password, as both ends connect to it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the address is not one of a relay.
+    fn full(&self) -> Result<String, String> {
+        pm_reach::relay(&self.address, &self.password).map_err(|error| error.to_string())
+    }
 }
 
 /// A paired phone as it is kept.
@@ -82,8 +116,8 @@ struct Held {
     kept: Option<Kept>,
     /// The port phones connect to, while it is open.
     port: Option<Port>,
-    /// The way in for phones on other networks, while it is open.
-    outside: Option<Outside>,
+    /// The way in for phones on other networks while a relay is set, or why it could not be opened.
+    outside: Option<Result<Outside, String>>,
     /// The code that pairs the next phone, and when it was made.
     code: Option<(String, Instant)>,
     /// Why the port could not be opened, when it could not.
@@ -108,6 +142,21 @@ impl Held {
     fn save(&mut self) -> Result<(), String> {
         let text = serde_json::to_string(self.kept()).map_err(|error| error.to_string())?;
         pm_store::save_private(FILE, &text).map_err(|error| error.to_string())
+    }
+
+    /// How the way in for phones on other networks stands with its relay, while a relay is set.
+    fn standing(&self) -> Option<Standing> {
+        self.outside.as_ref().map(|outside| match outside {
+            Ok(door) => door.standing(),
+            Err(reason) => Standing::Failed(reason.clone()),
+        })
+    }
+
+    /// The key and the relay of the way in for phones on other networks, while it is open.
+    fn elsewhere(&mut self) -> Option<(String, String)> {
+        let key = self.outside.as_ref()?.as_ref().ok()?.key().to_owned();
+        let relay = self.kept().relay.as_ref()?.full().ok()?;
+        Some((key, relay))
     }
 }
 
@@ -168,15 +217,6 @@ fn escaped(text: &str) -> String {
         .collect()
 }
 
-/// The relay phones on other networks find this machine at, or nothing when they are not to; tests stay on this machine.
-fn relay() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let relay = std::env::var(RELAY).unwrap_or_else(|_| pm_reach::RELAY.to_owned());
-    (!relay.is_empty()).then_some(relay)
-}
-
 /// The link a phone pairs with: `code`, the addresses to try, the key and the relay of the way in from other networks when there is one, and what this machine is called.
 fn link(code: &str, addresses: &[String], outside: Option<(&str, &str)>) -> String {
     let places: String = addresses
@@ -193,17 +233,22 @@ fn link(code: &str, addresses: &[String], outside: Option<(&str, &str)>) -> Stri
     )
 }
 
-/// Opens the way in for phones on other networks, which leads to `port`. Phones on this machine's own networks do without it when it cannot be opened.
-fn open_outside(held: &mut Held, port: u16) -> Option<Outside> {
-    let relay = relay()?;
+/// Opens the way in for phones on other networks, which leads to `port`, when a relay is set. Gives why when it cannot be opened, which leaves phones on this machine's own networks able to connect.
+fn open_outside(core: &Arc<Core>, held: &mut Held, port: u16) -> Option<Result<Outside, String>> {
+    let relay = held.kept().relay.clone()?;
     let secret = held
         .kept()
         .secret
         .get_or_insert_with(pm_reach::new_secret)
         .clone();
-    Outside::open(&secret, &relay, port)
-        .inspect_err(|error| eprintln!("phones on other networks cannot connect: {error}"))
-        .ok()
+    let core = core.clone();
+    Some(relay.full().and_then(|relay| {
+        let changed = move || {
+            announce(&core);
+            tell_every_phone(&core);
+        };
+        Outside::open(&secret, &relay, port, changed).map_err(|error| error.to_string())
+    }))
 }
 
 /// Opens the port phones connect to, `wanted` when it is free and any other when it is not, and serves the phones that connect until it is closed.
@@ -323,7 +368,17 @@ fn access(core: &Core) -> PhoneAccess {
     let mut held = core.phones.held();
     let port = held.port.as_ref().map(|port| port.number);
     let problem = held.problem.clone();
+    let standing = held.standing();
     let kept = held.kept();
+    let relay = kept.relay.as_ref().map(|relay| PhoneRelay {
+        address: relay.address.clone(),
+        password: relay.password.clone(),
+        connected: standing == Some(Standing::Connected),
+        problem: match standing {
+            Some(Standing::Failed(reason)) => Some(reason),
+            _ => None,
+        },
+    });
     PhoneAccess {
         allowed: kept.allowed,
         addresses: port.map(addresses).unwrap_or_default(),
@@ -339,6 +394,7 @@ fn access(core: &Core) -> PhoneAccess {
             })
             .collect(),
         problem,
+        relay,
     }
 }
 
@@ -360,6 +416,40 @@ pub(crate) fn announce(core: &Core) {
             access: access.clone(),
         });
     }
+}
+
+/// Tells those of `connections` that are phones where they reach the server from now on. They keep what they know while this machine is not connected to the relay that is set, so that a relay that does not work never takes the place of one that does.
+pub(crate) fn tell_ways(core: &Core, connections: &[Arc<Connection>]) {
+    let mut held = core.phones.held();
+    let Some(port) = held.port.as_ref().map(|port| port.number) else {
+        return;
+    };
+    if held
+        .standing()
+        .is_some_and(|standing| standing != Standing::Connected)
+    {
+        return;
+    }
+    let (key, relay) = held.elsewhere().unzip();
+    drop(held);
+    let ways = ServerMessage::PhoneWays {
+        addresses: addresses(port),
+        key,
+        relay,
+    };
+    for phone in connections.iter().filter(|held| held.phone.is_some()) {
+        let _ = phone.outbox.send(ways.clone());
+    }
+}
+
+/// Tells every connected phone where it reaches the server from now on, as [`tell_ways`] does.
+fn tell_every_phone(core: &Core) {
+    let connections = core
+        .connections
+        .lock()
+        .map(|held| held.clone())
+        .unwrap_or_default();
+    tell_ways(core, &connections);
 }
 
 /// Closes the connections of the phones `gone` picks by their number.
@@ -389,7 +479,7 @@ fn listen(core: &Arc<Core>, held: &mut Held) {
     match open(core, held.kept().port.unwrap_or(DEFAULT_PORT)) {
         Ok(port) => {
             held.kept().port = Some(port.number);
-            held.outside = open_outside(held, port.number);
+            held.outside = open_outside(core, held, port.number);
             held.port = Some(port);
             held.problem = None;
         }
@@ -459,6 +549,41 @@ pub(crate) fn forget(core: &Core, id: u64) -> Response {
     answer(core, saved)
 }
 
+/// Has phones on other networks find this machine at the relay at `address`, which asks for `password`, or nowhere when `address` is empty, and tells the connected phones.
+///
+/// # Errors
+///
+/// Fails when `address` is not one of a relay or the choice cannot be kept.
+fn change_relay(core: &Arc<Core>, address: &str, password: &str) -> Result<(), String> {
+    let relay = (!address.is_empty())
+        .then(|| Relay::read(address, password))
+        .transpose()?;
+    let mut held = core.phones.held();
+    if held.kept().relay == relay {
+        return Ok(());
+    }
+    held.kept().relay = relay;
+    let before = held.outside.take();
+    if let Some(port) = held.port.as_ref().map(|port| port.number) {
+        held.outside = open_outside(core, &mut held, port);
+    }
+    let saved = held.save();
+    drop(held);
+    tell_every_phone(core);
+    if let Some(Ok(before)) = before {
+        std::thread::spawn(move || {
+            std::thread::sleep(HANDOVER);
+            drop(before);
+        });
+    }
+    saved
+}
+
+/// Answers a `set_phone_relay`.
+pub(crate) fn set_relay(core: &Arc<Core>, address: &str, password: &str) -> Response {
+    answer(core, change_relay(core, address.trim(), password.trim()))
+}
+
 /// Answers a `pair_phone`: phones are let connect, and a new code, which takes the place of the one before, pairs the next one.
 pub(crate) fn offer(core: &Arc<Core>) -> Response {
     if let Err(reason) = allow(core, true) {
@@ -476,12 +601,10 @@ pub(crate) fn offer(core: &Arc<Core>) -> Response {
         Err(error) => return failed(error.to_string()),
     };
     let mut held = core.phones.held();
-    let relay = relay();
-    let outside = held
-        .outside
+    let outside = held.elsewhere();
+    let outside = outside
         .as_ref()
-        .map(Outside::key)
-        .zip(relay.as_deref());
+        .map(|(key, relay)| (key.as_str(), relay.as_str()));
     let link = link(&code, &access.addresses, outside);
     held.code = Some((code, Instant::now()));
     drop(held);
@@ -558,6 +681,10 @@ mod tests {
         };
         let (mut phone, answer) = say(port, &hello);
         assert!(matches!(answer, ServerMessage::Ready { .. }));
+        assert!(matches!(
+            hear(&mut phone),
+            Some(ServerMessage::PhoneWays { relay: None, .. })
+        ));
         let asked = ClientMessage::Request {
             id: 1,
             request: Request::PairPhone,
@@ -581,8 +708,14 @@ mod tests {
         assert!(hear(&mut phone).is_none());
         assert!(matches!(say(port, &hello).1, ServerMessage::Denied { .. }));
 
+        assert!(change_relay(&core, "http://relay.example", "").is_err());
+        assert!(access(&core).relay.is_none());
         allow(&core, false).unwrap();
-        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+        let refused = || TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err();
+        assert!((0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            refused()
+        }));
     }
 
     /// A code that is too old pairs nothing.
