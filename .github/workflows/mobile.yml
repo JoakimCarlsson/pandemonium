@@ -3,19 +3,16 @@ name: Mobile
 on:
   push:
     branches: [main, next, "release/**"]
-    paths:
-      [
-        "apps/mobile/**",
-        "crates/pm-protocol/**",
-        ".github/workflows/mobile.yml",
-      ]
+    paths: &paths
+      - "apps/mobile/**"
+      - "crates/pm-protocol/**"
+      - "crates/pm-reach/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/actions/android/**"
+      - ".github/workflows/mobile.yml"
   pull_request:
-    paths:
-      [
-        "apps/mobile/**",
-        "crates/pm-protocol/**",
-        ".github/workflows/mobile.yml",
-      ]
+    paths: *paths
 
 concurrency:
   group: mobile-${{ github.ref }}
@@ -39,3 +36,16 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npx expo export --platform android --platform ios
+
+  android:
+    name: build (Android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/android
+        id: app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pandemonium-android-arm64
+          path: ${{ steps.app.outputs.apk }}
+          if-no-files-found: error

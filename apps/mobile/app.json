@@ -3,7 +3,6 @@
     "name": "Pandemonium",
     "slug": "pandemonium",
     "scheme": "pandemonium",
-    "version": "0.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "backgroundColor": "#1a1b1c",

@@ -178,6 +178,10 @@ against the release's `SHA256SUMS` and put the binary in `~/.local/bin`. The
 window also adds a launcher entry on Linux or `Pandemonium.app` in
 `~/Applications` on macOS.
 
+The phone app for Android is an APK in the same release;
+[apps/mobile](apps/mobile/README.md#installing) says how to install it and keep
+it up to date.
+
 ### Preview
 
 Pre-releases are a separate channel, Pandemonium Preview. It installs beside

@@ -20,6 +20,19 @@ It is an [Expo](https://docs.expo.dev) app in TypeScript, for Android and iOS.
 It speaks the protocol in [docs/protocol.md](../../docs/protocol.md) and runs no
 agent itself.
 
+## Installing
+
+Every [release](https://github.com/JoakimCarlsson/pandemonium/releases) has the
+Android app as an APK ending in `-android-arm64.apk`, with the same version as
+the desktop. To be offered new ones on the phone, add
+`https://github.com/JoakimCarlsson/pandemonium` to
+[Obtainium](https://github.com/ImranR98/Obtainium), and turn on its option to
+include pre-releases to follow the previews. Previews and stable releases are the
+same app on the phone, so one replaces the other.
+
+An app built on your own machine or by a pull request is signed with another
+key. Uninstall it before installing a release, and pair the phone again.
+
 ## Connecting
 
 On the computer, open Pandemonium's Settings, then Phones, and press **Pair a
@@ -78,10 +91,28 @@ npm run lint      # formatting, eslint and types
 npm test
 ```
 
-`android/` and `ios/` are generated from `app.json` and are not kept in git.
+`android/` and `ios/` are generated from `app.json` and `app.config.ts`, which
+takes the version from the workspace's `Cargo.toml`. They are not kept in git.
+After changing the version or either file, run `npx expo prebuild` again.
 
 An Android emulator reaches a server on the machine it runs on at
 `10.0.2.2:6868`.
+
+## Releasing
+
+The app is released with the desktop, by `make release`. The release workflow
+builds the APK, gives it the workflow's run number as its version code, so that
+each build is newer than the last, and signs it with the key in the repository's
+secrets:
+
+- `ANDROID_KEYSTORE`: the PKCS #12 keystore, in base64.
+- `ANDROID_KEYSTORE_PASSWORD`: its password.
+
+Keep a copy of both outside GitHub, which does not give secrets back. Phones
+refuse an update signed with any other key.
+
+Pull requests that touch the app build it too, and keep the APK with the run,
+signed with the public debug key.
 
 ## Layout
 
